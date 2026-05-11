@@ -184,6 +184,18 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
             from node_editor.utils.save_file import init_save_file_from_parent
             target.response_data = init_save_file_from_parent(target)
             target.save(update_fields=["response_data"])
+        elif target.original_id == "filter":
+            from node_editor.utils.filter import init_filter_from_parent
+            target.response_data = init_filter_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "cleaning":
+            from node_editor.utils.cleaning import init_cleaning_from_parent
+            target.response_data = init_cleaning_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "aggregation":
+            from node_editor.utils.aggregation import init_aggregation_from_parent
+            target.response_data = init_aggregation_from_parent(target)
+            target.save(update_fields=["response_data"])
 
 
 @receiver(post_delete, sender=Connection)

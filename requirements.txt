@@ -28,6 +28,7 @@ packaging==26.0
 pandas==2.3.2
 pillow==11.3.0
 pillow_heif==1.1.0
+plotly==6.7.0
 psycopg2==2.9.10
 pyarrow==23.0.1
 PyJWT==2.10.1

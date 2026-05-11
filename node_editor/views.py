@@ -82,7 +82,9 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
         request_data = request.data.copy()
 
         # Safely access the formData from request
-        form_data = request_data.get('formData', {})
+        form_data = request_data.get('formData', {}) or {}
+        form_data['node_item_id'] = form_data.get('node_item_id') or instance.id
+        request_data['formData'] = form_data
         original_id = instance.original_id
 
         # Get the appropriate reader function using the dispatcher
