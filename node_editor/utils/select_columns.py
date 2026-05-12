@@ -79,23 +79,28 @@ def init_select_columns_from_parent(node_item):
 
 def select_columns(form_data):
     """
-    Always read from the parent's parquet file, select columns, and write the
-    result to this node's own parquet (updating this node's Document).
+    Read parquet from the parent node's output when available; otherwise use this
+    node's stored parquet (last run or connection init). Write the column subset
+    to this node's parquet document.
     """
     try:
         node_item_id = form_data.get('node_item_id')
         node_item = NodeItem.objects.get(id=node_item_id)
 
-        # Always use parent's parquet as source
-        if not node_item.parent:
-            raise ValueError(
-                'No input data. Connect this node to a data source (e.g. Read CSV, Read JSON) first.'
-            )
-        parent_response = node_item.parent.response_data or {}
-        parquet_file_id = parent_response.get('parquet_file_id')
+        # Prefer parent's parquet (fresh upstream). If parent FK is missing (e.g. stale
+        # client payload cleared it before we fixed the form_data view), fall back to this
+        # node's own parquet from the last run or init — enough to narrow columns further.
+        parquet_file_id = None
+        if node_item.parent:
+            parent_response = node_item.parent.response_data or {}
+            parquet_file_id = parent_response.get('parquet_file_id')
+        if parquet_file_id is None:
+            own_response = node_item.response_data or {}
+            parquet_file_id = own_response.get('parquet_file_id')
         if parquet_file_id is None:
             raise ValueError(
-                'No input data. Run the parent node first.'
+                'No input data. Connect this node to a data source (e.g. Read CSV, Read JSON) '
+                'and run the upstream node, or reconnect this node.'
             )
 
         parquet_doc = Document.objects.get(id=parquet_file_id)

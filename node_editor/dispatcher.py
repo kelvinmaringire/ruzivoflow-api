@@ -8,6 +8,7 @@ from node_editor.utils.api import get_api
 from node_editor.utils.filter import filter_dataframe
 from node_editor.utils.cleaning import cleaning
 from node_editor.utils.aggregation import aggregation
+from node_editor.utils.bar_chart import bar_chart
 
 READER_FUNCTIONS = {
     "read_csv": read_csv,
@@ -21,6 +22,7 @@ READER_FUNCTIONS = {
     "filter": filter_dataframe,
     "cleaning": cleaning,
     "aggregation": aggregation,
+    "bar_chart": bar_chart,
 }
 
 

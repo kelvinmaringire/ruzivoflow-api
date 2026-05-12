@@ -85,6 +85,9 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
         form_data = request_data.get('formData', {}) or {}
         form_data['node_item_id'] = form_data.get('node_item_id') or instance.id
         request_data['formData'] = form_data
+        # Parent is set from Connection signals only; clients often send parent: null
+        # with the full node payload, which would clear the FK and break readers on the next save.
+        request_data.pop('parent', None)
         original_id = instance.original_id
 
         # Get the appropriate reader function using the dispatcher

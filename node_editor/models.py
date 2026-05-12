@@ -196,6 +196,10 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
             from node_editor.utils.aggregation import init_aggregation_from_parent
             target.response_data = init_aggregation_from_parent(target)
             target.save(update_fields=["response_data"])
+        elif target.original_id == "bar_chart":
+            from node_editor.utils.bar_chart import init_bar_chart_from_parent
+            target.response_data = init_bar_chart_from_parent(target)
+            target.save(update_fields=["response_data"])
 
 
 @receiver(post_delete, sender=Connection)
