@@ -28,6 +28,8 @@ BASE_DIR = os.path.dirname(PROJECT_DIR)
 # Application definition
 
 INSTALLED_APPS = [
+    "daphne",
+    "channels",
     "home",
     "search",
     "accounts",
@@ -136,6 +138,19 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "ruzivoflow.wsgi.application"
+ASGI_APPLICATION = "ruzivoflow.asgi.application"
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels.layers.InMemoryChannelLayer",
+    },
+}
+
+# Scraper interactive sessions (Playwright)
+SCRAPER_FRAME_INTERVAL_SEC = 0.5
+SCRAPER_IDLE_TIMEOUT_SEC = 600
+SCRAPER_VIEWPORT_WIDTH = 1280
+SCRAPER_VIEWPORT_HEIGHT = 720
 
 
 # Database

@@ -4,12 +4,9 @@ from django.dispatch import receiver
 from django.contrib.auth.models import User
 
 from wagtail.images.models import Image
-from wagtail.admin.panels import FieldPanel
-from wagtail.snippets.models import register_snippet
 from wagtail.documents.models import Document
 
 
-@register_snippet
 class NodeCategory(models.Model):
     name = models.CharField(max_length=30)
     icon = models.CharField(max_length=30)
@@ -22,15 +19,7 @@ class NodeCategory(models.Model):
     class Meta:
         ordering = ['id']
 
-    panels = [
-        FieldPanel("name"),
-        FieldPanel("icon"),
-        FieldPanel("description"),
-        FieldPanel("header_class")
-    ]
 
-
-@register_snippet
 class Node(models.Model):
     name = models.CharField(max_length=15)
     category = models.ForeignKey(NodeCategory, on_delete=models.SET_NULL, null=True)
@@ -44,24 +33,12 @@ class Node(models.Model):
     def __str__(self):
         return self.name
 
-    panels = [
-        FieldPanel("name"),
-        FieldPanel("category"),
-        FieldPanel("html_id"),
-        FieldPanel("type"),
-        FieldPanel("icon"),
-        FieldPanel("order"),
-        FieldPanel("show"),
-        FieldPanel("disabled")
-    ]
-
     class Meta:
         verbose_name = "Node"
         verbose_name_plural = "Nodes"
         ordering = ["order", "name"]
 
 
-@register_snippet
 class Workflow(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     name = models.CharField(max_length=18)
@@ -75,14 +52,7 @@ class Workflow(models.Model):
     class Meta:
         ordering = ['-created', '-updated']
 
-    panels = [
-        FieldPanel("name"),
-        FieldPanel("user"),
-        FieldPanel("description")
-    ]
 
-
-@register_snippet
 class NodeItem(models.Model):
     parent = models.ForeignKey('self', null=True, blank=True, related_name='children', on_delete=models.CASCADE)
     workflow = models.ForeignKey(Workflow, on_delete=models.CASCADE)
@@ -107,10 +77,6 @@ class NodeItem(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.html_id})"
-
-    panels = [
-        FieldPanel("name")
-    ]
 
     def get_ancestors(self):
         ancestors = []
@@ -143,7 +109,6 @@ class NodeItem(models.Model):
             super(NodeItem, self).delete(*args, **kwargs)
 
 
-@register_snippet
 class Connection(models.Model):
     workflow = models.ForeignKey(Workflow, on_delete=models.CASCADE)
     sourceId = models.CharField(max_length=30)
@@ -151,12 +116,6 @@ class Connection(models.Model):
 
     def __str__(self):
         return f'{self.sourceId} -> {self.targetId}'
-
-    panels = [
-        FieldPanel("workflow"),
-        FieldPanel("sourceId"),
-        FieldPanel("targetId"),
-    ]
 
 
 @receiver(post_save, sender=Connection)
@@ -174,31 +133,42 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
         target.parent = source
         target.save(update_fields=["parent"])
 
-        # If target is a Select columns node, init from parent's parquet
-        if target.original_id == "select_columns":
-            from node_editor.utils.select_columns import init_select_columns_from_parent
-            target.response_data = init_select_columns_from_parent(target)
-            target.save(update_fields=["response_data"])
         # If target is a Save file node, init from parent's parquet
-        elif target.original_id == "save_file":
-            from node_editor.utils.save_file import init_save_file_from_parent
+        if target.original_id == "save_file":
+            from node_editor.utils.data.save_file import init_save_file_from_parent
             target.response_data = init_save_file_from_parent(target)
             target.save(update_fields=["response_data"])
         elif target.original_id == "filter":
-            from node_editor.utils.filter import init_filter_from_parent
+            from node_editor.utils.data.filter import init_filter_from_parent
             target.response_data = init_filter_from_parent(target)
             target.save(update_fields=["response_data"])
         elif target.original_id == "cleaning":
-            from node_editor.utils.cleaning import init_cleaning_from_parent
+            from node_editor.utils.data.cleaning import init_cleaning_from_parent
             target.response_data = init_cleaning_from_parent(target)
             target.save(update_fields=["response_data"])
         elif target.original_id == "aggregation":
-            from node_editor.utils.aggregation import init_aggregation_from_parent
+            from node_editor.utils.data.aggregation import init_aggregation_from_parent
             target.response_data = init_aggregation_from_parent(target)
             target.save(update_fields=["response_data"])
         elif target.original_id == "bar_chart":
-            from node_editor.utils.bar_chart import init_bar_chart_from_parent
+            from node_editor.utils.visualization.bar_chart import init_bar_chart_from_parent
             target.response_data = init_bar_chart_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "inspect":
+            from node_editor.utils.data.inspect import init_inspect_from_parent
+            target.response_data = init_inspect_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "schema_editor":
+            from node_editor.utils.data.schema_editor import init_schema_editor_from_parent
+            target.response_data = init_schema_editor_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("merge", "join", "join_merge"):
+            from node_editor.utils.data.merge import init_merge_from_parent
+            target.response_data = init_merge_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "fuzzy_join":
+            from node_editor.utils.miscellaneous.fuzzy_join import init_fuzzy_join_from_parent
+            target.response_data = init_fuzzy_join_from_parent(target)
             target.save(update_fields=["response_data"])
 
 

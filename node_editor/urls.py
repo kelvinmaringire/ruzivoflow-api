@@ -13,7 +13,9 @@ from .views import (
     NodeItemUpdateFormData,
     ConnectionListCreate,
     ConnectionNodeDetail,
-    DownloadFile
+    ScraperSessionListCreate,
+    ScraperSessionDetail,
+    DownloadFile,
 )
 
 
@@ -31,5 +33,7 @@ urlpatterns = [
     path('connection/', ConnectionListCreate.as_view()),
     path('connection/<int:pk>/', ConnectionNodeDetail.as_view()),
     path('download_file/', DownloadFile.as_view()),
+    path('scraper/session/', ScraperSessionListCreate.as_view()),
+    path('scraper/session/<str:session_id>/', ScraperSessionDetail.as_view()),
 
 ]
