@@ -11,6 +11,13 @@ from node_editor.utils.data.filter import filter_dataframe
 from node_editor.utils.data.cleaning import cleaning
 from node_editor.utils.data.aggregation import aggregation
 from node_editor.utils.visualization.bar_chart import bar_chart
+from node_editor.utils.visualization.line_chart import line_chart
+from node_editor.utils.visualization.scatter_plot import scatter_plot
+from node_editor.utils.visualization.pie_chart import pie_chart
+from node_editor.utils.visualization.heatmap import heatmap
+from node_editor.utils.visualization.time_series import time_series
+from node_editor.utils.visualization.box_plot import box_plot
+from node_editor.utils.visualization.treemap import treemap
 from node_editor.utils.data.flatten import flatten
 from node_editor.utils.data.inspect import inspect
 from node_editor.utils.data.schema_editor import schema_editor
@@ -28,6 +35,13 @@ READER_FUNCTIONS = {
     "cleaning": cleaning,
     "aggregation": aggregation,
     "bar_chart": bar_chart,
+    "line_chart": line_chart,
+    "scatter_plot": scatter_plot,
+    "pie_chart": pie_chart,
+    "heatmap": heatmap,
+    "time_series": time_series,
+    "box_plot": box_plot,
+    "treemap": treemap,
     "flatten": flatten,
     "inspect": inspect,
     "schema_editor": schema_editor,

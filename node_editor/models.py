@@ -154,6 +154,34 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
             from node_editor.utils.visualization.bar_chart import init_bar_chart_from_parent
             target.response_data = init_bar_chart_from_parent(target)
             target.save(update_fields=["response_data"])
+        elif target.original_id == "line_chart":
+            from node_editor.utils.visualization.line_chart import init_line_chart_from_parent
+            target.response_data = init_line_chart_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "scatter_plot":
+            from node_editor.utils.visualization.scatter_plot import init_scatter_plot_from_parent
+            target.response_data = init_scatter_plot_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "pie_chart":
+            from node_editor.utils.visualization.pie_chart import init_pie_chart_from_parent
+            target.response_data = init_pie_chart_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "heatmap":
+            from node_editor.utils.visualization.heatmap import init_heatmap_from_parent
+            target.response_data = init_heatmap_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "time_series":
+            from node_editor.utils.visualization.time_series import init_time_series_from_parent
+            target.response_data = init_time_series_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "box_plot":
+            from node_editor.utils.visualization.box_plot import init_box_plot_from_parent
+            target.response_data = init_box_plot_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "treemap":
+            from node_editor.utils.visualization.treemap import init_treemap_from_parent
+            target.response_data = init_treemap_from_parent(target)
+            target.save(update_fields=["response_data"])
         elif target.original_id == "inspect":
             from node_editor.utils.data.inspect import init_inspect_from_parent
             target.response_data = init_inspect_from_parent(target)
