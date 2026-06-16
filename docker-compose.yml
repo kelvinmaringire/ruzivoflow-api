@@ -15,6 +15,8 @@ services:
     depends_on:
       db:
         condition: service_healthy # Wait for DB to be healthy before starting web
+      redis:
+        condition: service_healthy
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=traefik_net"
@@ -47,7 +49,76 @@ services:
       timeout: 10s         # Max 10 seconds per health check
     restart: unless-stopped  # Restart DB if it crashes   
     networks:
-      - ruzivoflow_net     
+      - ruzivoflow_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ruzivoflow_redis
+    volumes:
+      - ruzivoflow_redis:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
+
+  celery_worker:
+    build: .
+    container_name: ruzivoflow_celery_worker
+    image: 7612/ruzivoflow-backend:0.1.0
+    entrypoint: []
+    command: ["celery", "-A", "ruzivoflow", "worker", "-l", "info"]
+    volumes:
+      - .:/app
+      - ruzivoflow_media:/app/media
+    env_file:
+      - .env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
+
+  celery_beat:
+    build: .
+    container_name: ruzivoflow_celery_beat
+    image: 7612/ruzivoflow-backend:0.1.0
+    entrypoint: []
+    command:
+      - celery
+      - -A
+      - ruzivoflow
+      - beat
+      - -l
+      - info
+      - --schedule=/celerybeat/celerybeat-schedule
+    volumes:
+      - .:/app
+      - ruzivoflow_celerybeat:/celerybeat
+    env_file:
+      - .env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
       
   nginx:
     image: nginx:alpine
@@ -77,6 +148,8 @@ volumes:
   ruzivoflow_db:    # Stores PostgreSQL data persistently
   ruzivoflow_static:  # Stores static files persistently
   ruzivoflow_media:   # Stores uploaded media persistently
+  ruzivoflow_redis:   # Redis AOF persistence (Celery broker/result backend)
+  ruzivoflow_celerybeat:  # Celery Beat schedule file across restarts
 
 networks:
   ruzivoflow_net: 

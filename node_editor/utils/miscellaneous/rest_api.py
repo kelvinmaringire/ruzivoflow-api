@@ -15,6 +15,10 @@ import requests
 
 from node_editor.models import NodeItem
 from node_editor.utils.data.api import _persist_parquet, _response_data_to_dataframe
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 REQUEST_TIMEOUT_MS = 30_000
 METHODS_WITH_OPTIONAL_BODY = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
@@ -263,8 +267,14 @@ def _build_response_payload(node_item: NodeItem, df: pd.DataFrame, http_response
     parquet_doc = _persist_parquet(node_item, df)
     status = http_response.get('status')
 
+    preview_max_rows = resolve_preview_max_rows(node_item.formData)
+    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
+
     payload = {
-        'html_table': df.head().to_html(index=False),
+        'plotly_figure': plotly_figure,
+        'figure': plotly_figure,
+        'preview_max_rows': preview_max_rows,
+        'max_rows': preview_max_rows,
         'stats': {
             'rows': len(df),
             'columns': len(df.columns),

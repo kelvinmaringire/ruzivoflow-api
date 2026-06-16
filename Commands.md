@@ -237,3 +237,4 @@ chmod +x scripts/backup.sh scripts/restore.sh
 </details>
 
 
+docker compose build --progress=plain

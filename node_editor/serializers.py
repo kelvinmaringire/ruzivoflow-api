@@ -1,7 +1,7 @@
 import json
 
 from rest_framework import serializers
-from .models import NodeCategory, Node, Workflow, NodeItem, Connection
+from .models import NodeCategory, Node, Workflow, NodeItem, Connection, WorkflowRun
 
 
 class NodeCategorySerializer(serializers.ModelSerializer):
@@ -54,3 +54,25 @@ class ConnectionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Connection
         fields = '__all__'
+
+
+class WorkflowRunSerializer(serializers.ModelSerializer):
+    workflow_id = serializers.IntegerField(source="workflow.id", read_only=True)
+
+    class Meta:
+        model = WorkflowRun
+        fields = [
+            "id",
+            "workflow_id",
+            "schedule",
+            "triggered_by",
+            "status",
+            "started_at",
+            "finished_at",
+            "error_message",
+            "node_logs",
+            "pause_requested",
+            "current_node_html_id",
+            "created",
+        ]
+        read_only_fields = fields

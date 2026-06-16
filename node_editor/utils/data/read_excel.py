@@ -4,6 +4,10 @@ from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from wagtail.models import Collection
 from node_editor.models import NodeItem
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 
 def read_excel(form_data):
@@ -52,11 +56,17 @@ def read_excel(form_data):
             )
 
         # 8. Return DataFrame preview and document info
+        preview_max_rows = resolve_preview_max_rows(form_data)
+        plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
+
         return {
-            'html_table': df.head().to_html(index=False),
+            'plotly_figure': plotly_figure,
+            'figure': plotly_figure,
+            'preview_max_rows': preview_max_rows,
+            'max_rows': preview_max_rows,
             'stats': {
-                'rows': len(df),
-                'columns': len(df.columns),
+                'rows': int(len(df)),
+                'columns': int(len(df.columns)),
                 'column_names': list(df.columns)
             },
             'parquet_file_id': parquet_doc.id,

@@ -1,0 +1,264 @@
+"""
+Execute a workflow graph by calling node dispatcher handlers in topological order.
+"""
+from __future__ import annotations
+
+import time
+from typing import Any, Callable, Dict, List, Optional
+
+from django.utils import timezone
+
+from node_editor.dispatcher import get_reader_function
+from node_editor.models import NodeItem, Workflow, WorkflowRun
+from node_editor.workflow_events import WS_NODE_DONE, WS_NODE_FAILED, WS_NODE_SKIPPED, WS_NODE_STARTED, WS_RUN_COMPLETED, WS_RUN_PAUSED, WS_RUN_STARTED
+from node_editor.workflow_graph import build_graph_payload, execution_order
+
+SCHEDULER_IDS = frozenset({"schedule_pipeline", "scheduler", "schedulePipeline"})
+SKIP_EXECUTION_IDS = frozenset({
+    *SCHEDULER_IDS,
+    "save_pipeline", "savePipeline",
+    "load_pipeline", "loadPipeline",
+    "feature_rank", "feature_importance",
+    "cross_validation", "cross_validate",
+})
+
+NodeEventCallback = Callable[[str, Dict[str, Any]], None]
+
+
+def _is_node_failure(result: dict) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if result.get("pipeline_status") == "error":
+        return True
+    if result.get("status") in ("error", "failed"):
+        return True
+    if result.get("error"):
+        return True
+    return False
+
+
+def _incoming_parent_html_id(graph: Dict[str, Any], html_id: str) -> Optional[str]:
+    for edge in graph.get("edges", []):
+        if edge.get("target") == html_id:
+            return edge.get("source")
+    return None
+
+
+def _prepare_form_data(node_item: NodeItem, graph: Dict[str, Any], node_map: Dict[str, NodeItem]) -> dict:
+    form_data = dict(node_item.formData or {})
+    form_data["node_item_id"] = node_item.id
+
+    parent_html_id = _incoming_parent_html_id(graph, node_item.html_id)
+    parent = node_map.get(parent_html_id) if parent_html_id else node_item.parent
+    if parent and parent.response_data:
+        parquet_id = parent.response_data.get("parquet_file_id")
+        if parquet_id is not None:
+            input_data = dict(form_data.get("input_data") or {})
+            input_data["parquet_file_id"] = parquet_id
+            form_data["input_data"] = input_data
+
+    oid = node_item.original_id
+    if oid in ("rest_api", "REST_API") and form_data.get("url"):
+        form_data["execute_request"] = True
+    if oid in ("scraper", "SCRAPER") and form_data.get("url") and form_data.get("selectors"):
+        form_data["execute_scrape"] = True
+    if oid == "python_code" and parent and parent.response_data:
+        form_data.setdefault("input_data", {})
+        if parent.response_data.get("parquet_file_id") is not None:
+            form_data["input_data"]["parquet_file_id"] = parent.response_data["parquet_file_id"]
+
+    return form_data
+
+
+def _emit(on_node_event: Optional[NodeEventCallback], event: str, payload: Dict[str, Any]) -> None:
+    if on_node_event is not None:
+        on_node_event(event, payload)
+
+
+def _check_pause(workflow_run: WorkflowRun, on_node_event: Optional[NodeEventCallback]) -> bool:
+    """Return True if run should stop (paused)."""
+    workflow_run.refresh_from_db(fields=["pause_requested", "status", "current_node_html_id"])
+    if not workflow_run.pause_requested:
+        return False
+    workflow_run.status = "paused"
+    workflow_run.pause_requested = False
+    workflow_run.save(update_fields=["status", "pause_requested"])
+    _emit(on_node_event, WS_RUN_PAUSED, {
+        "html_id": workflow_run.current_node_html_id,
+        "status": "paused",
+    })
+    return True
+
+
+def run_workflow(
+    workflow_id: int,
+    *,
+    triggered_by: str = "schedule",
+    workflow_run: Optional[WorkflowRun] = None,
+    start_node_html_id: Optional[str] = None,
+    on_failure: str = "stop",
+    skip_ids: Optional[frozenset] = None,
+    on_node_event: Optional[NodeEventCallback] = None,
+) -> WorkflowRun:
+    workflow = Workflow.objects.get(id=workflow_id)
+    skip = skip_ids if skip_ids is not None else SKIP_EXECUTION_IDS
+
+    if workflow_run is None:
+        workflow_run = WorkflowRun.objects.create(
+            workflow=workflow,
+            triggered_by=triggered_by,
+            status="running",
+            started_at=timezone.now(),
+            node_logs=[],
+        )
+    else:
+        workflow_run.status = "running"
+        if workflow_run.started_at is None:
+            workflow_run.started_at = timezone.now()
+        workflow_run.save(update_fields=["status", "started_at"])
+
+    graph = build_graph_payload(workflow)
+    order = execution_order(graph, start_html_id=start_node_html_id)
+    node_map = {
+        n.html_id: n
+        for n in NodeItem.objects.filter(workflow=workflow).select_related("parent")
+    }
+
+    logs: List[Dict[str, Any]] = list(workflow_run.node_logs or [])
+    had_failure = False
+
+    _emit(on_node_event, WS_RUN_STARTED, {
+        "workflow_id": workflow_id,
+        "run_id": workflow_run.id,
+        "node_count": len(order),
+        "start_node_html_id": start_node_html_id,
+    })
+
+    for html_id in order:
+        if _check_pause(workflow_run, on_node_event):
+            workflow_run.finished_at = None
+            workflow_run.save(update_fields=["finished_at"])
+            return workflow_run
+
+        node_item = node_map.get(html_id)
+        if node_item is None:
+            continue
+
+        workflow_run.current_node_html_id = html_id
+        workflow_run.save(update_fields=["current_node_html_id"])
+
+        base_payload = {
+            "node_item_id": node_item.id,
+            "html_id": html_id,
+            "original_id": node_item.original_id,
+        }
+        _emit(on_node_event, WS_NODE_STARTED, base_payload)
+
+        if node_item.original_id in skip:
+            entry = {
+                **base_payload,
+                "status": "skipped",
+                "message": "Node type excluded from automated execution.",
+                "elapsed_ms": 0,
+            }
+            logs.append(entry)
+            workflow_run.node_logs = logs
+            workflow_run.save(update_fields=["node_logs"])
+            _emit(on_node_event, WS_NODE_SKIPPED, entry)
+            continue
+
+        reader = get_reader_function(node_item.original_id)
+        if reader is None:
+            entry = {
+                **base_payload,
+                "status": "skipped",
+                "message": "No handler registered for node type.",
+                "elapsed_ms": 0,
+            }
+            logs.append(entry)
+            workflow_run.node_logs = logs
+            workflow_run.save(update_fields=["node_logs"])
+            _emit(on_node_event, WS_NODE_SKIPPED, entry)
+            continue
+
+        form_data = _prepare_form_data(node_item, graph, node_map)
+        t0 = time.perf_counter()
+        try:
+            result = reader(form_data) or {}
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            if result:
+                node_item.response_data = result
+                node_item.save(update_fields=["response_data"])
+
+            if _is_node_failure(result):
+                had_failure = True
+                entry = {
+                    **base_payload,
+                    "status": "failed",
+                    "message": result.get("error") or result.get("message") or "Node returned error status.",
+                    "elapsed_ms": elapsed_ms,
+                }
+                logs.append(entry)
+                workflow_run.node_logs = logs
+                workflow_run.save(update_fields=["node_logs"])
+                _emit(on_node_event, WS_NODE_FAILED, entry)
+                if on_failure == "stop":
+                    break
+            elif not result:
+                entry = {
+                    **base_payload,
+                    "status": "skipped",
+                    "message": "Node returned empty response (config-only).",
+                    "elapsed_ms": elapsed_ms,
+                }
+                logs.append(entry)
+                workflow_run.node_logs = logs
+                workflow_run.save(update_fields=["node_logs"])
+                _emit(on_node_event, WS_NODE_SKIPPED, entry)
+            else:
+                entry = {
+                    **base_payload,
+                    "status": "success",
+                    "message": result.get("status") or "complete",
+                    "elapsed_ms": elapsed_ms,
+                }
+                logs.append(entry)
+                workflow_run.node_logs = logs
+                workflow_run.save(update_fields=["node_logs"])
+                _emit(on_node_event, WS_NODE_DONE, entry)
+        except Exception as exc:
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            had_failure = True
+            entry = {
+                **base_payload,
+                "status": "failed",
+                "message": str(exc),
+                "elapsed_ms": elapsed_ms,
+            }
+            logs.append(entry)
+            workflow_run.node_logs = logs
+            workflow_run.save(update_fields=["node_logs"])
+            _emit(on_node_event, WS_NODE_FAILED, entry)
+            if on_failure == "stop":
+                break
+
+    workflow_run.node_logs = logs
+    workflow_run.finished_at = timezone.now()
+    workflow_run.current_node_html_id = ""
+    if had_failure:
+        failed = next((l for l in logs if l.get("status") == "failed"), None)
+        workflow_run.error_message = (failed or {}).get("message", "")
+        workflow_run.status = "failed" if on_failure == "stop" else "partial"
+    else:
+        workflow_run.status = "success"
+        workflow_run.error_message = ""
+    workflow_run.save()
+
+    _emit(on_node_event, WS_RUN_COMPLETED, {
+        "run_id": workflow_run.id,
+        "workflow_id": workflow_id,
+        "status": workflow_run.status,
+        "error_message": workflow_run.error_message,
+        "node_count": len(logs),
+    })
+    return workflow_run

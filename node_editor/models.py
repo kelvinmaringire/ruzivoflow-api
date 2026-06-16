@@ -21,9 +21,9 @@ class NodeCategory(models.Model):
 
 
 class Node(models.Model):
-    name = models.CharField(max_length=15)
+    name = models.CharField(max_length=20)
     category = models.ForeignKey(NodeCategory, on_delete=models.SET_NULL, null=True)
-    html_id = models.CharField(max_length=15)
+    html_id = models.CharField(max_length=20)
     type = models.CharField(max_length=20)
     icon = models.ForeignKey(Image, on_delete=models.SET_NULL, null=True)
     order = models.IntegerField()
@@ -57,10 +57,10 @@ class NodeItem(models.Model):
     parent = models.ForeignKey('self', null=True, blank=True, related_name='children', on_delete=models.CASCADE)
     workflow = models.ForeignKey(Workflow, on_delete=models.CASCADE)
     node = models.ForeignKey(Node, on_delete=models.CASCADE)
-    original_name = models.CharField(max_length=15)
+    original_name = models.CharField(max_length=20)
     filename = models.CharField(max_length=40, null=True)
-    original_id = models.CharField(max_length=15)
-    name = models.CharField(max_length=15)
+    original_id = models.CharField(max_length=20)
+    name = models.CharField(max_length=20)
     html_id = models.CharField(max_length=30, unique=True)
     icon = models.ForeignKey(Image, on_delete=models.SET_NULL, null=True, blank=True)
     type = models.CharField(max_length=20)
@@ -103,7 +103,31 @@ class NodeItem(models.Model):
             Connection.objects.filter(workflow=self.workflow, targetId=self.html_id).delete()
 
             # Delete associated documents
-            Document.objects.filter(title=self.html_id).delete()
+            if self.original_id == "split_data":
+                from node_editor.utils.machine_learning.split_data import delete_split_data_parquets
+                delete_split_data_parquets(self)
+            elif self.original_id == "train":
+                from node_editor.utils.machine_learning.train import delete_train_artifacts
+                delete_train_artifacts(self)
+            elif self.original_id in ("preprocess", "Preprocess", "preprocessing"):
+                from node_editor.utils.machine_learning.preprocess import delete_preprocess_artifacts
+                delete_preprocess_artifacts(self)
+            elif self.original_id == "predict":
+                from node_editor.utils.machine_learning.predict import delete_predict_artifacts
+                delete_predict_artifacts(self)
+            elif self.original_id in ("hyper_tuning", "hyperparameter_tuning"):
+                from node_editor.utils.machine_learning.hyper_tuning import delete_hyper_tuning_artifacts
+                delete_hyper_tuning_artifacts(self)
+            elif self.original_id == "save_model":
+                from node_editor.utils.machine_learning.save_model import delete_save_model_artifacts
+                delete_save_model_artifacts(self)
+            elif self.original_id == "load_model":
+                from node_editor.utils.machine_learning.load_model import delete_load_model_artifacts
+                delete_load_model_artifacts(self)
+            elif self.original_id in ("schedule_pipeline", "scheduler", "schedulePipeline"):
+                WorkflowSchedule.objects.filter(node_item=self).delete()
+            else:
+                Document.objects.filter(title=self.html_id).delete()
 
             # Delete the NodeItem itself
             super(NodeItem, self).delete(*args, **kwargs)
@@ -116,6 +140,96 @@ class Connection(models.Model):
 
     def __str__(self):
         return f'{self.sourceId} -> {self.targetId}'
+
+
+class WorkflowSchedule(models.Model):
+    SCHEDULE_TYPES = (
+        ("cron", "Cron"),
+        ("interval", "Interval"),
+        ("once", "Once"),
+    )
+    RUN_MODES = (
+        ("full_workflow", "Full workflow"),
+        ("from_scheduler", "From scheduler node"),
+    )
+    ON_FAILURE = (
+        ("stop", "Stop"),
+        ("continue", "Continue"),
+    )
+
+    workflow = models.ForeignKey(Workflow, on_delete=models.CASCADE, related_name="schedules")
+    node_item = models.OneToOneField(
+        NodeItem,
+        on_delete=models.CASCADE,
+        related_name="workflow_schedule",
+    )
+    enabled = models.BooleanField(default=True)
+    schedule_type = models.CharField(max_length=16, choices=SCHEDULE_TYPES, default="cron")
+    cron = models.CharField(max_length=120, blank=True, default="")
+    interval_seconds = models.PositiveIntegerField(null=True, blank=True)
+    run_at = models.DateTimeField(null=True, blank=True)
+    timezone_name = models.CharField(max_length=64, default="UTC")
+    run_mode = models.CharField(max_length=32, choices=RUN_MODES, default="from_scheduler")
+    on_failure = models.CharField(max_length=16, choices=ON_FAILURE, default="stop")
+    max_retries = models.PositiveSmallIntegerField(default=0)
+    next_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    last_run_status = models.CharField(max_length=16, blank=True, default="")
+    last_run = models.ForeignKey(
+        "WorkflowRun",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created = models.DateTimeField(auto_now_add=True)
+    updated = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated"]
+
+    def __str__(self):
+        return f"Schedule workflow={self.workflow_id} node={self.node_item_id}"
+
+
+class WorkflowRun(models.Model):
+    TRIGGER_SOURCES = (
+        ("schedule", "Schedule"),
+        ("manual", "Manual"),
+        ("api", "API"),
+    )
+    STATUSES = (
+        ("pending", "Pending"),
+        ("running", "Running"),
+        ("paused", "Paused"),
+        ("success", "Success"),
+        ("failed", "Failed"),
+        ("partial", "Partial"),
+    )
+
+    workflow = models.ForeignKey(Workflow, on_delete=models.CASCADE, related_name="runs")
+    schedule = models.ForeignKey(
+        WorkflowSchedule,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="runs",
+    )
+    triggered_by = models.CharField(max_length=16, choices=TRIGGER_SOURCES, default="schedule")
+    status = models.CharField(max_length=16, choices=STATUSES, default="pending")
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    error_message = models.TextField(blank=True, default="")
+    node_logs = models.JSONField(default=list, blank=True)
+    pause_requested = models.BooleanField(default=False)
+    current_node_html_id = models.CharField(max_length=30, blank=True, default="")
+    created = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created"]
+
+    def __str__(self):
+        return f"Run {self.id} workflow={self.workflow_id} ({self.status})"
 
 
 @receiver(post_save, sender=Connection)
@@ -198,6 +312,66 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
             from node_editor.utils.miscellaneous.fuzzy_join import init_fuzzy_join_from_parent
             target.response_data = init_fuzzy_join_from_parent(target)
             target.save(update_fields=["response_data"])
+        elif target.original_id in ("save_pipeline", "savePipeline"):
+            from node_editor.utils.miscellaneous.save_pipeline import init_save_pipeline
+            target.response_data = init_save_pipeline(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("load_pipeline", "loadPipeline"):
+            from node_editor.utils.miscellaneous.load_pipeline import init_load_pipeline
+            target.response_data = init_load_pipeline(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("schedule_pipeline", "scheduler", "schedulePipeline"):
+            from node_editor.utils.miscellaneous.scheduler import init_schedule_pipeline
+            target.response_data = init_schedule_pipeline(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("feature_select", "feature_selection"):
+            from node_editor.utils.machine_learning.feature_select import init_feature_select_from_parent
+            target.response_data = init_feature_select_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "split_data":
+            from node_editor.utils.machine_learning.split_data import init_split_data_from_parent
+            target.response_data = init_split_data_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("preprocess", "Preprocess", "preprocessing"):
+            from node_editor.utils.machine_learning.preprocess import init_preprocess_from_parent
+            target.response_data = init_preprocess_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "train":
+            from node_editor.utils.machine_learning.train import init_train_from_parent
+            target.response_data = init_train_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("evaluation", "evaluate"):
+            from node_editor.utils.machine_learning.evaluation import init_evaluation_from_parent
+            target.response_data = init_evaluation_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "predict":
+            from node_editor.utils.machine_learning.predict import init_predict_from_parent
+            target.response_data = init_predict_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "save_model":
+            from node_editor.utils.machine_learning.save_model import init_save_model_from_parent
+            target.response_data = init_save_model_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "load_model":
+            from node_editor.utils.machine_learning.load_model import init_load_model
+            target.response_data = init_load_model(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("cross_validation", "cross_validate"):
+            from node_editor.utils.machine_learning.cross_validation import init_cross_validation_from_parent
+            target.response_data = init_cross_validation_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("hyper_tuning", "hyperparameter_tuning"):
+            from node_editor.utils.machine_learning.hyper_tuning import init_hyper_tuning_from_parent
+            target.response_data = init_hyper_tuning_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("feature_rank", "feature_importance"):
+            from node_editor.utils.machine_learning.feature_rank import init_feature_rank_from_parent
+            target.response_data = init_feature_rank_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id == "threshold_tuner":
+            from node_editor.utils.machine_learning.threshold_tuner import init_threshold_tuner_from_parent
+            target.response_data = init_threshold_tuner_from_parent(target)
+            target.save(update_fields=["response_data"])
 
 
 @receiver(post_delete, sender=Connection)
@@ -207,7 +381,32 @@ def connection_post_delete_clear_parent(sender, instance, **kwargs):
         workflow=instance.workflow, html_id=instance.targetId
     ).first()
     if target:
-        Document.objects.filter(title=target.html_id).delete()
+        if target.original_id == "split_data":
+            from node_editor.utils.machine_learning.split_data import delete_split_data_parquets
+            delete_split_data_parquets(target)
+        elif target.original_id == "train":
+            from node_editor.utils.machine_learning.train import delete_train_artifacts
+            delete_train_artifacts(target)
+        elif target.original_id in ("preprocess", "Preprocess", "preprocessing"):
+            from node_editor.utils.machine_learning.preprocess import delete_preprocess_artifacts
+            delete_preprocess_artifacts(target)
+        elif target.original_id == "predict":
+            from node_editor.utils.machine_learning.predict import delete_predict_artifacts
+            delete_predict_artifacts(target)
+        elif target.original_id in ("hyper_tuning", "hyperparameter_tuning"):
+            from node_editor.utils.machine_learning.hyper_tuning import delete_hyper_tuning_artifacts
+            delete_hyper_tuning_artifacts(target)
+        elif target.original_id == "save_model":
+            from node_editor.utils.machine_learning.save_model import delete_save_model_artifacts
+            delete_save_model_artifacts(target)
+        elif target.original_id == "load_model":
+            from node_editor.utils.machine_learning.load_model import delete_load_model_artifacts
+            delete_load_model_artifacts(target)
+        elif target.original_id in ("save_pipeline", "savePipeline"):
+            from node_editor.utils.miscellaneous.save_pipeline import delete_save_pipeline_artifacts
+            delete_save_pipeline_artifacts(target)
+        else:
+            Document.objects.filter(title=target.html_id).delete()
         target.parent = None
         target.formData = None
         target.response_data = None

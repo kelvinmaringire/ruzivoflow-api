@@ -1,9 +1,12 @@
 anyascii==0.3.3
 asgiref==3.9.1
 beautifulsoup4==4.13.5
+celery==5.5.3
+croniter==3.0.4
 certifi==2025.8.3
 charset-normalizer==3.4.3
 channels[daphne]==4.3.2
+channels-redis==4.2.1
 defusedxml==0.7.1
 Django==5.2.6
 django-cors-headers==4.9.0
@@ -20,9 +23,12 @@ dotenv==0.9.9
 draftjs_exporter==5.1.0
 et_xmlfile==2.0.0
 filetype==1.2.0
+google-genai==2.8.0
 gunicorn==20.0.4
 idna==3.10
+joblib==1.5.3
 laces==0.1.2
+lightgbm==4.6.0
 numpy==2.3.3
 numexpr==2.14.1
 openpyxl==3.1.5
@@ -39,8 +45,11 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.1.1
 pytz==2025.2
 RapidFuzz==3.14.5
+redis==6.2.0
 requests==2.32.5
 rest-framework-simplejwt==0.0.2
+scipy==1.17.1
+scikit-learn==1.9.0
 setuptools==80.9.0
 six==1.17.0
 soupsieve==2.8

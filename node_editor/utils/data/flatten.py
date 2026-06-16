@@ -16,6 +16,10 @@ from wagtail.models import Collection
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 
 def _pick_nested_columns(form_data: dict) -> List[str]:
@@ -156,8 +160,14 @@ def flatten(form_data: dict) -> Dict[str, Any]:
     output_df = flatten_dataframe(df, nested_columns)
     parquet_doc = _persist_parquet(node_item, output_df)
 
+    preview_max_rows = resolve_preview_max_rows(form_data)
+    plotly_figure = dataframe_to_plotly_table(output_df, max_rows=preview_max_rows)
+
     return {
-        "html_table": output_df.head().to_html(index=False),
+        "plotly_figure": plotly_figure,
+        "figure": plotly_figure,
+        "preview_max_rows": preview_max_rows,
+        "max_rows": preview_max_rows,
         "stats": {
             "rows": len(output_df),
             "columns": len(output_df.columns),

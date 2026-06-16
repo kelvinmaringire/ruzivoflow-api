@@ -6,18 +6,20 @@ from pathlib import Path
 from urllib import request as urllib_request
 
 from rest_framework import generics, status
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from node_editor.utils.miscellaneous.scraper import normalize_session_id, session_destroy
 
-from .models import NodeCategory, Node, Workflow, NodeItem, Connection
+from .models import NodeCategory, Node, Workflow, NodeItem, Connection, WorkflowRun
 from .serializers import (
     NodeCategorySerializer,
     NodeSerializer,
     WorkflowSerializer,
     NodeItemSerializer,
-    ConnectionSerializer
+    ConnectionSerializer,
+    WorkflowRunSerializer,
 )
 
 from .dispatcher import get_reader_function
@@ -244,3 +246,222 @@ class DownloadFile(APIView):
         p = Path(filepath)
         urllib_request.urlretrieve(p.as_uri(), filename)
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+def _build_ws_url(request, run_id: int) -> str:
+    scheme = "wss" if request.is_secure() else "ws"
+    return f"{scheme}://{request.get_host()}/ws/workflow/run/{run_id}/"
+
+
+_TERMINAL_RUN_STATUSES = frozenset({"success", "failed", "partial"})
+
+
+class WorkflowAssistant(APIView):
+    """
+    POST /node_editor/<workflow_id>/assistant/
+    Body: { "prompt": "...", "document_ids": [1], "mode": "start"|"help" }
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        from node_editor.utils.miscellaneous.ai_assistant import (
+            AssistantGeminiError,
+            AssistantValidationError,
+            run_assistant,
+        )
+
+        workflow = Workflow.objects.filter(pk=pk).first()
+        if workflow is None:
+            return Response({"detail": "Workflow not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        prompt = request.data.get("prompt", "")
+        mode = request.data.get("mode", "start")
+        raw_ids = request.data.get("document_ids") or []
+        try:
+            document_ids = [int(x) for x in raw_ids]
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "document_ids must be a list of integers."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            result = run_assistant(
+                workflow,
+                request.user,
+                prompt=prompt,
+                document_ids=document_ids,
+                mode=mode,
+            )
+        except AssistantValidationError as exc:
+            return Response({"detail": str(exc)}, status=exc.status_code)
+        except AssistantGeminiError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        node_items = NodeItemSerializer(
+            result.pop("node_items"),
+            many=True,
+            context={"request": request},
+        ).data
+        connections = ConnectionSerializer(
+            result.pop("connections"),
+            many=True,
+            context={"request": request},
+        ).data
+
+        payload = {
+            **result,
+            "workflow_id": workflow.id,
+            "node_items": node_items,
+            "connections": connections,
+        }
+        http_status = status.HTTP_201_CREATED if mode == "start" else status.HTTP_200_OK
+        return Response(payload, status=http_status)
+
+
+class WorkflowRunStart(APIView):
+    """
+    POST /node_editor/<workflow_id>/run/
+    Body (optional): {"start_node_html_id": "...", "on_failure": "stop"|"continue"}
+    """
+
+    def post(self, request, pk):
+        workflow = Workflow.objects.filter(pk=pk).first()
+        if workflow is None:
+            return Response({"detail": "Workflow not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        start_node_html_id = (request.data.get("start_node_html_id") or "").strip() or None
+        on_failure = request.data.get("on_failure") or "stop"
+        if on_failure not in ("stop", "continue"):
+            return Response(
+                {"detail": "on_failure must be 'stop' or 'continue'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        workflow_run = WorkflowRun.objects.create(
+            workflow=workflow,
+            triggered_by="manual",
+            status="pending",
+        )
+
+        from node_editor.tasks import run_workflow_task
+
+        run_workflow_task.delay(
+            workflow.id,
+            None,
+            "manual",
+            workflow_run_id=workflow_run.id,
+            start_node_html_id=start_node_html_id,
+            on_failure=on_failure,
+        )
+
+        return Response(
+            {
+                "run_id": workflow_run.id,
+                "workflow_id": workflow.id,
+                "status": workflow_run.status,
+                "ws_url": _build_ws_url(request, workflow_run.id),
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class WorkflowRunList(APIView):
+    """GET /node_editor/<workflow_id>/runs/"""
+
+    def get(self, request, pk):
+        if not Workflow.objects.filter(pk=pk).exists():
+            return Response({"detail": "Workflow not found."}, status=status.HTTP_404_NOT_FOUND)
+        runs = WorkflowRun.objects.filter(workflow_id=pk).order_by("-created")[:50]
+        serializer = WorkflowRunSerializer(runs, many=True, context={"request": request})
+        return Response(serializer.data)
+
+
+class WorkflowRunDetail(APIView):
+    """GET /node_editor/runs/<run_id>/ — poll fallback when WebSocket disconnects."""
+
+    def get(self, request, run_id):
+        workflow_run = WorkflowRun.objects.filter(pk=run_id).select_related("workflow").first()
+        if workflow_run is None:
+            return Response({"detail": "Workflow run not found."}, status=status.HTTP_404_NOT_FOUND)
+        data = WorkflowRunSerializer(workflow_run, context={"request": request}).data
+        data["ws_url"] = _build_ws_url(request, workflow_run.id)
+        return Response(data)
+
+
+class WorkflowRunPause(APIView):
+    """POST /node_editor/runs/<run_id>/pause/"""
+
+    def post(self, request, run_id):
+        workflow_run = WorkflowRun.objects.filter(pk=run_id).first()
+        if workflow_run is None:
+            return Response({"detail": "Workflow run not found."}, status=status.HTTP_404_NOT_FOUND)
+        if workflow_run.status in _TERMINAL_RUN_STATUSES:
+            return Response(
+                {"detail": f"Run already finished with status '{workflow_run.status}'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if workflow_run.status == "paused":
+            return Response(
+                {"run_id": workflow_run.id, "status": "paused", "message": "Already paused."},
+                status=status.HTTP_200_OK,
+            )
+        workflow_run.pause_requested = True
+        workflow_run.save(update_fields=["pause_requested"])
+        return Response(
+            {
+                "run_id": workflow_run.id,
+                "status": workflow_run.status,
+                "pause_requested": True,
+                "message": "Pause requested; takes effect before the next node.",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class WorkflowRunResume(APIView):
+    """POST /node_editor/runs/<run_id>/resume/"""
+
+    def post(self, request, run_id):
+        workflow_run = WorkflowRun.objects.filter(pk=run_id).first()
+        if workflow_run is None:
+            return Response({"detail": "Workflow run not found."}, status=status.HTTP_404_NOT_FOUND)
+        if workflow_run.status != "paused":
+            return Response(
+                {"detail": f"Cannot resume run with status '{workflow_run.status}'. Only paused runs can be resumed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        on_failure = request.data.get("on_failure") or "stop"
+        if on_failure not in ("stop", "continue"):
+            return Response(
+                {"detail": "on_failure must be 'stop' or 'continue'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        workflow_run.pause_requested = False
+        workflow_run.status = "pending"
+        workflow_run.save(update_fields=["pause_requested", "status"])
+
+        from node_editor.tasks import run_workflow_task
+
+        run_workflow_task.delay(
+            workflow_run.workflow_id,
+            None,
+            workflow_run.triggered_by,
+            workflow_run_id=workflow_run.id,
+            on_failure=on_failure,
+        )
+
+        return Response(
+            {
+                "run_id": workflow_run.id,
+                "workflow_id": workflow_run.workflow_id,
+                "status": "pending",
+                "current_node_html_id": workflow_run.current_node_html_id,
+                "ws_url": _build_ws_url(request, workflow_run.id),
+                "message": "Resume enqueued.",
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )

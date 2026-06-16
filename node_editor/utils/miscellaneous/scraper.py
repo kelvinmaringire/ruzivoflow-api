@@ -28,6 +28,10 @@ from playwright.async_api import (
 from playwright.sync_api import sync_playwright
 from node_editor.models import NodeItem
 from node_editor.utils.data.api import _persist_parquet
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1869,9 +1873,15 @@ def _build_config_response(url: str | None, selectors: list[dict]) -> dict:
 
 def _build_dataframe_response(node_item: NodeItem, df: pd.DataFrame, url: str) -> dict:
     parquet_doc = _persist_parquet(node_item, df)
+    preview_max_rows = resolve_preview_max_rows(node_item.formData)
+    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
+
     return {
         "url": url,
-        "html_table": df.head().to_html(index=False),
+        "plotly_figure": plotly_figure,
+        "figure": plotly_figure,
+        "preview_max_rows": preview_max_rows,
+        "max_rows": preview_max_rows,
         "stats": {
             "rows": len(df),
             "columns": len(df.columns),

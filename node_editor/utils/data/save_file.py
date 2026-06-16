@@ -4,6 +4,10 @@ from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from wagtail.models import Collection
 from node_editor.models import NodeItem
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 
 VALID_FORMATS = {'json', 'csv', 'excel'}
@@ -71,8 +75,14 @@ def init_save_file_from_parent(node_item):
             collection=collection
         )
 
+    preview_max_rows = resolve_preview_max_rows(node_item.formData)
+    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
+
     return {
-        'html_table': df.head().to_html(index=False),
+        'plotly_figure': plotly_figure,
+        'figure': plotly_figure,
+        'preview_max_rows': preview_max_rows,
+        'max_rows': preview_max_rows,
         'stats': {
             'rows': len(df),
             'columns': len(df.columns),
@@ -149,11 +159,17 @@ def save_file(form_data):
                 collection=collection
             )
 
+        preview_max_rows = resolve_preview_max_rows(form_data)
+        plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
+
         return {
-            'html_table': df.head().to_html(index=False),
+            'plotly_figure': plotly_figure,
+            'figure': plotly_figure,
+            'preview_max_rows': preview_max_rows,
+            'max_rows': preview_max_rows,
             'stats': {
-                'rows': len(df),
-                'columns': len(df.columns),
+                'rows': int(len(df)),
+                'columns': int(len(df.columns)),
                 'column_names': list(df.columns)
             },
             'file_id': document.id,

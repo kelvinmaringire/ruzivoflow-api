@@ -16,6 +16,12 @@ from .views import (
     ScraperSessionListCreate,
     ScraperSessionDetail,
     DownloadFile,
+    WorkflowRunStart,
+    WorkflowRunList,
+    WorkflowRunDetail,
+    WorkflowRunPause,
+    WorkflowRunResume,
+    WorkflowAssistant,
 )
 
 
@@ -35,5 +41,11 @@ urlpatterns = [
     path('download_file/', DownloadFile.as_view()),
     path('scraper/session/', ScraperSessionListCreate.as_view()),
     path('scraper/session/<str:session_id>/', ScraperSessionDetail.as_view()),
+    path('runs/<int:run_id>/', WorkflowRunDetail.as_view()),
+    path('runs/<int:run_id>/pause/', WorkflowRunPause.as_view()),
+    path('runs/<int:run_id>/resume/', WorkflowRunResume.as_view()),
+    path('<int:pk>/assistant/', WorkflowAssistant.as_view()),
+    path('<int:pk>/run/', WorkflowRunStart.as_view()),
+    path('<int:pk>/runs/', WorkflowRunList.as_view()),
 
 ]

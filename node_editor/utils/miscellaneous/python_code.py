@@ -16,6 +16,10 @@ from wagtail.documents.models import Document
 from wagtail.models import Collection
 
 from node_editor.models import NodeItem
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 DEFAULT_TIMEOUT = 60
 RUNNER_SCRIPT = """
@@ -234,8 +238,14 @@ def python_code(form_data):
         if stderr:
             execution_log = f"{stdout}\n[stderr]\n{stderr}".strip() if stdout else f"[stderr]\n{stderr}"
 
+        preview_max_rows = resolve_preview_max_rows(form_data)
+        plotly_figure = dataframe_to_plotly_table(output_df, max_rows=preview_max_rows)
+
         return {
-            'html_table': output_df.head().to_html(index=False),
+            'plotly_figure': plotly_figure,
+            'figure': plotly_figure,
+            'preview_max_rows': preview_max_rows,
+            'max_rows': preview_max_rows,
             'stats': {
                 'rows': len(output_df),
                 'columns': len(output_df.columns),

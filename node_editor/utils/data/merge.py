@@ -19,6 +19,10 @@ from wagtail.documents.models import Document
 from wagtail.models import Collection
 
 from node_editor.models import Connection, NodeItem
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 
 _JOIN_TYPES = frozenset({"inner", "left", "right", "outer"})
 _CONFLICT_MODES = frozenset({"suffix", "drop_right", "drop_left", "manual"})
@@ -414,8 +418,14 @@ def merge_dataframe(form_data: dict) -> dict:
     out_doc = _persist_parquet(merge_node, result)
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
+    preview_max_rows = resolve_preview_max_rows(form_data)
+    plotly_figure = dataframe_to_plotly_table(result, max_rows=preview_max_rows)
+
     return {
-        "html_table": result.head(20).to_html(index=False),
+        "plotly_figure": plotly_figure,
+        "figure": plotly_figure,
+        "preview_max_rows": preview_max_rows,
+        "max_rows": preview_max_rows,
         "stats": {
             "rows": len(result),
             "columns": len(result.columns),
