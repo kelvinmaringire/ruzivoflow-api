@@ -320,6 +320,49 @@ class WorkflowAssistant(APIView):
         return Response(payload, status=http_status)
 
 
+class PythonCodeGenerate(APIView):
+    """
+    POST /node_editor/node_item/<node_item_id>/generate_python/
+    Body: { "prompt": "...", "context": { "rows": 10, "columns": 3, "column_names": [] } }
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        from node_editor.utils.miscellaneous.python_code_ai import (
+            PythonCodeAiError,
+            PythonCodeGeminiError,
+            run_python_code_generate,
+        )
+
+        node_item = NodeItem.objects.select_related("workflow").filter(pk=pk).first()
+        if node_item is None:
+            return Response({"detail": "Node item not found."}, status=status.HTTP_404_NOT_FOUND)
+        if node_item.workflow.user_id != request.user.id:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        user_prompt = request.data.get("prompt", "")
+        context = request.data.get("context") or {}
+        if not isinstance(context, dict):
+            return Response(
+                {"detail": "context must be an object."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            result = run_python_code_generate(
+                node_item,
+                user_prompt=user_prompt,
+                context=context,
+            )
+        except PythonCodeAiError as exc:
+            return Response({"detail": str(exc)}, status=exc.status_code)
+        except PythonCodeGeminiError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response(result, status=status.HTTP_200_OK)
+
+
 class WorkflowRunStart(APIView):
     """
     POST /node_editor/<workflow_id>/run/

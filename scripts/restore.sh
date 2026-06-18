@@ -6,6 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+# shellcheck source=rclone-common.sh
+source "$SCRIPT_DIR/rclone-common.sh"
+
 # Configuration (override via env)
 RCLONE_REMOTE="${RCLONE_REMOTE:-gdrive}"
 RCLONE_BASE="${RCLONE_BASE:-Backups}"
@@ -44,6 +47,8 @@ if ! command -v unzip &>/dev/null; then
   echo "Error: unzip is required for restore"
   exit 1
 fi
+
+ensure_rclone_remote "$RCLONE_REMOTE"
 
 # Resolve backup filename
 if [ "$TARGET" = "latest" ]; then

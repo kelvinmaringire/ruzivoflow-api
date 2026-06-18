@@ -22,6 +22,7 @@ from .views import (
     WorkflowRunPause,
     WorkflowRunResume,
     WorkflowAssistant,
+    PythonCodeGenerate,
 )
 
 
@@ -36,6 +37,7 @@ urlpatterns = [
     path('node_item/', NodeItemListCreate.as_view()),
     path('node_item/<int:pk>/', NodeItemDetail.as_view()),
     path('node_item/form_data/<int:pk>/', NodeItemUpdateFormData.as_view()),
+    path('node_item/<int:pk>/generate_python/', PythonCodeGenerate.as_view()),
     path('connection/', ConnectionListCreate.as_view()),
     path('connection/<int:pk>/', ConnectionNodeDetail.as_view()),
     path('download_file/', DownloadFile.as_view()),

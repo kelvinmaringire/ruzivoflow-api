@@ -24,6 +24,30 @@ Creates a timestamped zip (e.g. `ruzivoflow_20240227_143022.zip`) containing:
 
 Uploads to `gdrive:Backups/ruzivoflow/` and keeps a maximum of 2 backups (deletes oldest when a 3rd is created).
 
+### Google Drive token (rclone)
+
+rclone stores OAuth tokens in `~/.config/rclone/rclone.conf`. Short-lived access tokens refresh automatically **only while the refresh token is valid**.
+
+| Cause of `invalid_grant` | Fix |
+|--------------------------|-----|
+| OAuth app in **Testing** mode | [Publish to Production](https://console.cloud.google.com/apis/credentials/consent) (Testing refresh tokens expire after ~7 days) |
+| Token revoked / unused 6+ months | Reconnect (below) |
+| Client secret rotated | Reconnect with new secret |
+
+**Reconnect after expiry (on VPS):**
+
+```bash
+rclone config reconnect gdrive:
+# Answer: y
+# Complete browser authorization (or paste token from `rclone authorize "drive"` on your laptop)
+```
+
+**Weekly health check (optional cron):**
+
+```bash
+0 3 * * 0 cd /root/srv/ruzivoflow-api && bash scripts/rclone-healthcheck.sh >> rclone-health.log 2>&1
+```
+
 ### Restore
 
 ```bash
