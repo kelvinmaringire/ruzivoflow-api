@@ -20,8 +20,8 @@ class NodeAdmin(ModelAdmin):
     model = Node
     menu_label = "Nodes (catalog)"
     menu_icon = "snippet"
-    list_display = ("name", "category", "html_id", "type", "order", "show", "disabled")
-    list_filter = ("category", "show", "disabled", "type")
+    list_display = ("name", "category", "html_id", "type", "order", "show")
+    list_filter = ("category", "show", "type")
     search_fields = ("name", "html_id", "type")
     ordering = ("order", "name")
 
@@ -57,7 +57,6 @@ class NodeItemAdmin(ModelAdmin):
         "html_id",
         "original_id",
         "original_name",
-        "filename",
     )
     ordering = ("workflow", "name")
 

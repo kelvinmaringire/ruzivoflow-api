@@ -4,6 +4,9 @@ Line chart node: builds Plotly JSON for LineChart.vue (Plotly.react).
 PUT .../node_item/form_data/<id>/ with x_column, y_column, theme, mode, line_shape,
 line_dash, connect_gaps, and input_data.
 Loads upstream data via _load_input_dataframe (parent parquet preferred).
+
+Keep VALID_* / DEFAULT_* in sync with ruzivoflow-web
+src/components/Editor/Visualization/utils/lineChartConfig.js.
 """
 from __future__ import annotations
 
@@ -11,7 +14,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 import pandas as pd
 import plotly.express as px
@@ -19,6 +22,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -145,12 +152,6 @@ def _resolve_mode(form_data: dict) -> str:
         mode = raw.strip()
         if mode in VALID_MODES:
             return mode
-    # Legacy boolean markers flag from earlier backend drafts.
-    markers = _pick(form_data, "markers", "show_markers", "showMarkers")
-    if isinstance(markers, bool) and markers:
-        return "lines+markers"
-    if isinstance(markers, str) and markers.strip().lower() in {"1", "true", "yes", "on"}:
-        return "lines+markers"
     return DEFAULT_MODE
 
 
@@ -245,17 +246,15 @@ def line_chart(form_data: dict) -> dict:
 
     def _finish(result: dict, step: str) -> dict:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        summary = _summarize_response(result)
         _log_step(
             f"line_chart done ({step})",
             elapsed_ms=elapsed_ms,
-            **summary,
+            **_summarize_response(result),
         )
         if LINE_CHART_DEBUG:
             try:
                 payload_bytes = len(json.dumps(result, default=str))
             except Exception as enc_err:
-                payload_bytes = -1
                 _log_step(
                     "response_json_size failed",
                     level=logging.WARNING,
@@ -271,27 +270,8 @@ def line_chart(form_data: dict) -> dict:
 
     _log_step("line_chart start", **_summarize_form_data(form_data))
 
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        _log_step("line_chart fail", reason="missing node_item_id")
+    if _pick(form_data, "node_item_id", "nodeItemId") is None:
         raise ValueError("node_item_id is required.")
-
-    try:
-        node_item = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist:
-        _log_step("line_chart fail", reason="node not found", node_item_id=node_item_id)
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.") from None
-
-    _log_step(
-        "node_item loaded",
-        node_item_id=node_item_id,
-        html_id=node_item.html_id,
-        parent_id=node_item.parent_id,
-        parent_parquet=(node_item.parent.response_data or {}).get("parquet_file_id")
-        if node_item.parent
-        else None,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
 
     x_col = _pick(form_data, "x_column", "xColumn")
     y_col = _pick(form_data, "y_column", "yColumn")
@@ -301,9 +281,7 @@ def line_chart(form_data: dict) -> dict:
     line_dash = _resolve_line_dash(form_data)
     connect_gaps = _resolve_connect_gaps(form_data)
 
-    if not x_col or not str(x_col).strip():
-        return _finish(_soft_error("x_column and y_column are required."), "validation")
-    if not y_col or not str(y_col).strip():
+    if not x_col or not str(x_col).strip() or not y_col or not str(y_col).strip():
         return _finish(_soft_error("x_column and y_column are required."), "validation")
 
     x_col = str(x_col).strip()
@@ -312,13 +290,8 @@ def line_chart(form_data: dict) -> dict:
     if x_col == y_col:
         return _finish(_soft_error("X and Y columns must be different."), "validation")
 
-    _log_step("load_input_dataframe start", elapsed_ms=int((time.monotonic() - t0) * 1000))
     t_load = time.monotonic()
-    try:
-        df, err = _load_input_dataframe(form_data)
-    except Exception:
-        logger.exception("[LINE_CHART] | load_input_dataframe raised")
-        raise
+    df, err = _load_input_dataframe(form_data)
     load_ms = int((time.monotonic() - t_load) * 1000)
     _log_step(
         "load_input_dataframe done",
@@ -340,19 +313,6 @@ def line_chart(form_data: dict) -> dict:
 
     upstream_stats = (form_data.get("input_data") or {}).get("stats")
     full_stats = _stats_from_df(df)
-    _log_step(
-        "dataframe ready",
-        rows=full_stats["rows"],
-        columns=full_stats["columns"],
-        x_column=x_col,
-        y_column=y_col,
-        theme=theme,
-        mode=mode,
-        line_shape=line_shape,
-        line_dash=line_dash,
-        connect_gaps=connect_gaps,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
 
     if x_col not in df.columns:
         return _finish(
@@ -405,36 +365,26 @@ def line_chart(form_data: dict) -> dict:
     # Plotly connects points in row order; sort by x to avoid backward lines.
     plot_df = plot_df.sort_values(by=x_col, kind="mergesort")
 
-    _log_step(
-        "plotly build start",
-        plot_rows=len(plot_df),
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
     t_plot = time.monotonic()
-    try:
-        fig = px.line(plot_df, x=x_col, y=y_col)
-        fig.update_traces(
-            mode=mode,
-            line_shape=line_shape,
-            connectgaps=connect_gaps,
-            line={"dash": line_dash},
-        )
-        layout_kwargs: dict = {
-            "title": f"{y_col} × {x_col}",
-            "autosize": True,
-            "paper_bgcolor": "rgba(0,0,0,0)",
-            "plot_bgcolor": "rgba(0,0,0,0)",
-        }
-        if theme == "none":
-            fig.update_layout(**layout_kwargs)
-        else:
-            fig.update_layout(template=theme, **layout_kwargs)
+    fig = px.line(plot_df, x=x_col, y=y_col)
+    fig.update_traces(
+        mode=mode,
+        line_shape=line_shape,
+        connectgaps=connect_gaps,
+        line={"dash": line_dash},
+    )
+    layout_kwargs: dict = {
+        "title": f"{y_col} × {x_col}",
+        "autosize": True,
+        "paper_bgcolor": "rgba(0,0,0,0)",
+        "plot_bgcolor": "rgba(0,0,0,0)",
+    }
+    if theme == "none":
+        fig.update_layout(**layout_kwargs)
+    else:
+        fig.update_layout(template=theme, **layout_kwargs)
 
-        plotly_figure = _figure_to_plotly_dict(fig)
-    except Exception:
-        logger.exception("[LINE_CHART] | plotly build raised")
-        raise
-
+    plotly_figure = _figure_to_plotly_dict(fig)
     plot_ms = int((time.monotonic() - t_plot) * 1000)
     _log_step(
         "plotly build done",
@@ -443,7 +393,7 @@ def line_chart(form_data: dict) -> dict:
         elapsed_ms=int((time.monotonic() - t0) * 1000),
     )
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "plotly_figure": plotly_figure,
         "figure": plotly_figure,
         "stats": full_stats,
@@ -458,3 +408,22 @@ def line_chart(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _line_chart_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="LINE_CHART",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[LINE_CHART] PUT form_data start | pk=%s node_item_id=%s x=%s y=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("x_column"),
+            summary.get("y_column"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("line_chart", _line_chart_form_data_update_context)

@@ -1,6 +1,9 @@
 """
 Box plot node: builds Plotly JSON for BoxPlotNodePanel.vue (Plotly.react).
 
+Keep layout defaults in sync with ruzivoflow-web
+src/components/Editor/Visualization/utils/boxChartConfig.js.
+
 PUT .../node_item/form_data/<id>/ with y_columns, optional category_column (x_column)
 and group_column, theme, orientation, boxpoints, boxmean, boxmode, jitter, pointpos,
 and input_data.
@@ -12,7 +15,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 import pandas as pd
 import plotly.express as px
@@ -20,6 +23,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +48,11 @@ VALID_THEMES = frozenset({
 
 VALID_BOXPOINTS = frozenset({"outliers", "all", "suspectedoutliers", "false", "none"})
 
-VALID_ORIENTATIONS = frozenset({"v", "vertical", "h", "horizontal"})
-
 VALID_BOXMEAN = frozenset({"false", "true", "sd", "none"})
 
 VALID_BOXMODES = frozenset({"group", "overlay"})
+
+VALID_ORIENTATIONS = frozenset({"v", "vertical", "h", "horizontal"})
 
 DEFAULT_THEME = "plotly_dark"
 DEFAULT_ORIENTATION = "v"
@@ -262,11 +269,9 @@ def _summarize_form_data(form_data: dict) -> dict:
 def _summarize_response(result: dict) -> dict:
     fig = result.get("plotly_figure")
     trace_count = len(fig.get("data", [])) if isinstance(fig, dict) else 0
-    trace0 = fig.get("data", [{}])[0] if trace_count else {}
     return {
         "has_plotly_figure": fig is not None and trace_count > 0,
         "trace_count": trace_count,
-        "trace_type": trace0.get("type"),
         "message": result.get("message") or result.get("error"),
         "stats_rows": (result.get("stats") or {}).get("rows"),
         "y_columns": result.get("y_columns"),
@@ -320,10 +325,7 @@ def _build_box_figure(
     y_cols: List[str],
     category_col: Optional[str],
     group_col: Optional[str],
-    boxpoints: Any,
 ) -> Any:
-    box_kwargs: dict[str, Any] = {}
-
     if len(y_cols) == 1:
         y_col = y_cols[0]
         if category_col and group_col:
@@ -357,9 +359,6 @@ def _build_box_figure(
         else:
             box_kwargs = {"x": SERIES_COL, "y": VALUE_COL}
 
-    if boxpoints is not False:
-        box_kwargs["points"] = boxpoints
-
     return px.box(data, **box_kwargs)
 
 
@@ -368,10 +367,7 @@ def _chart_title(
     category_col: Optional[str],
     group_col: Optional[str],
 ) -> str:
-    if len(y_cols) == 1:
-        series_label = y_cols[0]
-    else:
-        series_label = f"{len(y_cols)} series"
+    series_label = y_cols[0] if len(y_cols) == 1 else f"{len(y_cols)} series"
     if category_col and group_col:
         return f"{series_label} by {category_col} and {group_col}"
     if category_col:
@@ -381,6 +377,26 @@ def _chart_title(
     if len(y_cols) == 1:
         return f"Distribution of {y_cols[0]}"
     return f"Distribution of {len(y_cols)} value columns"
+
+
+def _column_error(
+    message: str,
+    *,
+    full_stats: dict,
+    y_cols: list[str],
+    category_col: Optional[str],
+    group_col: Optional[str],
+    theme: str,
+) -> dict:
+    return _soft_error(
+        message,
+        stats=full_stats,
+        y_columns=y_cols,
+        x_column=category_col,
+        category_column=category_col,
+        group_column=group_col,
+        theme=theme,
+    )
 
 
 def init_box_plot_from_parent(node_item: NodeItem) -> dict:
@@ -442,17 +458,15 @@ def box_plot(form_data: dict) -> dict:
 
     def _finish(result: dict, step: str) -> dict:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        summary = _summarize_response(result)
         _log_step(
             f"box_plot done ({step})",
             elapsed_ms=elapsed_ms,
-            **summary,
+            **_summarize_response(result),
         )
         if BOX_PLOT_DEBUG:
             try:
                 payload_bytes = len(json.dumps(result, default=str))
             except Exception as enc_err:
-                payload_bytes = -1
                 _log_step(
                     "response_json_size failed",
                     level=logging.WARNING,
@@ -468,16 +482,8 @@ def box_plot(form_data: dict) -> dict:
 
     _log_step("box_plot start", **_summarize_form_data(form_data))
 
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        _log_step("box_plot fail", reason="missing node_item_id")
+    if _pick(form_data, "node_item_id", "nodeItemId") is None:
         raise ValueError("node_item_id is required.")
-
-    try:
-        node_item = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist:
-        _log_step("box_plot fail", reason="node not found", node_item_id=node_item_id)
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.") from None
 
     category_col = _resolve_category_column(form_data)
     group_col = _resolve_group_column(form_data)
@@ -489,23 +495,8 @@ def box_plot(form_data: dict) -> dict:
     jitter = _resolve_jitter(form_data)
     pointpos = _resolve_pointpos(form_data)
 
-    _log_step(
-        "node_item loaded",
-        node_item_id=node_item_id,
-        html_id=node_item.html_id,
-        parent_id=node_item.parent_id,
-        category_column=category_col,
-        group_column=group_col,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
-
-    _log_step("load_input_dataframe start", elapsed_ms=int((time.monotonic() - t0) * 1000))
     t_load = time.monotonic()
-    try:
-        df, err = _load_input_dataframe(form_data)
-    except Exception:
-        logger.exception("[BOX_PLOT] | load_input_dataframe raised")
-        raise
+    df, err = _load_input_dataframe(form_data)
     load_ms = int((time.monotonic() - t_load) * 1000)
     _log_step(
         "load_input_dataframe done",
@@ -528,47 +519,29 @@ def box_plot(form_data: dict) -> dict:
     upstream_stats = (form_data.get("input_data") or {}).get("stats")
     full_stats = _stats_from_df(df)
     y_cols = _resolve_y_columns(form_data, list(df.columns))
+    y_col_set = set(y_cols)
 
-    if not y_cols:
+    if (
+        not y_cols
+        or (category_col and category_col in y_col_set)
+        or (group_col and (group_col in y_col_set or group_col == category_col))
+    ):
         return _finish(
             _soft_error(
                 "Choose at least one value column; category and group must not duplicate values.",
             ),
-            "validation",
-        )
-
-    used = set(y_cols)
-    if category_col and category_col in used:
-        return _finish(
-            _soft_error(
-                "Choose at least one value column; category and group must not duplicate values.",
-            ),
-            "validation",
-        )
-    if group_col and (group_col in used or group_col == category_col):
-        return _finish(
-            _soft_error(
-                "Choose at least one value column; category and group must not duplicate values.",
-            ),
-            "validation",
-        )
-
-    if len(y_cols) != len(set(y_cols)):
-        return _finish(
-            _soft_error("Value columns must be distinct from one another."),
             "validation",
         )
 
     for label, col in (("category", category_col), ("group", group_col)):
         if col and col not in df.columns:
             return _finish(
-                _soft_error(
+                _column_error(
                     f'Column not found in data: "{col}"',
-                    stats=full_stats,
-                    y_columns=y_cols,
-                    x_column=category_col,
-                    category_column=category_col,
-                    group_column=group_col,
+                    full_stats=full_stats,
+                    y_cols=y_cols,
+                    category_col=category_col,
+                    group_col=group_col,
                     theme=theme,
                 ),
                 f"missing_{label}_column",
@@ -577,13 +550,12 @@ def box_plot(form_data: dict) -> dict:
     for y_col in y_cols:
         if y_col not in df.columns:
             return _finish(
-                _soft_error(
+                _column_error(
                     f'Column not found in data: "{y_col}"',
-                    stats=full_stats,
-                    y_columns=y_cols,
-                    x_column=category_col,
-                    category_column=category_col,
-                    group_column=group_col,
+                    full_stats=full_stats,
+                    y_cols=y_cols,
+                    category_col=category_col,
+                    group_col=group_col,
                     theme=theme,
                 ),
                 "missing_y_column",
@@ -597,37 +569,17 @@ def box_plot(form_data: dict) -> dict:
     )
     if plot_df.empty:
         return _finish(
-            _soft_error(
+            _column_error(
                 "Value columns must contain numeric data.",
-                stats=full_stats,
-                y_columns=y_cols,
-                x_column=category_col,
-                category_column=category_col,
-                group_column=group_col,
+                full_stats=full_stats,
+                y_cols=y_cols,
+                category_col=category_col,
+                group_col=group_col,
                 theme=theme,
             ),
             "non_numeric_y",
         )
 
-    _log_step(
-        "dataframe ready",
-        rows=full_stats["rows"],
-        columns=full_stats["columns"],
-        plot_rows=len(plot_df),
-        y_columns=y_cols,
-        category_column=category_col,
-        group_column=group_col,
-        theme=theme,
-        boxpoints=boxpoints,
-        orientation=orientation,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
-
-    _log_step(
-        "plotly build start",
-        plot_rows=len(plot_df),
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
     t_plot = time.monotonic()
     try:
         fig = _build_box_figure(
@@ -635,10 +587,9 @@ def box_plot(form_data: dict) -> dict:
             y_cols=y_cols,
             category_col=category_col,
             group_col=group_col,
-            boxpoints=boxpoints,
         )
 
-        trace_updates: dict[str, Any] = {"type": "box"}
+        trace_updates: dict[str, Any] = {}
         if boxmean is not False:
             trace_updates["boxmean"] = boxmean
         if orientation == "h":
@@ -647,8 +598,8 @@ def box_plot(form_data: dict) -> dict:
             trace_updates["boxpoints"] = boxpoints
             trace_updates["jitter"] = jitter
             trace_updates["pointpos"] = pointpos
-
-        fig.update_traces(**trace_updates)
+        if trace_updates:
+            fig.update_traces(**trace_updates)
 
         layout_kwargs: dict[str, Any] = {
             "title": _chart_title(y_cols, category_col, group_col),
@@ -677,7 +628,7 @@ def box_plot(form_data: dict) -> dict:
         elapsed_ms=int((time.monotonic() - t0) * 1000),
     )
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "plotly_figure": plotly_figure,
         "figure": plotly_figure,
         "stats": full_stats,
@@ -701,3 +652,21 @@ def box_plot(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _box_plot_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="BOX_PLOT",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[BOX_PLOT] PUT form_data start | pk=%s node_item_id=%s y=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("y_columns"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("box_plot", _box_plot_form_data_update_context)

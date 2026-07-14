@@ -1,0 +1,81 @@
+from rest_framework.serializers import Field
+
+
+def _price_value(block, key):
+    price = block.get("price") or {}
+    if not isinstance(price, dict):
+        return None
+    value = price.get(key)
+    return value if value is not None and value != "" else None
+
+
+def _price_label_value(block, key):
+    labels = block.get("priceLabel") or {}
+    if not isinstance(labels, dict):
+        return None
+    value = labels.get(key)
+    return value or None
+
+
+def _cta_to_representation(cta):
+    if not cta:
+        return None
+    data = {
+        "label": cta.get("label"),
+        "kind": cta.get("kind") or "outline",
+    }
+    to_name = cta.get("to_name")
+    if to_name:
+        data["to"] = {"name": to_name}
+    action = cta.get("action")
+    if action:
+        data["action"] = action
+    message = cta.get("message")
+    if message:
+        data["message"] = message
+    return data
+
+
+class PlanCardsField(Field):
+    def to_representation(self, value):
+        data = []
+        for item in value or []:
+            block = item.value
+            features = []
+            for feature in block.get("features") or []:
+                if isinstance(feature, dict):
+                    features.append({
+                        "text": feature.get("text"),
+                        "included": bool(feature.get("included")),
+                    })
+            data.append({
+                "id": block.get("id"),
+                "name": block.get("name"),
+                "badge": block.get("badge") or None,
+                "highlighted": bool(block.get("highlighted")),
+                "description": block.get("description"),
+                "price": {
+                    "monthly": _price_value(block, "monthly"),
+                    "yearly": _price_value(block, "yearly"),
+                },
+                "priceLabel": {
+                    "monthly": _price_label_value(block, "monthly"),
+                    "yearly": _price_label_value(block, "yearly"),
+                },
+                "cta": _cta_to_representation(block.get("cta")),
+                "features": features,
+            })
+        return data
+
+
+class FaqsField(Field):
+    def to_representation(self, value):
+        data = []
+        for item in value or []:
+            block = item.value
+            data.append({
+                "id": block.get("id"),
+                "question": block.get("question"),
+                "answer": block.get("answer"),
+            })
+        return data

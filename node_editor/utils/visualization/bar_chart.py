@@ -18,6 +18,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -364,3 +368,22 @@ def bar_chart(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _bar_chart_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="BAR_CHART",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[BAR_CHART] PUT form_data start | pk=%s node_item_id=%s x=%s y=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("x_column"),
+            summary.get("y_column"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("bar_chart", _bar_chart_form_data_update_context)

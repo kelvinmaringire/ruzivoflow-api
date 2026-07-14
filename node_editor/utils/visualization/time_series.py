@@ -1,6 +1,9 @@
 """
 Time series node: builds Plotly JSON for TimeSeriesNodePanel.vue (Plotly.react).
 
+Keep layout defaults in sync with ruzivoflow-web
+src/components/Editor/Visualization/utils/timeSeriesChartConfig.js.
+
 PUT .../node_item/form_data/<id>/ with date_column (or x_column), y_columns (or y_column),
 theme, mode, rangeslider, rangeselector, connect_gaps, x_range_start, x_range_end, and input_data.
 Loads upstream data via _load_input_dataframe (parent parquet preferred).
@@ -11,7 +14,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 import pandas as pd
 import plotly.express as px
@@ -19,6 +22,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +47,22 @@ VALID_MODES = frozenset({"lines", "markers", "lines+markers"})
 DEFAULT_THEME = "plotly_dark"
 DEFAULT_MODE = "lines"
 MAX_Y_COLUMNS = 12
+
+# Layout chrome — mirror timeSeriesChartConfig.js
+LAYOUT_MARGIN_TOP_WITH_SELECTOR = 96
+LAYOUT_MARGIN_TOP_DEFAULT = 56
+LAYOUT_MARGIN_BOTTOM_WITH_SLIDER = 80
+LAYOUT_MARGIN_BOTTOM_DEFAULT = 48
+LAYOUT_MARGIN_LEFT = 56
+LAYOUT_MARGIN_RIGHT_DEFAULT = 24
+LAYOUT_MARGIN_RIGHT_WITH_LEGEND = 100
+RANGE_SLIDER_THICKNESS = 0.065
+RANGE_SELECTOR_Y = 1.14
+TITLE_Y_WITH_SELECTOR = 0.995
+TITLE_Y_DEFAULT = 0.98
+
+_X_RANGE_START_KEYS = ("x_range_start", "xRangeStart", "range_x_start", "rangeXStart")
+_X_RANGE_END_KEYS = ("x_range_end", "xRangeEnd", "range_x_end", "rangeXEnd")
 
 
 def _log_step(step: str, *, level: int = logging.INFO, **extra: Any) -> None:
@@ -104,15 +127,6 @@ def _resolve_mode(form_data: dict) -> str:
     return DEFAULT_MODE
 
 
-def _resolve_connect_gaps(form_data: dict) -> bool:
-    raw = _pick(form_data, "connect_gaps", "connectGaps", default=False)
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(raw)
-
-
 def _resolve_bool(form_data: dict, *keys: str, default: bool = False) -> bool:
     raw = _pick(form_data, *keys, default=default)
     if isinstance(raw, bool):
@@ -120,28 +134,6 @@ def _resolve_bool(form_data: dict, *keys: str, default: bool = False) -> bool:
     if isinstance(raw, str):
         return raw.strip().lower() in {"1", "true", "yes", "on"}
     return bool(raw)
-
-
-def _resolve_rangeslider(form_data: dict) -> bool:
-    return _resolve_bool(
-        form_data,
-        "rangeslider",
-        "range_slider",
-        "rangeSlider",
-        "rangeslider_visible",
-        "rangesliderVisible",
-        default=True,
-    )
-
-
-def _resolve_rangeselector(form_data: dict) -> bool:
-    return _resolve_bool(
-        form_data,
-        "rangeselector",
-        "range_selector",
-        "rangeSelector",
-        default=True,
-    )
 
 
 def _resolve_optional_str(form_data: dict, *keys: str) -> Optional[str]:
@@ -197,15 +189,25 @@ def _summarize_form_data(form_data: dict) -> dict:
         "y_columns": _resolve_y_columns(form_data, list(column_names)),
         "theme": _resolve_theme(form_data),
         "mode": _resolve_mode(form_data),
-        "connect_gaps": _resolve_connect_gaps(form_data),
-        "rangeslider": _resolve_rangeslider(form_data),
-        "rangeselector": _resolve_rangeselector(form_data),
-        "x_range_start": _resolve_optional_str(
-            form_data, "x_range_start", "xRangeStart", "range_x_start", "rangeXStart",
+        "connect_gaps": _resolve_bool(form_data, "connect_gaps", "connectGaps"),
+        "rangeslider": _resolve_bool(
+            form_data,
+            "rangeslider",
+            "range_slider",
+            "rangeSlider",
+            "rangeslider_visible",
+            "rangesliderVisible",
+            default=True,
         ),
-        "x_range_end": _resolve_optional_str(
-            form_data, "x_range_end", "xRangeEnd", "range_x_end", "rangeXEnd",
+        "rangeselector": _resolve_bool(
+            form_data,
+            "rangeselector",
+            "range_selector",
+            "rangeSelector",
+            default=True,
         ),
+        "x_range_start": _resolve_optional_str(form_data, *_X_RANGE_START_KEYS),
+        "x_range_end": _resolve_optional_str(form_data, *_X_RANGE_END_KEYS),
         "input_data_keys": sorted(input_data.keys()) if isinstance(input_data, dict) else [],
         "input_parquet_file_id": input_data.get("parquet_file_id"),
         "input_rows": stats.get("rows"),
@@ -218,15 +220,9 @@ def _summarize_form_data(form_data: dict) -> dict:
 def _summarize_response(result: dict) -> dict:
     fig = result.get("plotly_figure")
     trace_count = len(fig.get("data", [])) if isinstance(fig, dict) else 0
-    trace0 = fig.get("data", [{}])[0] if trace_count else {}
-    layout = fig.get("layout", {}) if isinstance(fig, dict) else {}
-    xaxis = layout.get("xaxis", {}) if isinstance(layout, dict) else {}
     return {
         "has_plotly_figure": fig is not None and trace_count > 0,
         "trace_count": trace_count,
-        "trace_type": trace0.get("type"),
-        "trace_mode": trace0.get("mode"),
-        "xaxis_type": xaxis.get("type"),
         "message": result.get("message") or result.get("error"),
         "stats_rows": (result.get("stats") or {}).get("rows"),
         "date_column": result.get("date_column"),
@@ -248,7 +244,15 @@ def _coerce_datetime_series(series: pd.Series) -> pd.Series:
     return pd.to_datetime(series, errors="coerce")
 
 
-def _default_range_selector() -> dict:
+_LIGHT_THEMES = frozenset({"plotly", "plotly_white", "simple_white", "ggplot2", "seaborn"})
+
+
+def _is_light_theme(theme: str) -> bool:
+    return theme in _LIGHT_THEMES
+
+
+def _default_range_selector(theme: str) -> dict:
+    light = _is_light_theme(theme)
     return {
         "buttons": [
             {"count": 1, "label": "1m", "step": "month", "stepmode": "backward"},
@@ -257,12 +261,40 @@ def _default_range_selector() -> dict:
             {"count": 1, "label": "1y", "step": "year", "stepmode": "backward"},
             {"step": "all"},
         ],
+        "bgcolor": "rgba(0,0,0,0)",
+        "activecolor": "rgba(99, 102, 241, 0.22)" if light else "rgba(99, 102, 241, 0.38)",
+        "bordercolor": "rgba(100, 116, 139, 0.45)" if light else "rgba(148, 163, 184, 0.4)",
+        "borderwidth": 1,
+        "font": {"color": "#334155" if light else "#e2e8f0", "size": 11},
+        "x": 0,
+        "xanchor": "left",
+        "y": RANGE_SELECTOR_Y,
+        "yanchor": "top",
     }
+
+
+def _rangeslider_config(theme: str) -> dict:
+    light = _is_light_theme(theme)
+    return {
+        "visible": True,
+        "thickness": RANGE_SLIDER_THICKNESS,
+        "bgcolor": "rgba(241, 245, 249, 0.95)" if light else "rgba(15, 23, 42, 0.92)",
+        "bordercolor": "rgba(100, 116, 139, 0.35)" if light else "rgba(148, 163, 184, 0.28)",
+        "borderwidth": 1,
+    }
+
+
+def _layout_margins(*, rangeslider: bool, rangeselector: bool, show_legend: bool) -> dict[str, int]:
+    top = LAYOUT_MARGIN_TOP_WITH_SELECTOR if rangeselector else LAYOUT_MARGIN_TOP_DEFAULT
+    bottom = LAYOUT_MARGIN_BOTTOM_WITH_SLIDER if rangeslider else LAYOUT_MARGIN_BOTTOM_DEFAULT
+    right = LAYOUT_MARGIN_RIGHT_WITH_LEGEND if show_legend else LAYOUT_MARGIN_RIGHT_DEFAULT
+    return {"t": top, "r": right, "b": bottom, "l": LAYOUT_MARGIN_LEFT}
 
 
 def _apply_xaxis_options(
     fig,
     *,
+    theme: str,
     rangeslider: bool,
     rangeselector: bool,
     x_range_start: Optional[str],
@@ -271,15 +303,33 @@ def _apply_xaxis_options(
     xaxis_kwargs: dict[str, Any] = {"type": "date"}
 
     if rangeslider:
-        xaxis_kwargs["rangeslider"] = {"visible": True}
+        xaxis_kwargs["rangeslider"] = _rangeslider_config(theme)
     if rangeselector:
-        xaxis_kwargs["rangeselector"] = _default_range_selector()
+        xaxis_kwargs["rangeselector"] = _default_range_selector(theme)
     if x_range_start or x_range_end:
         xaxis_kwargs["range"] = [x_range_start, x_range_end]
 
     fig.update_xaxes(**xaxis_kwargs)
     fig.update_traces(hovertemplate="%{x|%B %d, %Y}<br>%{y}<extra></extra>")
     fig.update_layout(hovermode="x unified")
+
+
+def _column_error(
+    message: str,
+    *,
+    full_stats: dict,
+    date_col: str,
+    y_cols: list[str],
+    theme: str,
+) -> dict:
+    return _soft_error(
+        message,
+        stats=full_stats,
+        date_column=date_col,
+        x_column=date_col,
+        y_columns=y_cols,
+        theme=theme,
+    )
 
 
 def init_time_series_from_parent(node_item: NodeItem) -> dict:
@@ -341,17 +391,15 @@ def time_series(form_data: dict) -> dict:
 
     def _finish(result: dict, step: str) -> dict:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        summary = _summarize_response(result)
         _log_step(
             f"time_series done ({step})",
             elapsed_ms=elapsed_ms,
-            **summary,
+            **_summarize_response(result),
         )
         if TIME_SERIES_DEBUG:
             try:
                 payload_bytes = len(json.dumps(result, default=str))
             except Exception as enc_err:
-                payload_bytes = -1
                 _log_step(
                     "response_json_size failed",
                     level=logging.WARNING,
@@ -367,29 +415,31 @@ def time_series(form_data: dict) -> dict:
 
     _log_step("time_series start", **_summarize_form_data(form_data))
 
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        _log_step("time_series fail", reason="missing node_item_id")
+    if _pick(form_data, "node_item_id", "nodeItemId") is None:
         raise ValueError("node_item_id is required.")
-
-    try:
-        node_item = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist:
-        _log_step("time_series fail", reason="node not found", node_item_id=node_item_id)
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.") from None
 
     date_col = _resolve_date_column(form_data)
     theme = _resolve_theme(form_data)
     mode = _resolve_mode(form_data)
-    connect_gaps = _resolve_connect_gaps(form_data)
-    rangeslider = _resolve_rangeslider(form_data)
-    rangeselector = _resolve_rangeselector(form_data)
-    x_range_start = _resolve_optional_str(
-        form_data, "x_range_start", "xRangeStart", "range_x_start", "rangeXStart",
+    connect_gaps = _resolve_bool(form_data, "connect_gaps", "connectGaps")
+    rangeslider = _resolve_bool(
+        form_data,
+        "rangeslider",
+        "range_slider",
+        "rangeSlider",
+        "rangeslider_visible",
+        "rangesliderVisible",
+        default=True,
     )
-    x_range_end = _resolve_optional_str(
-        form_data, "x_range_end", "xRangeEnd", "range_x_end", "rangeXEnd",
+    rangeselector = _resolve_bool(
+        form_data,
+        "rangeselector",
+        "range_selector",
+        "rangeSelector",
+        default=True,
     )
+    x_range_start = _resolve_optional_str(form_data, *_X_RANGE_START_KEYS)
+    x_range_end = _resolve_optional_str(form_data, *_X_RANGE_END_KEYS)
 
     if not date_col:
         return _finish(
@@ -399,22 +449,8 @@ def time_series(form_data: dict) -> dict:
             "validation",
         )
 
-    _log_step(
-        "node_item loaded",
-        node_item_id=node_item_id,
-        html_id=node_item.html_id,
-        parent_id=node_item.parent_id,
-        date_column=date_col,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
-
-    _log_step("load_input_dataframe start", elapsed_ms=int((time.monotonic() - t0) * 1000))
     t_load = time.monotonic()
-    try:
-        df, err = _load_input_dataframe(form_data)
-    except Exception:
-        logger.exception("[TIME_SERIES] | load_input_dataframe raised")
-        raise
+    df, err = _load_input_dataframe(form_data)
     load_ms = int((time.monotonic() - t_load) * 1000)
     _log_step(
         "load_input_dataframe done",
@@ -438,36 +474,21 @@ def time_series(form_data: dict) -> dict:
     full_stats = _stats_from_df(df)
     y_cols = _resolve_y_columns(form_data, list(df.columns))
 
-    if not y_cols:
+    if not y_cols or date_col in y_cols:
         return _finish(
             _soft_error(
                 "Choose a date column and at least one value column that does not duplicate it.",
             ),
-            "validation",
-        )
-
-    if date_col in y_cols:
-        return _finish(
-            _soft_error(
-                "Choose a date column and at least one value column that does not duplicate it.",
-            ),
-            "validation",
-        )
-
-    if len(y_cols) != len(set(y_cols)):
-        return _finish(
-            _soft_error("Value columns must be distinct from one another."),
             "validation",
         )
 
     if date_col not in df.columns:
         return _finish(
-            _soft_error(
+            _column_error(
                 f'Column not found in data: "{date_col}"',
-                stats=full_stats,
-                date_column=date_col,
-                x_column=date_col,
-                y_columns=y_cols,
+                full_stats=full_stats,
+                date_col=date_col,
+                y_cols=y_cols,
                 theme=theme,
             ),
             "missing_date_column",
@@ -476,30 +497,15 @@ def time_series(form_data: dict) -> dict:
     for y_col in y_cols:
         if y_col not in df.columns:
             return _finish(
-                _soft_error(
+                _column_error(
                     f'Column not found in data: "{y_col}"',
-                    stats=full_stats,
-                    date_column=date_col,
-                    x_column=date_col,
-                    y_columns=y_cols,
+                    full_stats=full_stats,
+                    date_col=date_col,
+                    y_cols=y_cols,
                     theme=theme,
                 ),
                 "missing_y_column",
             )
-
-    _log_step(
-        "dataframe ready",
-        rows=full_stats["rows"],
-        columns=full_stats["columns"],
-        date_column=date_col,
-        y_columns=y_cols,
-        theme=theme,
-        mode=mode,
-        connect_gaps=connect_gaps,
-        rangeslider=rangeslider,
-        rangeselector=rangeselector,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
 
     plot_cols = [date_col, *y_cols]
     plot_df = df[plot_cols].copy()
@@ -507,12 +513,11 @@ def time_series(form_data: dict) -> dict:
     plot_df = plot_df.loc[plot_df[date_col].notna()]
     if plot_df.empty:
         return _finish(
-            _soft_error(
+            _column_error(
                 f'Date column "{date_col}" could not be parsed as datetime.',
-                stats=full_stats,
-                date_column=date_col,
-                x_column=date_col,
-                y_columns=y_cols,
+                full_stats=full_stats,
+                date_col=date_col,
+                y_cols=y_cols,
                 theme=theme,
             ),
             "invalid_date_column",
@@ -523,12 +528,11 @@ def time_series(form_data: dict) -> dict:
     plot_df = plot_df.loc[plot_df[y_cols].notna().any(axis=1)]
     if plot_df.empty:
         return _finish(
-            _soft_error(
+            _column_error(
                 "No rows remain with valid dates and numeric values.",
-                stats=full_stats,
-                date_column=date_col,
-                x_column=date_col,
-                y_columns=y_cols,
+                full_stats=full_stats,
+                date_col=date_col,
+                y_cols=y_cols,
                 theme=theme,
             ),
             "empty_after_filter",
@@ -536,21 +540,11 @@ def time_series(form_data: dict) -> dict:
 
     plot_df = plot_df.sort_values(by=date_col, kind="mergesort")
 
-    _log_step(
-        "plotly build start",
-        plot_rows=len(plot_df),
-        trace_count=len(y_cols),
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
     t_plot = time.monotonic()
     try:
         line_y = y_cols[0] if len(y_cols) == 1 else y_cols
         fig = px.line(plot_df, x=date_col, y=line_y)
-        fig.update_traces(
-            type="scatter",
-            mode=mode,
-            connectgaps=connect_gaps,
-        )
+        fig.update_traces(mode=mode, connectgaps=connect_gaps)
 
         if len(y_cols) == 1:
             title = f"{y_cols[0]} over {date_col}"
@@ -558,11 +552,22 @@ def time_series(form_data: dict) -> dict:
             title = f"{len(y_cols)} series over {date_col}"
 
         layout_kwargs: dict[str, Any] = {
-            "title": title,
+            "title": {
+                "text": title,
+                "x": 0.01,
+                "xanchor": "left",
+                "y": TITLE_Y_WITH_SELECTOR if rangeselector else TITLE_Y_DEFAULT,
+                "yanchor": "top",
+            },
             "autosize": True,
             "paper_bgcolor": "rgba(0,0,0,0)",
             "plot_bgcolor": "rgba(0,0,0,0)",
             "xaxis_title": date_col,
+            "margin": _layout_margins(
+                rangeslider=rangeslider,
+                rangeselector=rangeselector,
+                show_legend=len(y_cols) > 1,
+            ),
         }
         if theme == "none":
             fig.update_layout(**layout_kwargs)
@@ -571,6 +576,7 @@ def time_series(form_data: dict) -> dict:
 
         _apply_xaxis_options(
             fig,
+            theme=theme,
             rangeslider=rangeslider,
             rangeselector=rangeselector,
             x_range_start=x_range_start,
@@ -590,7 +596,7 @@ def time_series(form_data: dict) -> dict:
         elapsed_ms=int((time.monotonic() - t0) * 1000),
     )
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "plotly_figure": plotly_figure,
         "figure": plotly_figure,
         "stats": full_stats,
@@ -611,3 +617,22 @@ def time_series(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _time_series_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="TIME_SERIES",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[TIME_SERIES] PUT form_data start | pk=%s node_item_id=%s date=%s y=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("date_column"),
+            summary.get("y_columns"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("time_series", _time_series_form_data_update_context)

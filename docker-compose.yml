@@ -72,40 +72,10 @@ services:
     container_name: ruzivoflow_celery_worker
     image: 7612/ruzivoflow-backend:0.1.0
     entrypoint: []
-    command: ["celery", "-A", "ruzivoflow", "worker", "-l", "info"]
+    command: ["celery", "-A", "ruzivoflow", "worker", "-l", "warning"]
     volumes:
       - .:/app
       - ruzivoflow_media:/app/media
-    env_file:
-      - .env
-    environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/0
-    depends_on:
-      db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-    networks:
-      - ruzivoflow_net
-
-  celery_beat:
-    build: .
-    container_name: ruzivoflow_celery_beat
-    image: 7612/ruzivoflow-backend:0.1.0
-    entrypoint: []
-    command:
-      - celery
-      - -A
-      - ruzivoflow
-      - beat
-      - -l
-      - info
-      - --schedule=/celerybeat/celerybeat-schedule
-    volumes:
-      - .:/app
-      - ruzivoflow_celerybeat:/celerybeat
     env_file:
       - .env
     environment:
@@ -149,7 +119,6 @@ volumes:
   ruzivoflow_static:  # Stores static files persistently
   ruzivoflow_media:   # Stores uploaded media persistently
   ruzivoflow_redis:   # Redis AOF persistence (Celery broker/result backend)
-  ruzivoflow_celerybeat:  # Celery Beat schedule file across restarts
 
 networks:
   ruzivoflow_net: 

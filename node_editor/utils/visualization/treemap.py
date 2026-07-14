@@ -4,6 +4,9 @@ Treemap node: builds Plotly JSON for TreemapNodePanel.vue (Plotly.react).
 PUT .../node_item/form_data/<id>/ with labels_column, parents_column, optional
 values_column and ids_column, theme, textinfo, branchvalues, pathbar, colorscale,
 maxdepth, and input_data.
+When ids_column is set, parents_column still stores label references; they are
+mapped to parent ids before calling Plotly (Plotly requires parent ids when ids
+are supplied).
 Loads upstream data via _load_input_dataframe (parent parquet preferred).
 """
 from __future__ import annotations
@@ -12,7 +15,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -20,6 +23,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +67,8 @@ VALID_TEXTINFO = frozenset({
 DEFAULT_THEME = "plotly_dark"
 DEFAULT_TEXTINFO = "label+value"
 DEFAULT_BRANCHVALUES = "remainder"
+# Transparent root — Plotly default "lightgrey" (#d3d3d3) breaks white labels on dark themes.
+TREEMAP_ROOT_COLOR = "rgba(0,0,0,0)"
 
 
 def _log_step(step: str, *, level: int = logging.INFO, **extra: Any) -> None:
@@ -123,6 +132,15 @@ def _resolve_optional_str(form_data: dict, *keys: str) -> Optional[str]:
     return text or None
 
 
+def _resolve_bool(form_data: dict, *keys: str, default: bool = False) -> bool:
+    raw = _pick(form_data, *keys, default=default)
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(raw)
+
+
 def _resolve_labels_column(form_data: dict) -> Optional[str]:
     return _resolve_optional_str(form_data, "labels_column", "labelsColumn", "label_column", "labelColumn")
 
@@ -175,15 +193,6 @@ def _resolve_branchvalues(form_data: dict) -> str:
     return DEFAULT_BRANCHVALUES
 
 
-def _resolve_pathbar(form_data: dict) -> bool:
-    raw = _pick(form_data, "pathbar", "path_bar", "pathBar", default=True)
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(raw)
-
-
 def _resolve_maxdepth(form_data: dict) -> Optional[int]:
     raw = _pick(form_data, "maxdepth", "max_depth", "maxDepth")
     if raw is None or raw == "":
@@ -208,7 +217,7 @@ def _summarize_form_data(form_data: dict) -> dict:
         "theme": _resolve_theme(form_data),
         "textinfo": _resolve_textinfo(form_data),
         "branchvalues": _resolve_branchvalues(form_data),
-        "pathbar": _resolve_pathbar(form_data),
+        "pathbar": _resolve_bool(form_data, "pathbar", "path_bar", "pathBar", default=True),
         "colorscale": _resolve_colorscale(form_data),
         "maxdepth": _resolve_maxdepth(form_data),
         "input_data_keys": sorted(input_data.keys()) if isinstance(input_data, dict) else [],
@@ -223,13 +232,9 @@ def _summarize_form_data(form_data: dict) -> dict:
 def _summarize_response(result: dict) -> dict:
     fig = result.get("plotly_figure")
     trace_count = len(fig.get("data", [])) if isinstance(fig, dict) else 0
-    trace0 = fig.get("data", [{}])[0] if trace_count else {}
     return {
         "has_plotly_figure": fig is not None and trace_count > 0,
         "trace_count": trace_count,
-        "trace_type": trace0.get("type"),
-        "labels_len": len(trace0.get("labels", [])) if isinstance(trace0.get("labels"), list) else None,
-        "parents_len": len(trace0.get("parents", [])) if isinstance(trace0.get("parents"), list) else None,
         "message": result.get("message") or result.get("error"),
         "stats_rows": (result.get("stats") or {}).get("rows"),
         "labels_column": result.get("labels_column"),
@@ -244,7 +249,7 @@ def _figure_to_plotly_dict(fig) -> dict:
     return json.loads(to_json_plotly(fig))
 
 
-def _normalize_label(value: Any) -> Optional[str]:
+def _normalize_optional_str(value: Any) -> Optional[str]:
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return None
     text = str(value).strip()
@@ -258,11 +263,51 @@ def _normalize_parent(value: Any) -> str:
     return text
 
 
-def _normalize_id(value: Any) -> Optional[str]:
-    if value is None or (isinstance(value, float) and pd.isna(value)):
-        return None
-    text = str(value).strip()
-    return text or None
+def _map_parent_labels_to_ids(
+    labels: list[str],
+    parent_labels: list[str],
+    ids: list[str],
+) -> tuple[Optional[list[str]], Optional[str]]:
+    """
+    Plotly treemap requires parents to reference ids when ids are supplied.
+    The parents column stores human-readable label references; map them to ids.
+    """
+    label_to_id: dict[str, str] = {}
+    duplicate_parent_labels: set[str] = set()
+    for label, node_id in zip(labels, ids):
+        if label in label_to_id and label_to_id[label] != node_id:
+            duplicate_parent_labels.add(label)
+        else:
+            label_to_id[label] = node_id
+
+    mapped: list[str] = []
+    missing: list[str] = []
+    ambiguous: list[str] = []
+    for parent_label in parent_labels:
+        if not parent_label:
+            mapped.append("")
+            continue
+        if parent_label in duplicate_parent_labels:
+            ambiguous.append(parent_label)
+            mapped.append("")
+            continue
+        parent_id = label_to_id.get(parent_label)
+        if parent_id is None:
+            missing.append(parent_label)
+            mapped.append("")
+        else:
+            mapped.append(parent_id)
+
+    if ambiguous:
+        sample = ", ".join(f'"{name}"' for name in sorted(set(ambiguous))[:3])
+        return None, (
+            f"Ambiguous parent label(s) with ids enabled: {sample}. "
+            "Use unique parent labels or reference parent ids directly."
+        )
+    if missing:
+        sample = ", ".join(f'"{name}"' for name in sorted(set(missing))[:5])
+        return None, f"Parent label(s) not found in labels column: {sample}."
+    return mapped, None
 
 
 def _chart_title(
@@ -273,6 +318,27 @@ def _chart_title(
     if values_col:
         return f"{labels_col} → {parents_col} · {values_col}"
     return f"{labels_col} → {parents_col}"
+
+
+def _column_error(
+    message: str,
+    *,
+    full_stats: dict,
+    labels_col: str,
+    parents_col: str,
+    values_col: Optional[str],
+    ids_col: Optional[str],
+    theme: str,
+) -> dict:
+    return _soft_error(
+        message,
+        stats=full_stats,
+        labels_column=labels_col,
+        parents_column=parents_col,
+        values_column=values_col,
+        ids_column=ids_col,
+        theme=theme,
+    )
 
 
 def init_treemap_from_parent(node_item: NodeItem) -> dict:
@@ -334,17 +400,15 @@ def treemap(form_data: dict) -> dict:
 
     def _finish(result: dict, step: str) -> dict:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        summary = _summarize_response(result)
         _log_step(
             f"treemap done ({step})",
             elapsed_ms=elapsed_ms,
-            **summary,
+            **_summarize_response(result),
         )
         if TREEMAP_DEBUG:
             try:
                 payload_bytes = len(json.dumps(result, default=str))
             except Exception as enc_err:
-                payload_bytes = -1
                 _log_step(
                     "response_json_size failed",
                     level=logging.WARNING,
@@ -360,16 +424,8 @@ def treemap(form_data: dict) -> dict:
 
     _log_step("treemap start", **_summarize_form_data(form_data))
 
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        _log_step("treemap fail", reason="missing node_item_id")
+    if _pick(form_data, "node_item_id", "nodeItemId") is None:
         raise ValueError("node_item_id is required.")
-
-    try:
-        node_item = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist:
-        _log_step("treemap fail", reason="node not found", node_item_id=node_item_id)
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.") from None
 
     labels_col = _resolve_labels_column(form_data)
     parents_col = _resolve_parents_column(form_data)
@@ -379,10 +435,17 @@ def treemap(form_data: dict) -> dict:
     colorscale = _resolve_colorscale(form_data)
     textinfo = _resolve_textinfo(form_data)
     branchvalues = _resolve_branchvalues(form_data)
-    pathbar = _resolve_pathbar(form_data)
+    pathbar = _resolve_bool(form_data, "pathbar", "path_bar", "pathBar", default=True)
     maxdepth = _resolve_maxdepth(form_data)
 
-    if not labels_col or not parents_col:
+    used = {labels_col, parents_col} if labels_col and parents_col else set()
+    if (
+        not labels_col
+        or not parents_col
+        or labels_col == parents_col
+        or (values_col and values_col in used)
+        or (ids_col and ids_col in used)
+    ):
         return _finish(
             _soft_error(
                 "Choose distinct label and parent columns; optional columns must not duplicate them.",
@@ -390,47 +453,8 @@ def treemap(form_data: dict) -> dict:
             "validation",
         )
 
-    if labels_col == parents_col:
-        return _finish(
-            _soft_error(
-                "Choose distinct label and parent columns; optional columns must not duplicate them.",
-            ),
-            "validation",
-        )
-
-    used = {labels_col, parents_col}
-    if values_col and values_col in used:
-        return _finish(
-            _soft_error(
-                "Choose distinct label and parent columns; optional columns must not duplicate them.",
-            ),
-            "validation",
-        )
-    if ids_col and ids_col in used:
-        return _finish(
-            _soft_error(
-                "Choose distinct label and parent columns; optional columns must not duplicate them.",
-            ),
-            "validation",
-        )
-
-    _log_step(
-        "node_item loaded",
-        node_item_id=node_item_id,
-        html_id=node_item.html_id,
-        parent_id=node_item.parent_id,
-        labels_column=labels_col,
-        parents_column=parents_col,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
-
-    _log_step("load_input_dataframe start", elapsed_ms=int((time.monotonic() - t0) * 1000))
     t_load = time.monotonic()
-    try:
-        df, err = _load_input_dataframe(form_data)
-    except Exception:
-        logger.exception("[TREEMAP] | load_input_dataframe raised")
-        raise
+    df, err = _load_input_dataframe(form_data)
     load_ms = int((time.monotonic() - t_load) * 1000)
     _log_step(
         "load_input_dataframe done",
@@ -461,13 +485,13 @@ def treemap(form_data: dict) -> dict:
     ):
         if col and col not in df.columns:
             return _finish(
-                _soft_error(
+                _column_error(
                     f'Column not found in data: "{col}"',
-                    stats=full_stats,
-                    labels_column=labels_col,
-                    parents_column=parents_col,
-                    values_column=values_col,
-                    ids_column=ids_col,
+                    full_stats=full_stats,
+                    labels_col=labels_col,
+                    parents_col=parents_col,
+                    values_col=values_col,
+                    ids_col=ids_col,
                     theme=theme,
                 ),
                 f"missing_{label}_column",
@@ -480,94 +504,92 @@ def treemap(form_data: dict) -> dict:
         plot_cols.append(ids_col)
 
     plot_df = df[plot_cols].copy()
-    plot_df["_label"] = plot_df[labels_col].map(_normalize_label)
+    plot_df["_label"] = plot_df[labels_col].map(_normalize_optional_str)
     plot_df = plot_df.loc[plot_df["_label"].notna()]
     if plot_df.empty:
         return _finish(
-            _soft_error(
+            _column_error(
                 f'Labels column "{labels_col}" must contain non-empty values.',
-                stats=full_stats,
-                labels_column=labels_col,
-                parents_column=parents_col,
-                values_column=values_col,
-                ids_column=ids_col,
+                full_stats=full_stats,
+                labels_col=labels_col,
+                parents_col=parents_col,
+                values_col=values_col,
+                ids_col=ids_col,
                 theme=theme,
             ),
             "empty_labels",
         )
 
-    labels_list = plot_df["_label"].tolist()
-    parents_list = plot_df[parents_col].map(_normalize_parent).tolist()
-
-    values_list: Optional[List[float]] = None
     if values_col:
         plot_df[values_col] = pd.to_numeric(plot_df[values_col], errors="coerce")
         plot_df = plot_df.loc[plot_df[values_col].notna()]
         if plot_df.empty:
             return _finish(
-                _soft_error(
+                _column_error(
                     f'Values column "{values_col}" must contain numeric data.',
-                    stats=full_stats,
-                    labels_column=labels_col,
-                    parents_column=parents_col,
-                    values_column=values_col,
-                    ids_column=ids_col,
+                    full_stats=full_stats,
+                    labels_col=labels_col,
+                    parents_col=parents_col,
+                    values_col=values_col,
+                    ids_col=ids_col,
                     theme=theme,
                 ),
                 "non_numeric_values",
             )
-        labels_list = plot_df["_label"].tolist()
-        parents_list = plot_df[parents_col].map(_normalize_parent).tolist()
-        values_list = plot_df[values_col].astype(float).tolist()
 
-    ids_list: Optional[List[str]] = None
+    labels_list = plot_df["_label"].tolist()
+    parents_list = plot_df[parents_col].map(_normalize_parent).tolist()
+    values_list = plot_df[values_col].astype(float).tolist() if values_col else None
+
+    ids_list: Optional[list[str]] = None
     if ids_col:
-        plot_df["_id"] = plot_df[ids_col].map(_normalize_id)
+        plot_df["_id"] = plot_df[ids_col].map(_normalize_optional_str)
         missing_ids = plot_df["_id"].isna()
         if missing_ids.any():
             plot_df.loc[missing_ids, "_id"] = plot_df.loc[missing_ids, "_label"]
         ids_list = plot_df["_id"].tolist()
         if len(set(ids_list)) != len(ids_list):
             return _finish(
-                _soft_error(
+                _column_error(
                     f'IDs column "{ids_col}" must contain unique values.',
-                    stats=full_stats,
-                    labels_column=labels_col,
-                    parents_column=parents_col,
-                    values_column=values_col,
-                    ids_column=ids_col,
+                    full_stats=full_stats,
+                    labels_col=labels_col,
+                    parents_col=parents_col,
+                    values_col=values_col,
+                    ids_col=ids_col,
                     theme=theme,
                 ),
                 "duplicate_ids",
             )
 
-    _log_step(
-        "dataframe ready",
-        rows=full_stats["rows"],
-        columns=full_stats["columns"],
-        plot_rows=len(labels_list),
-        labels_column=labels_col,
-        parents_column=parents_col,
-        values_column=values_col,
-        ids_column=ids_col,
-        theme=theme,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
+        mapped_parents, parent_map_err = _map_parent_labels_to_ids(
+            labels_list,
+            parents_list,
+            ids_list,
+        )
+        if parent_map_err is not None:
+            return _finish(
+                _column_error(
+                    parent_map_err,
+                    full_stats=full_stats,
+                    labels_col=labels_col,
+                    parents_col=parents_col,
+                    values_col=values_col,
+                    ids_col=ids_col,
+                    theme=theme,
+                ),
+                "parent_id_map",
+            )
+        parents_list = mapped_parents
 
-    _log_step(
-        "plotly build start",
-        plot_rows=len(labels_list),
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
     t_plot = time.monotonic()
     try:
         treemap_kwargs: dict[str, Any] = {
             "labels": labels_list,
             "parents": parents_list,
-            "type": "treemap",
             "branchvalues": branchvalues,
             "textinfo": textinfo,
-            "root_color": "lightgrey",
+            "root_color": TREEMAP_ROOT_COLOR,
             "pathbar": {"visible": pathbar},
         }
         if values_list is not None:
@@ -606,7 +628,7 @@ def treemap(form_data: dict) -> dict:
         elapsed_ms=int((time.monotonic() - t0) * 1000),
     )
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "plotly_figure": plotly_figure,
         "figure": plotly_figure,
         "stats": full_stats,
@@ -628,3 +650,22 @@ def treemap(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _treemap_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="TREEMAP",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[TREEMAP] PUT form_data start | pk=%s node_item_id=%s labels=%s parents=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("labels_column"),
+            summary.get("parents_column"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("treemap", _treemap_form_data_update_context)

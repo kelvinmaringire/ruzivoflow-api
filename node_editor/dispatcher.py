@@ -2,14 +2,12 @@ from node_editor.utils.data.read_csv import read_csv
 from node_editor.utils.data.read_json import read_json
 from node_editor.utils.data.read_excel import read_excel
 from node_editor.utils.data.save_file import save_file
-from node_editor.utils.miscellaneous.python_code import python_code
+from node_editor.utils.miscellaneous.python_code.node import python_code
 from node_editor.utils.miscellaneous.fuzzy_join import fuzzy_join
 from node_editor.utils.miscellaneous.rest_api import rest_api
-from node_editor.utils.miscellaneous.scraper import scraper
-from node_editor.utils.miscellaneous.save_pipeline import save_pipeline
-from node_editor.utils.miscellaneous.load_pipeline import load_pipeline
-from node_editor.utils.miscellaneous.scheduler import schedule_pipeline
-from node_editor.utils.data.api import get_api
+from node_editor.save_code import save_code
+from node_editor.utils.miscellaneous.condition_router import condition_router
+from node_editor.utils.data.get_api import get_api
 from node_editor.utils.data.filter import filter_dataframe
 from node_editor.utils.data.cleaning import cleaning
 from node_editor.utils.data.aggregation import aggregation
@@ -31,12 +29,8 @@ from node_editor.utils.machine_learning.preprocess import preprocess
 from node_editor.utils.machine_learning.train import train
 from node_editor.utils.machine_learning.evaluation import evaluation
 from node_editor.utils.machine_learning.predict import predict
-from node_editor.utils.machine_learning.save_model import save_model
-from node_editor.utils.machine_learning.load_model import load_model
-from node_editor.utils.machine_learning.cross_validation import cross_validation
-from node_editor.utils.machine_learning.hyper_tuning import hyper_tuning
 from node_editor.utils.machine_learning.feature_rank import feature_rank
-from node_editor.utils.machine_learning.threshold_tuner import threshold_tuner
+from node_editor.utils.machine_learning.clustering import clustering
 
 READER_FUNCTIONS = {
     "read_csv": read_csv,
@@ -66,15 +60,12 @@ READER_FUNCTIONS = {
     "fuzzy_join": fuzzy_join,
     "rest_api": rest_api,
     "REST_API": rest_api,
-    "scraper": scraper,
-    "SCRAPER": scraper,
-    "save_pipeline": save_pipeline,
-    "savePipeline": save_pipeline,
-    "load_pipeline": load_pipeline,
-    "loadPipeline": load_pipeline,
-    "schedule_pipeline": schedule_pipeline,
-    "schedulePipeline": schedule_pipeline,
-    "scheduler": schedule_pipeline,
+    "save_code": save_code,
+    "saveCode": save_code,
+    "condition_router": condition_router,
+    "conditional": condition_router,
+    "if_else": condition_router,
+    "branch": condition_router,
     "feature_select": feature_select,
     "feature_selection": feature_select,
     "split_data": split_data,
@@ -85,15 +76,10 @@ READER_FUNCTIONS = {
     "evaluation": evaluation,
     "evaluate": evaluation,
     "predict": predict,
-    "save_model": save_model,
-    "load_model": load_model,
-    "cross_validation": cross_validation,
-    "cross_validate": cross_validation,
-    "hyper_tuning": hyper_tuning,
-    "hyperparameter_tuning": hyper_tuning,
     "feature_rank": feature_rank,
     "feature_importance": feature_rank,
-    "threshold_tuner": threshold_tuner,
+    "clustering": clustering,
+    "cluster": clustering,
 }
 
 

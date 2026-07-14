@@ -238,3 +238,5 @@ chmod +x scripts/backup.sh scripts/restore.sh
 
 
 docker compose build --progress=plain
+
+docker compose exec web python manage.py purge_orphan_documents

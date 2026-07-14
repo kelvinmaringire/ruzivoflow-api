@@ -1,16 +1,11 @@
-import io
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import pandas as pd
-from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 
 from node_editor.models import NodeItem
-from node_editor.utils.plotly_table import (
-    dataframe_to_plotly_table,
-    resolve_preview_max_rows,
-)
+from node_editor.utils.data.get_api import persist_node_parquet
+from node_editor.utils.plotly_table import table_preview_payload
 
 # Canonical aggregation node payload (AggregationNodePanel): snake_case keys
 # pivot_mode, pivot_rows, pivot_columns, pivot_values, pivot_aggfunc,
@@ -98,6 +93,29 @@ def _stats_dtypes(df: pd.DataFrame) -> Dict[str, str]:
     return {str(c): str(df[c].dtype) for c in df.columns}
 
 
+def _empty_init_response(message: str) -> dict:
+    return {
+        "html_table": "",
+        "stats": {"rows": 0, "columns": 0, "column_names": [], "dtypes": {}},
+        "message": message,
+    }
+
+
+def _node_parquet_response(df: pd.DataFrame, form_data: dict, parquet_doc: Document) -> dict:
+    return {
+        **table_preview_payload(df, form_data),
+        "stats": {
+            "rows": len(df),
+            "columns": len(df.columns),
+            "column_names": list(df.columns),
+            "dtypes": _stats_dtypes(df),
+        },
+        "parquet_file_id": parquet_doc.id,
+        "parquet_file_url": parquet_doc.file.url,
+        "parquet_file_title": parquet_doc.title,
+    }
+
+
 def _eval_custom_expression(df: pd.DataFrame, expression: str) -> Any:
     """
     Row-wise column expression for custom_expressions. Uses numexpr only so the
@@ -111,105 +129,27 @@ def _eval_custom_expression(df: pd.DataFrame, expression: str) -> Any:
         ) from e
 
 
-def _persist_parquet(node_item: NodeItem, df: pd.DataFrame) -> Document:
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
-
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
-
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
-
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        return existing_doc
-
-    return Document.objects.create(
-        title=node_item.html_id,
-        file=parquet_file,
-        collection=collection,
-    )
-
-
 def init_aggregation_from_parent(node_item: NodeItem) -> dict:
     """On connection: copy parent's parquet to this node and set preview (same pattern as filter)."""
     if not node_item.parent:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": [], "dtypes": {}},
-            "message": "No parent connected.",
-        }
+        return _empty_init_response("No parent connected.")
 
     parent_response = node_item.parent.response_data or {}
     parquet_file_id = parent_response.get("parquet_file_id")
 
     if parquet_file_id is None:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": [], "dtypes": {}},
-            "message": "Run the parent node first.",
-        }
+        return _empty_init_response("Run the parent node first.")
 
     try:
         parquet_doc = Document.objects.get(id=parquet_file_id)
     except Document.DoesNotExist:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": [], "dtypes": {}},
-            "message": "Parent parquet document not found.",
-        }
+        return _empty_init_response("Parent parquet document not found.")
 
     with parquet_doc.file.open(mode="rb") as f:
         df = pd.read_parquet(f)
 
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
-
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
-
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
-
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        parquet_doc = existing_doc
-    else:
-        parquet_doc = Document.objects.create(
-            title=node_item.html_id,
-            file=parquet_file,
-            collection=collection,
-        )
-
-    preview_max_rows = resolve_preview_max_rows(node_item.formData)
-    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
-
-    return {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
-        "stats": {
-            "rows": len(df),
-            "columns": len(df.columns),
-            "column_names": list(df.columns),
-            "dtypes": _stats_dtypes(df),
-        },
-        "parquet_file_id": parquet_doc.id,
-        "parquet_file_url": parquet_doc.file.url,
-        "parquet_file_title": parquet_doc.title,
-    }
+    out_doc = persist_node_parquet(node_item, df)
+    return _node_parquet_response(df, node_item.formData, out_doc)
 
 
 def _apply_custom_expressions(df: pd.DataFrame, rows: Optional[List[dict]]) -> pd.DataFrame:
@@ -299,32 +239,48 @@ def _run_pivot(
 
     pt = pd.pivot_table(
         df,
-        index=list(index) if index else None,
+        index=list(index),
         columns=pivot_cols,
         values=vals,
         aggfunc=aggfunc,
         fill_value=None,
     )
-    if index:
-        pt = pt.reset_index()
-    else:
-        pt = pt.reset_index(drop=True)
+    pt = pt.reset_index()
     return _flatten_columns(pt)
 
 
-def _build_named_aggs(
-    rules: List[dict], df: pd.DataFrame
-) -> Tuple[Dict[str, pd.NamedAgg], List[str]]:
-    """Returns {output_name: NamedAgg(...)} and list of base columns used."""
+def _dtype_label(series: pd.Series) -> str:
+    return str(series.dtype)
+
+
+def _validate_time_bucket_column(df: pd.DataFrame, time_col: str) -> None:
+    series = df[time_col]
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return
+    dtype = _dtype_label(series)
+    parsed = pd.to_datetime(series, errors="coerce")
+    if parsed.notna().any():
+        return
+    raise ValueError(
+        f'Column "{time_col}" is {dtype}, not a date or time type. '
+        "Pick a date/datetime column for time buckets, or convert it in Schema Editor first."
+    )
+
+
+def _build_named_aggs(rules: List[dict], df: pd.DataFrame) -> Dict[str, pd.NamedAgg]:
     named: Dict[str, pd.NamedAgg] = {}
-    base_cols = []
 
     for i, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
         col = rule.get("column")
-        if not col or col not in df.columns:
-            raise ValueError(f'Aggregation rule #{i + 1}: column not found: "{col}"')
+        if not col:
+            raise ValueError(f"Aggregation rule #{i + 1}: choose a column to aggregate.")
+        if col not in df.columns:
+            raise ValueError(
+                f'Aggregation rule #{i + 1}: column "{col}" was not found. '
+                "If it is calculated, add it under Calculated columns before the rules."
+            )
         op = _normalize_op(rule.get("operation"))
         out = _pick(rule, "output_column", "outputColumn")
         if out:
@@ -337,11 +293,10 @@ def _build_named_aggs(
             suffix += 1
             name = f"{base}_{suffix}"
         named[name] = pd.NamedAgg(column=col, aggfunc=op)
-        base_cols.append(col)
 
     if not named:
         raise ValueError("Add at least one aggregation rule (column + operation).")
-    return named, base_cols
+    return named
 
 
 def _run_groupby_agg(df: pd.DataFrame, form_data: dict) -> pd.DataFrame:
@@ -366,7 +321,7 @@ def _run_groupby_agg(df: pd.DataFrame, form_data: dict) -> pd.DataFrame:
     if time_col and time_col not in df.columns:
         raise ValueError(f'time_bucket_column not found in data: "{time_col}"')
 
-    named_aggs, _ = _build_named_aggs(rules, df)
+    named_aggs = _build_named_aggs(rules, df)
 
     if time_col and time_bucket:
         freq = _TIME_FREQ.get(str(time_bucket).strip().lower())
@@ -375,6 +330,7 @@ def _run_groupby_agg(df: pd.DataFrame, form_data: dict) -> pd.DataFrame:
                 f'Unsupported time_bucket: "{time_bucket}". Use day, week, or month.'
             )
         work = df.copy()
+        _validate_time_bucket_column(work, str(time_col))
         work[time_col] = pd.to_datetime(work[time_col], errors="coerce")
         gb_keys: List[Any] = []
         for c in group_by:
@@ -395,8 +351,7 @@ def _run_groupby_agg(df: pd.DataFrame, form_data: dict) -> pd.DataFrame:
                 raise ValueError(f'Group by column not found in data: "{c}"')
         gb = df.groupby(group_by, dropna=False)
 
-    out = gb.agg(**named_aggs).reset_index()
-    return out
+    return gb.agg(**named_aggs).reset_index()
 
 
 def _post_process(df: pd.DataFrame, form_data: dict) -> pd.DataFrame:
@@ -465,33 +420,14 @@ def aggregate_dataframe(form_data: dict) -> dict:
         raise ValueError("custom_expressions must be a list.")
     df_work = _apply_custom_expressions(df, custom_exprs)
 
-    pivot = _is_pivot_mode(form_data)
-    if pivot:
+    if _is_pivot_mode(form_data):
         df_out = _run_pivot(df_work, form_data)
     else:
         df_out = _run_groupby_agg(df_work, form_data)
 
     df_out = _post_process(df_out, form_data)
-    out_doc = _persist_parquet(node_item, df_out)
-
-    preview_max_rows = resolve_preview_max_rows(form_data)
-    plotly_figure = dataframe_to_plotly_table(df_out, max_rows=preview_max_rows)
-
-    return {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
-        "stats": {
-            "rows": len(df_out),
-            "columns": len(df_out.columns),
-            "column_names": list(df_out.columns),
-            "dtypes": _stats_dtypes(df_out),
-        },
-        "parquet_file_id": out_doc.id,
-        "parquet_file_url": out_doc.file.url,
-        "parquet_file_title": out_doc.title,
-    }
+    out_doc = persist_node_parquet(node_item, df_out)
+    return _node_parquet_response(df_out, form_data, out_doc)
 
 
 def aggregation(form_data: dict) -> dict:

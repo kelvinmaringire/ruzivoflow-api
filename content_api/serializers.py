@@ -21,16 +21,14 @@ class DocumentSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(obj.file.url)
 
     def create(self, validated_data):
-        # Get file from validated data
         file = validated_data['file']
-        
-        # Set title from filename
+
         validated_data['title'] = os.path.splitext(file.name)[0]
-        
-        # Set authenticated user
-        validated_data['uploaded_by_user'] = self.context['request'].user
-        
-        # Create document instance
+
+        user = self.context['request'].user
+        if user.is_authenticated:
+            validated_data['uploaded_by_user'] = user
+
         document = Document(**validated_data)
         
         # Save to trigger file storage

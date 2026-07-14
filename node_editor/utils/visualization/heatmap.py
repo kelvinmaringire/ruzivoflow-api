@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -19,6 +19,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -109,26 +113,8 @@ def _resolve_colorscale(form_data: dict) -> str:
     return scale or DEFAULT_COLORSCALE
 
 
-def _resolve_showscale(form_data: dict) -> bool:
-    raw = _pick(form_data, "showscale", "show_scale", "showScale", default=True)
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(raw)
-
-
-def _resolve_reversescale(form_data: dict) -> bool:
-    raw = _pick(form_data, "reversescale", "reverse_scale", "reverseScale", default=False)
-    if isinstance(raw, bool):
-        return raw
-    if isinstance(raw, str):
-        return raw.strip().lower() in {"1", "true", "yes", "on"}
-    return bool(raw)
-
-
-def _resolve_hoverongaps(form_data: dict) -> bool:
-    raw = _pick(form_data, "hoverongaps", "hover_on_gaps", "hoverOnGaps", default=False)
+def _resolve_bool(form_data: dict, *keys: str, default: bool = False) -> bool:
+    raw = _pick(form_data, *keys, default=default)
     if isinstance(raw, bool):
         return raw
     if isinstance(raw, str):
@@ -177,9 +163,9 @@ def _summarize_form_data(form_data: dict) -> dict:
         "z_column": _resolve_z_column(form_data),
         "theme": _resolve_theme(form_data),
         "colorscale": _resolve_colorscale(form_data),
-        "showscale": _resolve_showscale(form_data),
-        "reversescale": _resolve_reversescale(form_data),
-        "hoverongaps": _resolve_hoverongaps(form_data),
+        "showscale": _resolve_bool(form_data, "showscale", "show_scale", "showScale", default=True),
+        "reversescale": _resolve_bool(form_data, "reversescale", "reverse_scale", "reverseScale"),
+        "hoverongaps": _resolve_bool(form_data, "hoverongaps", "hover_on_gaps", "hoverOnGaps"),
         "aggfunc": _resolve_aggfunc(form_data),
         "input_data_keys": sorted(input_data.keys()) if isinstance(input_data, dict) else [],
         "input_parquet_file_id": input_data.get("parquet_file_id"),
@@ -193,14 +179,9 @@ def _summarize_form_data(form_data: dict) -> dict:
 def _summarize_response(result: dict) -> dict:
     fig = result.get("plotly_figure")
     trace_count = len(fig.get("data", [])) if isinstance(fig, dict) else 0
-    trace0 = fig.get("data", [{}])[0] if trace_count else {}
-    z = trace0.get("z")
     return {
         "has_plotly_figure": fig is not None and trace_count > 0,
         "trace_count": trace_count,
-        "trace_type": trace0.get("type"),
-        "z_rows": len(z) if isinstance(z, list) else None,
-        "z_cols": len(z[0]) if isinstance(z, list) and z and isinstance(z[0], list) else None,
         "message": result.get("message") or result.get("error"),
         "stats_rows": (result.get("stats") or {}).get("rows"),
         "x_column": result.get("x_column"),
@@ -250,20 +231,12 @@ def _pivot_heatmap(
         raise ValueError(f'Values column "{z_col}" must contain numeric data.')
     work[z_col] = numeric_z
 
-    agg_map = {
-        "mean": "mean",
-        "sum": "sum",
-        "count": "count",
-        "min": "min",
-        "max": "max",
-        "median": "median",
-    }
     pivot = pd.pivot_table(
         work,
         index=y_col,
         columns=x_col,
         values=z_col,
-        aggfunc=agg_map[aggfunc],
+        aggfunc=aggfunc,
         dropna=False,
     )
     if pivot.empty:
@@ -272,31 +245,6 @@ def _pivot_heatmap(
     x_labels = [str(c) for c in pivot.columns.tolist()]
     y_labels = [str(i) for i in pivot.index.tolist()]
     return pivot, x_labels, y_labels
-
-
-def _build_heatmap_figure(
-    pivot: pd.DataFrame,
-    *,
-    x_labels: list,
-    y_labels: list,
-    colorscale: str,
-    showscale: bool,
-    reversescale: bool,
-    hoverongaps: bool,
-) -> go.Figure:
-    z = pivot.to_numpy(dtype=float)
-    return go.Figure(
-        data=go.Heatmap(
-            z=z,
-            x=x_labels,
-            y=y_labels,
-            type="heatmap",
-            colorscale=colorscale,
-            showscale=showscale,
-            reversescale=reversescale,
-            hoverongaps=hoverongaps,
-        ),
-    )
 
 
 def init_heatmap_from_parent(node_item: NodeItem) -> dict:
@@ -358,17 +306,15 @@ def heatmap(form_data: dict) -> dict:
 
     def _finish(result: dict, step: str) -> dict:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        summary = _summarize_response(result)
         _log_step(
             f"heatmap done ({step})",
             elapsed_ms=elapsed_ms,
-            **summary,
+            **_summarize_response(result),
         )
         if HEATMAP_DEBUG:
             try:
                 payload_bytes = len(json.dumps(result, default=str))
             except Exception as enc_err:
-                payload_bytes = -1
                 _log_step(
                     "response_json_size failed",
                     level=logging.WARNING,
@@ -384,58 +330,28 @@ def heatmap(form_data: dict) -> dict:
 
     _log_step("heatmap start", **_summarize_form_data(form_data))
 
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        _log_step("heatmap fail", reason="missing node_item_id")
+    if _pick(form_data, "node_item_id", "nodeItemId") is None:
         raise ValueError("node_item_id is required.")
-
-    try:
-        node_item = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist:
-        _log_step("heatmap fail", reason="node not found", node_item_id=node_item_id)
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.") from None
 
     theme = _resolve_theme(form_data)
     colorscale = _resolve_colorscale(form_data)
-    showscale = _resolve_showscale(form_data)
-    reversescale = _resolve_reversescale(form_data)
-    hoverongaps = _resolve_hoverongaps(form_data)
+    showscale = _resolve_bool(form_data, "showscale", "show_scale", "showScale", default=True)
+    reversescale = _resolve_bool(form_data, "reversescale", "reverse_scale", "reverseScale")
+    hoverongaps = _resolve_bool(form_data, "hoverongaps", "hover_on_gaps", "hoverOnGaps")
     aggfunc = _resolve_aggfunc(form_data)
 
     x_col = _resolve_column(form_data, "x_column", "xColumn")
     y_col = _resolve_column(form_data, "y_column", "yColumn")
     z_col = _resolve_z_column(form_data)
 
-    if not x_col or not y_col or not z_col:
+    if not x_col or not y_col or not z_col or len({x_col, y_col, z_col}) < 3:
         return _finish(
             _soft_error("Choose three distinct columns for X, Y, and values."),
             "validation",
         )
 
-    if len({x_col, y_col, z_col}) < 3:
-        return _finish(
-            _soft_error("Choose three distinct columns for X, Y, and values."),
-            "validation",
-        )
-
-    _log_step(
-        "node_item loaded",
-        node_item_id=node_item_id,
-        html_id=node_item.html_id,
-        parent_id=node_item.parent_id,
-        x_column=x_col,
-        y_column=y_col,
-        z_column=z_col,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
-
-    _log_step("load_input_dataframe start", elapsed_ms=int((time.monotonic() - t0) * 1000))
     t_load = time.monotonic()
-    try:
-        df, err = _load_input_dataframe(form_data)
-    except Exception:
-        logger.exception("[HEATMAP] | load_input_dataframe raised")
-        raise
+    df, err = _load_input_dataframe(form_data)
     load_ms = int((time.monotonic() - t_load) * 1000)
     _log_step(
         "load_input_dataframe done",
@@ -473,25 +389,6 @@ def heatmap(form_data: dict) -> dict:
                 f"missing_{label}_column",
             )
 
-    _log_step(
-        "dataframe ready",
-        rows=full_stats["rows"],
-        columns=full_stats["columns"],
-        x_column=x_col,
-        y_column=y_col,
-        z_column=z_col,
-        theme=theme,
-        colorscale=colorscale,
-        showscale=showscale,
-        reversescale=reversescale,
-        hoverongaps=hoverongaps,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
-
-    _log_step(
-        "plotly build start",
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
     t_plot = time.monotonic()
     try:
         pivot, x_labels, y_labels = _pivot_heatmap(
@@ -501,17 +398,18 @@ def heatmap(form_data: dict) -> dict:
             z_col=z_col,
             aggfunc=aggfunc,
         )
-        fig = _build_heatmap_figure(
-            pivot,
-            x_labels=x_labels,
-            y_labels=y_labels,
-            colorscale=colorscale,
-            showscale=showscale,
-            reversescale=reversescale,
-            hoverongaps=hoverongaps,
+        fig = go.Figure(
+            data=go.Heatmap(
+                z=pivot.to_numpy(dtype=float),
+                x=x_labels,
+                y=y_labels,
+                colorscale=colorscale,
+                showscale=showscale,
+                reversescale=reversescale,
+                hoverongaps=hoverongaps,
+            ),
         )
-        title = f"{z_col} by {y_col} × {x_col}"
-        _apply_layout(fig, theme=theme, title=title)
+        _apply_layout(fig, theme=theme, title=f"{z_col} by {y_col} × {x_col}")
         plotly_figure = _figure_to_plotly_dict(fig)
     except ValueError as exc:
         return _finish(
@@ -538,7 +436,7 @@ def heatmap(form_data: dict) -> dict:
         elapsed_ms=int((time.monotonic() - t0) * 1000),
     )
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "plotly_figure": plotly_figure,
         "figure": plotly_figure,
         "stats": full_stats,
@@ -556,3 +454,23 @@ def heatmap(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _heatmap_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="HEATMAP",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[HEATMAP] PUT form_data start | pk=%s node_item_id=%s x=%s y=%s z=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("x_column"),
+            summary.get("y_column"),
+            summary.get("z_column"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("heatmap", _heatmap_form_data_update_context)

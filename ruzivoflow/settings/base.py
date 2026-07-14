@@ -31,10 +31,10 @@ INSTALLED_APPS = [
     "daphne",
     "channels",
     "home",
-    "search",
     "accounts",
     "node_editor",
     "blog",
+    "pricing",
     
     "wagtail.contrib.forms",
     "wagtail.contrib.redirects",
@@ -149,11 +149,11 @@ CHANNEL_LAYERS = {
     },
 }
 
-# Scraper interactive sessions (Playwright)
-SCRAPER_FRAME_INTERVAL_SEC = 0.5
-SCRAPER_IDLE_TIMEOUT_SEC = 600
-SCRAPER_VIEWPORT_WIDTH = 1280
-SCRAPER_VIEWPORT_HEIGHT = 720
+# Merge / join node resource limits (override via environment)
+MERGE_MAX_INPUT_ROWS = int(os.getenv("MERGE_MAX_INPUT_ROWS", "2000000"))
+MERGE_MAX_RESULT_ROWS = int(os.getenv("MERGE_MAX_RESULT_ROWS", "5000000"))
+MERGE_MAX_MEMORY_MB = int(os.getenv("MERGE_MAX_MEMORY_MB", "1024"))
+MERGE_TIMEOUT_SECONDS = int(os.getenv("MERGE_TIMEOUT_SECONDS", "300"))
 
 
 # Internationalization
@@ -174,12 +174,6 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
-CELERY_BEAT_SCHEDULE = {
-    "check-workflow-schedules": {
-        "task": "node_editor.tasks.check_due_workflow_schedules",
-        "schedule": 60.0,
-    },
-}
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 DATABASES = {
@@ -269,6 +263,10 @@ WAGTAILADMIN_BASE_URL = "http://example.com"
 # This can be omitted to allow all files, but note that this may present a security risk
 # if untrusted users are allowed to upload files -
 # see https://docs.wagtail.org/en/stable/advanced_topics/deploying.html#user-uploaded-files
-WAGTAILDOCS_EXTENSIONS = ['csv', 'docx', 'key', 'odt', 'pdf', 'pptx', 'rtf', 'txt', 'xlsx', 'zip', 'apk', 'exe']
+WAGTAILDOCS_EXTENSIONS = [
+    'csv', 'docx', 'key', 'odt', 'pdf', 'pptx', 'rtf', 'txt', 'xlsx', 'zip', 'apk', 'exe',
+    # ML / pipeline artifacts (parquet data, joblib preprocessors & bundles, LightGBM .txt models)
+    'parquet', 'joblib',
+]
 
 WAGTAILIMAGES_EXTENSIONS = ["gif", "jpg", "jpeg", "png", "webp", "svg"]

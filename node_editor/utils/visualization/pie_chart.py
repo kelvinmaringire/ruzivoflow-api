@@ -11,7 +11,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 import pandas as pd
 import plotly.express as px
@@ -19,6 +19,10 @@ from plotly.io.json import to_json_plotly
 
 from node_editor.models import NodeItem
 from node_editor.utils.miscellaneous.python_code import _load_input_dataframe
+from node_editor.utils.visualization.form_data_hooks import (
+    PlotlyFormDataUpdateContext,
+    register_form_data_hooks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -326,11 +330,10 @@ def pie_chart(form_data: dict) -> dict:
 
     def _finish(result: dict, step: str) -> dict:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        summary = _summarize_response(result)
         _log_step(
             f"pie_chart done ({step})",
             elapsed_ms=elapsed_ms,
-            **summary,
+            **_summarize_response(result),
         )
         if PIE_CHART_DEBUG:
             try:
@@ -352,27 +355,8 @@ def pie_chart(form_data: dict) -> dict:
 
     _log_step("pie_chart start", **_summarize_form_data(form_data))
 
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        _log_step("pie_chart fail", reason="missing node_item_id")
+    if _pick(form_data, "node_item_id", "nodeItemId") is None:
         raise ValueError("node_item_id is required.")
-
-    try:
-        node_item = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist:
-        _log_step("pie_chart fail", reason="node not found", node_item_id=node_item_id)
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.") from None
-
-    _log_step(
-        "node_item loaded",
-        node_item_id=node_item_id,
-        html_id=node_item.html_id,
-        parent_id=node_item.parent_id,
-        parent_parquet=(node_item.parent.response_data or {}).get("parquet_file_id")
-        if node_item.parent
-        else None,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
 
     labels_col = _resolve_labels_column(form_data)
     values_col = _resolve_values_column(form_data)
@@ -384,9 +368,7 @@ def pie_chart(form_data: dict) -> dict:
     hoverinfo = _resolve_hoverinfo(form_data)
     automargin = _resolve_automargin(form_data)
 
-    if not labels_col:
-        return _finish(_soft_error("labels_column and values_column are required."), "validation")
-    if not values_col:
+    if not labels_col or not values_col:
         return _finish(_soft_error("labels_column and values_column are required."), "validation")
     if labels_col == values_col:
         return _finish(
@@ -394,13 +376,8 @@ def pie_chart(form_data: dict) -> dict:
             "validation",
         )
 
-    _log_step("load_input_dataframe start", elapsed_ms=int((time.monotonic() - t0) * 1000))
     t_load = time.monotonic()
-    try:
-        df, err = _load_input_dataframe(form_data)
-    except Exception:
-        logger.exception("[PIE_CHART] | load_input_dataframe raised")
-        raise
+    df, err = _load_input_dataframe(form_data)
     load_ms = int((time.monotonic() - t_load) * 1000)
     _log_step(
         "load_input_dataframe done",
@@ -422,21 +399,6 @@ def pie_chart(form_data: dict) -> dict:
 
     upstream_stats = (form_data.get("input_data") or {}).get("stats")
     full_stats = _stats_from_df(df)
-    _log_step(
-        "dataframe ready",
-        rows=full_stats["rows"],
-        columns=full_stats["columns"],
-        labels_column=labels_col,
-        values_column=values_col,
-        theme=theme,
-        hole=hole,
-        textposition=textposition,
-        textinfo=textinfo,
-        insidetextorientation=insidetextorientation,
-        hoverinfo=hoverinfo,
-        automargin=automargin,
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
 
     if labels_col not in df.columns:
         return _finish(
@@ -525,41 +487,32 @@ def pie_chart(form_data: dict) -> dict:
             "zero_total",
         )
 
-    _log_step(
-        "plotly build start",
-        plot_rows=len(plot_df),
-        elapsed_ms=int((time.monotonic() - t0) * 1000),
-    )
     t_plot = time.monotonic()
-    try:
-        fig = px.pie(
-            plot_df,
-            names=labels_col,
-            values=values_col,
-            title=f"{values_col} by {labels_col}",
-        )
-        fig.update_traces(
-            hole=hole,
-            textposition=textposition,
-            textinfo=textinfo,
-            insidetextorientation=insidetextorientation,
-            hoverinfo=hoverinfo,
-            automargin=automargin,
-        )
-        layout_kwargs: dict = {
-            "autosize": True,
-            "paper_bgcolor": "rgba(0,0,0,0)",
-            "plot_bgcolor": "rgba(0,0,0,0)",
-        }
-        if theme == "none":
-            fig.update_layout(**layout_kwargs)
-        else:
-            fig.update_layout(template=theme, **layout_kwargs)
+    fig = px.pie(
+        plot_df,
+        names=labels_col,
+        values=values_col,
+        title=f"{values_col} by {labels_col}",
+    )
+    fig.update_traces(
+        hole=hole,
+        textposition=textposition,
+        textinfo=textinfo,
+        insidetextorientation=insidetextorientation,
+        hoverinfo=hoverinfo,
+        automargin=automargin,
+    )
+    layout_kwargs: dict = {
+        "autosize": True,
+        "paper_bgcolor": "rgba(0,0,0,0)",
+        "plot_bgcolor": "rgba(0,0,0,0)",
+    }
+    if theme == "none":
+        fig.update_layout(**layout_kwargs)
+    else:
+        fig.update_layout(template=theme, **layout_kwargs)
 
-        plotly_figure = _figure_to_plotly_dict(fig)
-    except Exception:
-        logger.exception("[PIE_CHART] | plotly build raised")
-        raise
+    plotly_figure = _figure_to_plotly_dict(fig)
 
     plot_ms = int((time.monotonic() - t_plot) * 1000)
     _log_step(
@@ -569,7 +522,7 @@ def pie_chart(form_data: dict) -> dict:
         elapsed_ms=int((time.monotonic() - t0) * 1000),
     )
 
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "plotly_figure": plotly_figure,
         "figure": plotly_figure,
         "stats": full_stats,
@@ -588,3 +541,22 @@ def pie_chart(form_data: dict) -> dict:
     if upstream_stats:
         result["upstream_stats"] = upstream_stats
     return _finish(result, "success")
+
+
+def _pie_chart_form_data_update_context(*, pk, form_data: dict):
+    summary = _summarize_form_data(form_data if isinstance(form_data, dict) else {})
+    return PlotlyFormDataUpdateContext(
+        tag="PIE_CHART",
+        pk=pk,
+        log_start=lambda: logger.info(
+            "[PIE_CHART] PUT form_data start | pk=%s node_item_id=%s labels=%s values=%s theme=%s",
+            pk,
+            summary.get("node_item_id"),
+            summary.get("labels_column"),
+            summary.get("values_column"),
+            summary.get("theme"),
+        ),
+    )
+
+
+register_form_data_hooks("pie_chart", _pie_chart_form_data_update_context)

@@ -8,8 +8,6 @@ from wagtail.admin import urls as wagtailadmin_urls
 from wagtail import urls as wagtail_urls
 from wagtail.documents import urls as wagtaildocs_urls
 
-from search import views as search_views
-
 from rest_framework_simplejwt.views import (
     TokenObtainPairView,
     TokenRefreshView,
@@ -30,12 +28,11 @@ urlpatterns = [
     path("documents/", include(wagtaildocs_urls)),
     
     # Other app routes
-    path("search/", search_views.search, name="search"),
     path('accounts/', include('accounts.urls')),
     path('content_api/', include('content_api.urls')),
     path('node_editor/', include('node_editor.urls')),
-    path('thedataeditor/', include('node_editor.urls')),  # Alias for frontend compatibility
     path('blog/', include('blog.urls')),
+    path('pricing/', include('pricing.urls')),
     
     # Serve static assets from www/assets at /assets/
     path('assets/<path:path>', serve, {

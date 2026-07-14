@@ -1,29 +1,26 @@
 """
 Schema Editor node: structural column transforms via compiled execution DSL.
 
-formData (Apply schema):
-  - node_item_id, schema_version (1), compiled[], schema_pipeline (UI only), metadata
+formData (Apply schema / run):
+  - node_item_id, schema_version (1)
+  - compiled[] (preferred) OR schema_pipeline[] (UI steps from SchemaEditorNodePanel)
+  - metadata (optional)
 
 At run time load upstream DataFrame from parent parquet (not input_data snapshot).
 """
 from __future__ import annotations
 
 import ast
-import io
 import re
-from typing import Any, Dict, List, Optional, Sequence, Set, Union
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 import numpy as np
 import pandas as pd
-from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 
 from node_editor.models import NodeItem
-from node_editor.utils.plotly_table import (
-    dataframe_to_plotly_table,
-    resolve_preview_max_rows,
-)
+from node_editor.utils.data.get_api import persist_node_parquet
+from node_editor.utils.plotly_table import table_preview_payload
 
 SCHEMA_VERSION = 1
 EXECUTION_ORDER = (
@@ -31,11 +28,19 @@ EXECUTION_ORDER = (
     "drop",
     "duplicate",
     "cast",
-    "derive",
     "reorder",
     "sort",
     "rank",
+    "calculate",
 )
+
+UI_STEP_TO_OP = {"dtypes": "cast"}
+
+UI_DTYPE_ALIASES = {
+    "categorical": "category",
+    "json": "object",
+    "list": "object",
+}
 
 
 class UnsupportedSchemaVersion(ValueError):
@@ -46,86 +51,276 @@ class SchemaOpError(ValueError):
     pass
 
 
-def _persist_parquet(node_item: NodeItem, df: pd.DataFrame) -> Document:
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
+def _empty_init_response(message: str) -> dict:
+    return {
+        "html_table": "",
+        "stats": {"rows": 0, "columns": 0, "column_names": [], "dtypes": {}},
+        "message": message,
+    }
 
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
 
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
+def _stats_dtypes(df: pd.DataFrame) -> Dict[str, str]:
+    """Column name -> pandas dtype string (for UI current-type display)."""
+    return {str(c): str(df[c].dtype) for c in df.columns}
 
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
 
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        return existing_doc
-
-    return Document.objects.create(
-        title=node_item.html_id,
-        file=parquet_file,
-        collection=collection,
-    )
+def _node_parquet_response(df: pd.DataFrame, form_data: dict, parquet_doc: Document) -> dict:
+    return {
+        **table_preview_payload(df, form_data),
+        "stats": {
+            "rows": len(df),
+            "columns": len(df.columns),
+            "column_names": list(df.columns),
+            "dtypes": _stats_dtypes(df),
+        },
+        "parquet_file_id": parquet_doc.id,
+        "parquet_file_url": parquet_doc.file.url,
+        "parquet_file_title": parquet_doc.title,
+    }
 
 
 def init_schema_editor_from_parent(node_item: NodeItem) -> dict:
     """On connection: copy parent's parquet to this node and set preview."""
     if not node_item.parent:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "No parent connected.",
-        }
+        return _empty_init_response("No parent connected.")
 
     parent_response = node_item.parent.response_data or {}
     parquet_file_id = parent_response.get("parquet_file_id")
-
     if parquet_file_id is None:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Run the parent node first.",
-        }
+        return _empty_init_response("Run the parent node first.")
 
     try:
         parquet_doc = Document.objects.get(id=parquet_file_id)
     except Document.DoesNotExist:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Parent parquet document not found.",
-        }
+        return _empty_init_response("Parent parquet document not found.")
 
     with parquet_doc.file.open(mode="rb") as f:
         df = pd.read_parquet(f)
 
-    out_doc = _persist_parquet(node_item, df)
+    out_doc = persist_node_parquet(node_item, df)
+    return _node_parquet_response(df, node_item.formData, out_doc)
 
-    preview_max_rows = resolve_preview_max_rows(node_item.formData)
-    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
 
-    return {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
-        "stats": {
-            "rows": len(df),
-            "columns": len(df.columns),
-            "column_names": list(df.columns),
-        },
-        "parquet_file_id": out_doc.id,
-        "parquet_file_url": out_doc.file.url,
-        "parquet_file_title": out_doc.title,
-    }
+def _coerce_bool(value: Any, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return value != 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("1", "true", "yes", "on"):
+            return True
+        if normalized in ("0", "false", "no", "off", ""):
+            return False
+        return default
+    return bool(value)
+
+
+def _step_is_enabled(step: dict) -> bool:
+    return isinstance(step, dict) and _coerce_bool(step.get("enabled"), default=False)
+
+
+def _map_ui_dtype(raw: Any) -> str:
+    key = str(raw or "string").strip().lower()
+    return UI_DTYPE_ALIASES.get(key, key)
 
 
 def _strict(op: dict) -> bool:
-    return bool(op.get("strict", True))
+    return _coerce_bool(op.get("strict"), default=False)
+
+
+def _normalize_op(op: dict) -> dict:
+    """Canonicalize compiled ops (including UI-shaped alias fields)."""
+    normalized = dict(op)
+    name = normalized.get("op")
+    if not name:
+        return normalized
+
+    if name == "rename" and not normalized.get("mapping"):
+        mapping: Dict[str, str] = {}
+        for row in normalized.get("renames") or []:
+            if not isinstance(row, dict):
+                continue
+            src = (row.get("from") or row.get("source") or "").strip()
+            dst = (row.get("to") or row.get("target") or "").strip()
+            if src and dst:
+                mapping[src] = dst
+        normalized["mapping"] = mapping
+
+    elif name == "duplicate" and not normalized.get("copies"):
+        copies: List[dict] = []
+        for dup in normalized.get("duplicates") or []:
+            if not isinstance(dup, dict):
+                continue
+            source = dup.get("column") or dup.get("source")
+            target = dup.get("new_name") or dup.get("target")
+            if source and target:
+                copies.append({"source": source, "target": target})
+        normalized["copies"] = copies
+
+    elif name == "cast":
+        specs: List[dict] = []
+        for spec in normalized.get("dtypes") or normalized.get("overrides") or []:
+            if not isinstance(spec, dict):
+                continue
+            col = spec.get("column")
+            raw_dtype = spec.get("dtype") or spec.get("target_type") or spec.get("ui_type")
+            if col and raw_dtype:
+                specs.append({"column": col, "dtype": _map_ui_dtype(raw_dtype)})
+        normalized["dtypes"] = specs
+
+    elif name == "reorder":
+        normalized["columns"] = normalized.get("columns") or normalized.get("column_order") or []
+
+    elif name == "sort":
+        by = list(normalized.get("by") or [])
+        ascending = normalized.get("ascending")
+        if not by:
+            by = []
+            ascending = []
+            for sk in normalized.get("sort_keys") or []:
+                if not isinstance(sk, dict):
+                    continue
+                col = sk.get("column")
+                if not col:
+                    continue
+                by.append(col)
+                ascending.append(_coerce_bool(sk.get("ascending"), default=True))
+        elif ascending is None:
+            ascending = [True] * len(by)
+        normalized["by"] = by
+        normalized["ascending"] = list(ascending)
+        if normalized.get("limit") is None and normalized.get("limit_rows") is not None:
+            normalized["limit"] = normalized.get("limit_rows")
+
+    return normalized
+
+
+def _compile_ui_step(step: dict) -> Optional[dict]:
+    """Compile one SchemaEditorNodePanel step into a backend op dict."""
+    if not _step_is_enabled(step):
+        return None
+
+    ui_step = step.get("step")
+    if not ui_step:
+        return None
+    op_name = UI_STEP_TO_OP.get(ui_step, ui_step)
+
+    cfg = dict(step.get("config") or {})
+    strict = _strict(step)
+    op: dict = {"op": op_name, "strict": strict}
+
+    if op_name == "rename":
+        mapping = {
+            r["from"]: r["to"]
+            for r in cfg.get("renames") or []
+            if isinstance(r, dict) and r.get("from") and r.get("to")
+        }
+        if not mapping:
+            return None
+        op["mapping"] = mapping
+    elif op_name == "drop":
+        columns = list(cfg.get("columns") or [])
+        if not columns:
+            return None
+        op["columns"] = columns
+    elif op_name == "duplicate":
+        copies = [
+            {"source": d["column"], "target": d["new_name"]}
+            for d in cfg.get("duplicates") or []
+            if isinstance(d, dict) and d.get("column") and d.get("new_name")
+        ]
+        if not copies:
+            return None
+        op["copies"] = copies
+    elif op_name == "cast":
+        dtypes = [
+            {"column": o["column"], "dtype": _map_ui_dtype(o.get("target_type"))}
+            for o in cfg.get("overrides") or []
+            if isinstance(o, dict) and o.get("column") and o.get("target_type")
+        ]
+        if not dtypes:
+            return None
+        op["dtypes"] = dtypes
+        op["strict"] = False
+        op["force_conversion"] = True
+        op["invalid_conversion"] = "null"
+    elif op_name == "reorder":
+        column_order = list(cfg.get("column_order") or [])
+        if not column_order:
+            return None
+        op["columns"] = column_order
+    elif op_name == "sort":
+        sort_keys = cfg.get("sort_keys") or []
+        by = [sk["column"] for sk in sort_keys if isinstance(sk, dict) and sk.get("column")]
+        if not by:
+            return None
+        op["by"] = by
+        op["ascending"] = [
+            _coerce_bool(sk.get("ascending"), default=True)
+            for sk in sort_keys
+            if isinstance(sk, dict) and sk.get("column")
+        ]
+        op["stable_sort"] = _coerce_bool(step.get("stable_sort"), default=True)
+        limit = cfg.get("limit_rows")
+        if limit is not None and str(limit).strip() != "":
+            op["limit"] = limit
+    elif op_name == "rank":
+        ranks = [
+            {
+                "column": r.get("column"),
+                "output_column": r.get("output_column"),
+                "method": r.get("method", "dense"),
+                "partition_by": list(r.get("partition_by") or []),
+            }
+            for r in cfg.get("ranks") or []
+            if isinstance(r, dict) and r.get("column")
+        ]
+        if not ranks:
+            return None
+        op["ranks"] = ranks
+        op["stable_sort"] = _coerce_bool(step.get("stable_sort"), default=True)
+    elif op_name == "calculate":
+        expressions = [
+            {
+                "output_column": str(e.get("output_column") or "").strip(),
+                "expression": str(e.get("expression") or "").strip(),
+            }
+            for e in cfg.get("expressions") or []
+            if isinstance(e, dict)
+            and str(e.get("output_column") or "").strip()
+            and str(e.get("expression") or "").strip()
+        ]
+        if not expressions:
+            return None
+        op["expressions"] = expressions
+    else:
+        return None
+
+    return op
+
+
+def compile_schema_pipeline(pipeline: Sequence[dict]) -> List[dict]:
+    """Compile UI schema_pipeline steps to backend compiled ops."""
+    if not isinstance(pipeline, list):
+        raise SchemaOpError("schema_pipeline must be a list of step objects.")
+    return [op for step in pipeline if (op := _compile_ui_step(step))]
+
+
+def resolve_compiled_ops(form_data: dict) -> List[dict]:
+    """Use pre-compiled ops when present; otherwise compile schema_pipeline."""
+    compiled = form_data.get("compiled")
+    if compiled is None:
+        compiled = []
+    if not isinstance(compiled, list):
+        raise SchemaOpError("compiled must be a list of op objects.")
+    if compiled:
+        return [op for op in compiled if isinstance(op, dict)]
+
+    pipeline = form_data.get("schema_pipeline") or form_data.get("schemaPipeline") or []
+    return compile_schema_pipeline(pipeline)
 
 
 def _require_columns(df: pd.DataFrame, columns: Sequence[str], strict: bool, ctx: str) -> None:
@@ -180,29 +375,6 @@ def _apply_duplicate(df: pd.DataFrame, op: dict) -> pd.DataFrame:
     return out
 
 
-def _string_like_columns(df: pd.DataFrame) -> List[str]:
-    return [
-        c
-        for c in df.columns
-        if pd.api.types.is_string_dtype(df[c]) or df[c].dtype == object
-    ]
-
-
-def _trim_and_case(df: pd.DataFrame, trim: bool, casing: str) -> pd.DataFrame:
-    out = df.copy()
-    casing = str(casing or "none").strip().lower()
-    for col in _string_like_columns(out):
-        s = out[col].astype("string")
-        if trim:
-            s = s.str.strip()
-        if casing == "lower":
-            s = s.str.lower()
-        elif casing == "upper":
-            s = s.str.upper()
-        out[col] = s
-    return out
-
-
 def _parse_bool_series(s: pd.Series) -> Optional[pd.Series]:
     lowered = s.astype("string").str.strip().str.lower()
     mapping = {
@@ -224,34 +396,6 @@ def _parse_bool_series(s: pd.Series) -> Optional[pd.Series]:
     if mapped.notna().sum() == nn.sum():
         return mapped
     return None
-
-
-def _auto_convert_column(s: pd.Series) -> pd.Series:
-    if pd.api.types.is_datetime64_any_dtype(s) or pd.api.types.is_bool_dtype(s):
-        return s
-    if pd.api.types.is_numeric_dtype(s):
-        return s
-    as_str = s.astype("string")
-    nn = as_str.notna() & (as_str.str.strip() != "")
-    if not nn.any():
-        return s
-    b = _parse_bool_series(s)
-    if b is not None and b.notna().sum() == nn.sum():
-        return b
-
-    num = pd.to_numeric(as_str.str.strip(), errors="coerce")
-    if num.notna().sum() / nn.sum() >= 0.8:
-        if (num.dropna() == num.dropna().astype(np.int64)).all():
-            return num.astype("Int64")
-        return num.astype(float)
-
-    if int(as_str[nn].astype("string").str.len().max()) < 8:
-        return s.astype("string")
-
-    dt = pd.to_datetime(as_str, errors="coerce", utc=False)
-    if dt.notna().sum() / nn.sum() >= 0.8:
-        return dt
-    return s.astype("string")
 
 
 def _cast_series(
@@ -296,12 +440,15 @@ def _cast_series(
         else:
             converted = b.astype("boolean")
         return _coerce(converted)
+    if d == "date":
+        converted = pd.to_datetime(s, errors="coerce", utc=False).dt.normalize()
+        return _coerce(converted)
     if d.startswith("datetime"):
         converted = pd.to_datetime(s, errors="coerce", utc=False)
         return _coerce(converted)
-    if d == "category":
+    if d in ("category", "categorical"):
         return s.astype("category")
-    if d == "object":
+    if d in ("object", "json", "list"):
         return s.astype(object)
     if d == "string":
         return s.astype("string")
@@ -318,26 +465,21 @@ def _cast_series(
 
 
 def _apply_cast(df: pd.DataFrame, op: dict) -> pd.DataFrame:
-    strict = _strict(op)
-    out = df.copy()
-    trim = bool(op.get("trim_whitespace", False))
-    casing = op.get("standardize_casing", "none")
-    out = _trim_and_case(out, trim, casing)
-
-    if bool(op.get("auto_detect", False)):
-        for col in list(out.columns):
-            out[col] = _auto_convert_column(out[col])
-
-    force = bool(op.get("force_conversion", False))
-    invalid = op.get("invalid_conversion", "null")
     specs = op.get("dtypes") or []
+    if not specs:
+        return df
+
+    strict = _strict(op)
+    force = _coerce_bool(op.get("force_conversion"), default=True)
+    invalid = op.get("invalid_conversion", "null")
+    out = df.copy()
+
     for spec in specs:
-        if not isinstance(spec, dict):
-            continue
         col = spec.get("column")
-        dtype = spec.get("dtype") or spec.get("ui_type")
+        dtype = spec.get("dtype") or spec.get("target_type")
         if not col or not dtype:
             continue
+        dtype = _map_ui_dtype(dtype)
         _require_columns(out, [col], strict, "cast")
         out[col] = _cast_series(
             out[col],
@@ -346,128 +488,6 @@ def _apply_cast(df: pd.DataFrame, op: dict) -> pd.DataFrame:
             invalid=invalid,
             strict=strict,
         )
-    return out
-
-
-class _SafeExprValidator(ast.NodeVisitor):
-    _ALLOWED_BINOPS = (ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Mod, ast.Pow, ast.FloorDiv)
-    _ALLOWED_UNARYOPS = (ast.UAdd, ast.USub)
-
-    def __init__(self, columns: Set[str]):
-        self._columns = columns
-
-    def generic_visit(self, node: ast.AST) -> None:
-        raise SchemaOpError(f"derive: disallowed syntax ({type(node).__name__})")
-
-    def visit_Expression(self, node: ast.Expression) -> None:
-        self.visit(node.body)
-
-    def visit_Constant(self, node: ast.Constant) -> None:
-        if isinstance(node.value, (int, float, str, bool)) or node.value is None:
-            return
-        raise SchemaOpError("derive: invalid literal type")
-
-    def visit_Name(self, node: ast.Name) -> None:
-        if node.id not in self._columns:
-            raise SchemaOpError(f'derive: unknown column "{node.id}"')
-
-    def visit_UnaryOp(self, node: ast.UnaryOp) -> None:
-        if not isinstance(node.op, self._ALLOWED_UNARYOPS):
-            raise SchemaOpError("derive: disallowed unary operator")
-        self.visit(node.operand)
-
-    def visit_BinOp(self, node: ast.BinOp) -> None:
-        if not isinstance(node.op, self._ALLOWED_BINOPS):
-            raise SchemaOpError("derive: disallowed binary operator")
-        self.visit(node.left)
-        self.visit(node.right)
-
-
-_DERIVE_FORBIDDEN = re.compile(
-    r"(^|\W)(import|exec|eval|open|getattr|setattr|delattr|globals|locals|__)\b",
-    re.IGNORECASE,
-)
-
-
-def _validate_derive_expression(expression: str, columns: Sequence[str]) -> None:
-    expr = str(expression or "").strip()
-    if not expr:
-        raise SchemaOpError("derive: expression is required")
-    if _DERIVE_FORBIDDEN.search(expr):
-        raise SchemaOpError("derive: expression contains forbidden tokens")
-    try:
-        tree = ast.parse(expr, mode="eval")
-    except SyntaxError as e:
-        raise SchemaOpError(f"derive: invalid expression syntax: {e}") from e
-    _SafeExprValidator(set(columns)).visit(tree)
-
-
-def _evaluate_derived_expression(
-    df: pd.DataFrame,
-    expression: str,
-    *,
-    engine: str,
-) -> Union[pd.Series, Any]:
-    expr = str(expression).strip()
-    columns = list(df.columns)
-    _validate_derive_expression(expr, columns)
-
-    engine = str(engine or "safe_eval").strip().lower()
-
-    if engine == "pandas_eval":
-        if _DERIVE_FORBIDDEN.search(expr):
-            raise SchemaOpError("derive: expression contains forbidden tokens")
-        try:
-            return df.eval(expr, engine="python")
-        except Exception as e:
-            raise SchemaOpError(f"derive: pandas_eval failed: {e}") from e
-
-    if engine == "numpy":
-        env = {col: df[col].to_numpy() for col in columns}
-        try:
-            tree = ast.parse(expr, mode="eval")
-            code = compile(tree, "<derived>", "eval")
-            result = eval(code, {"__builtins__": {}}, env)  # noqa: S307 — AST-whitelisted
-        except Exception as e:
-            raise SchemaOpError(f"derive: numpy evaluation failed: {e}") from e
-        if isinstance(result, np.ndarray):
-            return pd.Series(result, index=df.index)
-        return result
-
-    # safe_eval (default): column Series in env
-    env = {col: df[col] for col in columns}
-    try:
-        tree = ast.parse(expr, mode="eval")
-        code = compile(tree, "<derived>", "eval")
-        return eval(code, {"__builtins__": {}}, env)  # noqa: S307 — AST-whitelisted
-    except Exception as e:
-        raise SchemaOpError(f"derive: safe_eval failed: {e}") from e
-
-
-def _apply_derive(df: pd.DataFrame, op: dict) -> pd.DataFrame:
-    columns_spec = op.get("columns") or []
-    if not columns_spec:
-        return df
-    strict = _strict(op)
-    engine = op.get("engine", "safe_eval")
-    out = df.copy()
-    for spec in columns_spec:
-        if not isinstance(spec, dict):
-            continue
-        name = (spec.get("name") or "").strip()
-        expression = spec.get("expression") or ""
-        if not name:
-            if strict:
-                raise SchemaOpError("derive: column name is required")
-            continue
-        if name in out.columns:
-            raise SchemaOpError(f'derive: column "{name}" already exists')
-        try:
-            out[name] = _evaluate_derived_expression(out, expression, engine=engine)
-        except SchemaOpError:
-            raise
-        except Exception as e:
-            raise SchemaOpError(f"derive: failed for column {name!r}: {e}") from e
     return out
 
 
@@ -495,7 +515,7 @@ def _apply_sort(df: pd.DataFrame, op: dict) -> pd.DataFrame:
         ascending = [True] * len(by)
     if len(ascending) != len(by):
         raise SchemaOpError("sort: by and ascending must have the same length")
-    stable = bool(op.get("stable_sort", True))
+    stable = _coerce_bool(op.get("stable_sort"), default=True)
     kind = "mergesort" if stable else "quicksort"
     out = df.sort_values(by=list(by), ascending=list(ascending), kind=kind)
     limit = op.get("limit")
@@ -514,7 +534,7 @@ def _apply_rank(df: pd.DataFrame, op: dict) -> pd.DataFrame:
     if not ranks:
         return df
     strict = _strict(op)
-    stable = bool(op.get("stable_sort", True))
+    stable = _coerce_bool(op.get("stable_sort"), default=True)
     out = df.copy()
 
     for spec in ranks:
@@ -530,8 +550,7 @@ def _apply_rank(df: pd.DataFrame, op: dict) -> pd.DataFrame:
             raise SchemaOpError(f"rank: unsupported method {method!r}")
 
         partition_by = spec.get("partition_by")
-        has_partition = bool(spec.get("has_partition", partition_by))
-        if has_partition and partition_by:
+        if partition_by:
             parts = list(partition_by)
             _require_columns(out, parts, strict, "rank partition_by")
             if stable:
@@ -548,32 +567,202 @@ def _apply_rank(df: pd.DataFrame, op: dict) -> pd.DataFrame:
     return out
 
 
+_UNSAFE_CALCULATE_EXPR = re.compile(
+    r"[;]|__|\b(import|exec|eval|open|getattr|setattr|del|globals|locals)\b",
+    re.IGNORECASE,
+)
+
+_ALLOWED_CALCULATE_BINOPS = (
+    ast.Add,
+    ast.Sub,
+    ast.Mult,
+    ast.Div,
+    ast.FloorDiv,
+    ast.Mod,
+    ast.Pow,
+)
+_ALLOWED_CALCULATE_UNARYOPS = (ast.UAdd, ast.USub)
+
+
+def _validate_calculate_ast(node: ast.AST) -> None:
+    if isinstance(node, ast.Constant):
+        if not isinstance(node.value, (str, int, float)):
+            raise SchemaOpError(
+                "calculate: only string and numeric literals are allowed."
+            )
+        return
+    if isinstance(node, ast.Name):
+        if not node.id.isidentifier():
+            raise SchemaOpError(f"calculate: invalid column name {node.id!r}")
+        return
+    if isinstance(node, ast.BinOp):
+        if type(node.op) not in _ALLOWED_CALCULATE_BINOPS:
+            raise SchemaOpError("calculate: unsupported operator in expression.")
+        _validate_calculate_ast(node.left)
+        _validate_calculate_ast(node.right)
+        return
+    if isinstance(node, ast.UnaryOp):
+        if type(node.op) not in _ALLOWED_CALCULATE_UNARYOPS:
+            raise SchemaOpError("calculate: unsupported unary operator in expression.")
+        _validate_calculate_ast(node.operand)
+        return
+    raise SchemaOpError("calculate: expression contains disallowed syntax.")
+
+
+def _parse_calculate_expression(expression: str) -> ast.Expression:
+    expr = str(expression or "").strip()
+    if not expr:
+        raise SchemaOpError("calculate: expression is empty.")
+    if _UNSAFE_CALCULATE_EXPR.search(expr):
+        raise SchemaOpError("calculate: expression contains disallowed syntax.")
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as e:
+        raise SchemaOpError(f"calculate: invalid expression ({e})") from e
+    _validate_calculate_ast(tree.body)
+    return tree
+
+
+def _expression_has_string_literal(tree: ast.Expression) -> bool:
+    return any(
+        isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for node in ast.walk(tree)
+    )
+
+
+def _series_for_concat(val: Any, index: pd.Index) -> pd.Series:
+    if isinstance(val, pd.Series):
+        return val.astype("string").fillna("")
+    return pd.Series("" if val is None else str(val), index=index, dtype="string")
+
+
+def _numeric_operand(val: Any, index: pd.Index) -> Union[pd.Series, int, float]:
+    if isinstance(val, pd.Series):
+        return pd.to_numeric(val, errors="coerce")
+    if isinstance(val, bool):
+        raise SchemaOpError("calculate: boolean literals are not supported.")
+    if isinstance(val, (int, float)):
+        return val
+    raise SchemaOpError("calculate: expected a numeric column or literal.")
+
+
+def _apply_numeric_binop(
+    op: ast.AST,
+    left: Any,
+    right: Any,
+    index: pd.Index,
+) -> Any:
+    lnum = _numeric_operand(left, index)
+    rnum = _numeric_operand(right, index)
+    if isinstance(op, ast.Add):
+        return lnum + rnum
+    if isinstance(op, ast.Sub):
+        return lnum - rnum
+    if isinstance(op, ast.Mult):
+        return lnum * rnum
+    if isinstance(op, ast.Div):
+        return lnum / rnum
+    if isinstance(op, ast.FloorDiv):
+        return lnum // rnum
+    if isinstance(op, ast.Mod):
+        return lnum % rnum
+    if isinstance(op, ast.Pow):
+        return lnum ** rnum
+    raise SchemaOpError("calculate: unsupported operator in expression.")
+
+
+def _eval_calculate_ast(
+    df: pd.DataFrame, node: ast.AST, *, string_mode: bool
+) -> Any:
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id not in df.columns:
+            raise SchemaOpError(f'calculate: column "{node.id}" not found')
+        return df[node.id]
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
+        return -_numeric_operand(
+            _eval_calculate_ast(df, node.operand, string_mode=string_mode),
+            df.index,
+        )
+    if isinstance(node, ast.BinOp):
+        left = _eval_calculate_ast(df, node.left, string_mode=string_mode)
+        right = _eval_calculate_ast(df, node.right, string_mode=string_mode)
+        if isinstance(node.op, ast.Add) and string_mode:
+            return _series_for_concat(left, df.index) + _series_for_concat(
+                right, df.index
+            )
+        return _apply_numeric_binop(node.op, left, right, df.index)
+    raise SchemaOpError("calculate: expression contains disallowed syntax.")
+
+
+def _eval_calculate_expression(df: pd.DataFrame, expression: str) -> Any:
+    """Row-wise formula: numexpr for numeric ops; AST eval for text combine."""
+    tree = _parse_calculate_expression(expression)
+    if _expression_has_string_literal(tree):
+        return _eval_calculate_ast(df, tree.body, string_mode=True)
+    try:
+        return df.eval(str(expression).strip(), engine="numexpr")
+    except ImportError as e:
+        raise SchemaOpError(
+            "calculate: formulas require the numexpr package (install numexpr)."
+        ) from e
+    except Exception:
+        return _eval_calculate_ast(df, tree.body, string_mode=False)
+
+
+def _apply_calculate(df: pd.DataFrame, op: dict) -> pd.DataFrame:
+    expressions = op.get("expressions") or []
+    if not expressions:
+        return df
+    out = df.copy()
+    for spec in expressions:
+        if not isinstance(spec, dict):
+            continue
+        output_column = str(spec.get("output_column") or "").strip()
+        expression = str(spec.get("expression") or "").strip()
+        if not output_column or not expression:
+            continue
+        if output_column in out.columns:
+            raise SchemaOpError(f'calculate: column "{output_column}" already exists')
+        try:
+            out[output_column] = _eval_calculate_expression(out, expression)
+        except SchemaOpError:
+            raise
+        except Exception as e:
+            raise SchemaOpError(
+                f'calculate: failed for "{output_column}": {e}'
+            ) from e
+    return out
+
+
 _OP_HANDLERS = {
     "rename": _apply_rename,
     "drop": _apply_drop,
     "duplicate": _apply_duplicate,
     "cast": _apply_cast,
-    "derive": _apply_derive,
     "reorder": _apply_reorder,
     "sort": _apply_sort,
     "rank": _apply_rank,
+    "calculate": _apply_calculate,
 }
 
 
 def apply_schema_op(df: pd.DataFrame, op: dict) -> pd.DataFrame:
     if not isinstance(op, dict):
         raise SchemaOpError("Each compiled op must be an object.")
-    name = op.get("op")
+    normalized = _normalize_op(op)
+    name = normalized.get("op")
     if not name:
         raise SchemaOpError("Compiled op missing 'op' field.")
     handler = _OP_HANDLERS.get(name)
     if handler is None:
         raise SchemaOpError(f"Unknown schema op: {name!r}")
     try:
-        return handler(df, op)
-    except SchemaOpError:
-        raise
+        return handler(df, normalized)
     except Exception as e:
+        if isinstance(e, SchemaOpError):
+            raise
         raise SchemaOpError(f"{name}: {e}") from e
 
 
@@ -594,10 +783,7 @@ def execute_schema_editor(df: pd.DataFrame, form_data: dict) -> pd.DataFrame:
         raise UnsupportedSchemaVersion(
             f"Unsupported schema_version {version!r} (expected {SCHEMA_VERSION})."
         )
-    ops = form_data.get("compiled") or []
-    if not isinstance(ops, list):
-        raise SchemaOpError("compiled must be a list of op objects.")
-    for op in _order_ops(ops):
+    for op in _order_ops(resolve_compiled_ops(form_data)):
         df = apply_schema_op(df, op)
     return df
 
@@ -621,27 +807,9 @@ def run_schema_editor(form_data: dict) -> dict:
         raise ValueError("node_item_id is required.")
     node_item = NodeItem.objects.get(id=node_item_id)
 
-    df = _load_parent_dataframe(node_item)
-    df_out = execute_schema_editor(df, form_data)
-    out_doc = _persist_parquet(node_item, df_out)
-
-    preview_max_rows = resolve_preview_max_rows(form_data)
-    plotly_figure = dataframe_to_plotly_table(df_out, max_rows=preview_max_rows)
-
-    return {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
-        "stats": {
-            "rows": len(df_out),
-            "columns": len(df_out.columns),
-            "column_names": list(df_out.columns),
-        },
-        "parquet_file_id": out_doc.id,
-        "parquet_file_url": out_doc.file.url,
-        "parquet_file_title": out_doc.title,
-    }
+    df_out = execute_schema_editor(_load_parent_dataframe(node_item), form_data)
+    out_doc = persist_node_parquet(node_item, df_out)
+    return _node_parquet_response(df_out, form_data, out_doc)
 
 
 def schema_editor(form_data: dict) -> dict:

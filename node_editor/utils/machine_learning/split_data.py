@@ -1,30 +1,35 @@
 """
-Split Data node — sklearn train_test_split on upstream modeling parquet.
+Split Data node — sklearn train_test_split on upstream parquet.
+
+This node only splits rows into train and test sets. Other ML nodes own adjacent steps:
+  - feature_select: modeling schema (target, features, passthrough, ignored columns)
+  - preprocess: imputation, encoding, scaling, optional univariate feature selection
+  - cross_validation: k-fold CV
+  - train / evaluate / predict: modeling and metrics
 
 formData (snake_case; camelCase aliases accepted):
   - node_item_id
   - test_size (default 0.25), train_size (optional)
   - random_state (default 42), shuffle (default true)
-  - stratify (bool), stratify_column / target_column (optional for stratified split)
+  - stratify_mode (auto|none|column, default auto)
+  - stratify_column / target_column (for auto and column modes)
+  - task_type (auto|classification|regression, default auto)
 
 response_data:
   - parquet_file_id / parquet_file_url — train set (primary downstream contract)
   - test_parquet_file_id / test_parquet_file_url — holdout set
   - stats, test_stats, plotly_figure
-  - split_config / splitConfig
+  - split_config / splitConfig (includes stratify_mode, stratify_enabled, stratify_warning)
 """
 from __future__ import annotations
 
 import io
-import math
 from typing import Any, Dict, Optional, Tuple
 
-import numpy as np
 import pandas as pd
 import sklearn
 from django.core.files.base import ContentFile
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import LabelEncoder
 from wagtail.documents.models import Document
 from wagtail.models import Collection
 
@@ -33,6 +38,16 @@ from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
 )
+
+_STRATIFY_MODES = frozenset({"auto", "none", "column"})
+_TASK_TYPES = frozenset({"classification", "regression"})
+_STRATIFY_COLUMN_KEYS = (
+    "stratify_column",
+    "stratifyColumn",
+    "target_column",
+    "targetColumn",
+)
+_MAX_AUTO_CLASS_CARDINALITY = 50
 
 
 def _pick(d: dict, *keys, default=None):
@@ -52,30 +67,7 @@ def _truthy(v) -> bool:
     return str(v).strip().lower() in ("1", "true", "yes", "on")
 
 
-def _json_safe(value: Any) -> Any:
-    if value is None:
-        return None
-    if isinstance(value, (np.bool_, bool)):
-        return bool(value)
-    if isinstance(value, (np.floating, float)):
-        if math.isnan(value) or math.isinf(value):
-            return None
-        return float(value)
-    if isinstance(value, (np.integer, int)):
-        return int(value)
-    if isinstance(value, dict):
-        return {str(k): _json_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(v) for v in value]
-    return value
-
-
-def _normalize_test_size(raw) -> Any:
-    """
-    Accept sklearn-style fractions (0.25), percent-style values (25), or sample counts (int).
-    """
-    if raw is None or str(raw).strip() == "":
-        return 0.25
+def _parse_fraction_or_percent(raw, *, name: str) -> float:
     if isinstance(raw, str):
         text = raw.strip()
         if text.endswith("%"):
@@ -83,102 +75,224 @@ def _normalize_test_size(raw) -> Any:
         try:
             value = float(text)
         except (TypeError, ValueError) as e:
-            raise ValueError("test_size must be a number.") from e
-        if 0.0 < value < 1.0:
-            return value
-        if 1.0 <= value <= 100.0:
-            return value / 100.0
-        raise ValueError("test_size must be between 0 and 1, or a percent up to 100.")
+            raise ValueError(f"{name} must be a number.") from e
+    else:
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{name} must be a number.") from e
+    if 0.0 < value < 1.0:
+        return value
+    if 1.0 <= value <= 100.0:
+        return value / 100.0
+    raise ValueError(f"{name} must be between 0 and 1, or a percent up to 100.")
+
+
+def _normalize_test_size(raw) -> Any:
+    """Accept sklearn fractions (0.25), percents (25), or integer sample counts."""
+    if raw is None or str(raw).strip() == "":
+        return 0.25
     if isinstance(raw, bool):
         raise ValueError("test_size must be a number.")
     if isinstance(raw, int):
         if raw < 1:
             raise ValueError("Integer test_size must be at least 1 sample.")
         return raw
-    try:
-        value = float(raw)
-    except (TypeError, ValueError) as e:
-        raise ValueError("test_size must be a number.") from e
-    if 0.0 < value < 1.0:
-        return value
-    if 1.0 <= value <= 100.0:
-        return value / 100.0
-    raise ValueError("test_size must be between 0 and 1, or a percent up to 100.")
+    return _parse_fraction_or_percent(raw, name="test_size")
 
 
 def _normalize_train_size(raw) -> Optional[float]:
     if raw is None or str(raw).strip() == "":
         return None
-    if isinstance(raw, str):
-        text = raw.strip()
-        if text.endswith("%"):
-            text = text[:-1].strip()
-        try:
-            value = float(text)
-        except (TypeError, ValueError) as e:
-            raise ValueError("train_size must be a number.") from e
-    else:
-        try:
-            value = float(raw)
-        except (TypeError, ValueError) as e:
-            raise ValueError("train_size must be a number.") from e
-    if 0.0 < value < 1.0:
-        return value
-    if 1.0 <= value <= 100.0:
-        return value / 100.0
-    raise ValueError("train_size must be between 0 and 1, or a percent up to 100.")
+    return _parse_fraction_or_percent(raw, name="train_size")
 
 
-def _dataframe_stats(df: pd.DataFrame) -> Dict[str, Any]:
+def _detect_task_type(y: pd.Series) -> str:
+    if pd.api.types.is_numeric_dtype(y):
+        non_null = y.dropna()
+        if non_null.empty:
+            return "regression"
+        if non_null.nunique() <= 20 and (non_null % 1 == 0).all():
+            return "classification"
+        return "regression"
+    return "classification"
+
+
+def _normalize_stratify_mode(form_data: dict) -> str:
+    raw = _pick(form_data, "stratify_mode", "stratifyMode")
+    if raw is None:
+        legacy = _pick(form_data, "stratify")
+        if legacy is not None:
+            return "auto" if _truthy(legacy) else "none"
+        return "auto"
+    mode = str(raw).strip().lower()
+    if mode not in _STRATIFY_MODES:
+        raise ValueError(
+            f'stratify_mode must be one of: {", ".join(sorted(_STRATIFY_MODES))}.'
+        )
+    return mode
+
+
+def _normalize_task_type(raw, y: pd.Series) -> str:
+    if raw is None or str(raw).strip() == "":
+        return _detect_task_type(y)
+    task_type = str(raw).strip().lower()
+    if task_type == "auto":
+        return _detect_task_type(y)
+    if task_type not in _TASK_TYPES:
+        raise ValueError('task_type must be "auto", "classification", or "regression".')
+    return task_type
+
+
+def _find_upstream_ml_config(node_item: Optional[NodeItem]) -> Dict[str, Any]:
+    node = node_item.parent if node_item else None
+    while node is not None:
+        response = node.response_data or {}
+        ml_config = response.get("ml_config") or response.get("mlConfig")
+        if isinstance(ml_config, dict) and ml_config.get("target_column"):
+            return ml_config
+        node = node.parent
+    return {}
+
+
+def _resolve_stratify_column_name(
+    form_data: dict,
+    df: pd.DataFrame,
+    node_item: Optional[NodeItem],
+) -> Optional[str]:
+    col = _pick(form_data, *_STRATIFY_COLUMN_KEYS)
+    if col and str(col).strip() in df.columns:
+        return str(col).strip()
+    target = _find_upstream_ml_config(node_item).get("target_column")
+    if target and str(target) in df.columns:
+        return str(target)
+    return None
+
+
+def _stratify_form_defaults(form_data: dict) -> Dict[str, Any]:
     return {
-        "rows": len(df),
-        "columns": len(df.columns),
-        "column_names": list(df.columns),
+        "stratify_mode": _pick(form_data, "stratify_mode", "stratifyMode", default="auto"),
+        "stratify_enabled": False,
+        "stratify_column": _pick(form_data, *_STRATIFY_COLUMN_KEYS),
+        "stratify_warning": None,
+        "task_type": _pick(form_data, "task_type", "taskType", default="auto"),
     }
 
 
-def _split_config_from_form(form_data: dict, *, status: str = "pending") -> Dict[str, Any]:
-    test_size = _pick(form_data, "test_size", "testSize", default=0.25)
-    train_size = _pick(form_data, "train_size", "trainSize")
-    random_state = _pick(form_data, "random_state", "randomState", default=42)
-    shuffle = _pick(form_data, "shuffle", default=True)
-    stratify_col = _pick(
-        form_data,
-        "stratify_column",
-        "stratifyColumn",
-        "target_column",
-        "targetColumn",
+def _stratify_skip(meta: Dict[str, Any], message: str) -> Tuple[None, Dict[str, Any]]:
+    meta["stratify_warning"] = message
+    return None, meta
+
+
+def _stratify_class_check(series: pd.Series) -> Tuple[bool, Optional[str]]:
+    if series.isna().any():
+        return False, "stratify column contains null values"
+    if series.nunique() < 2:
+        return False, "stratify column must have at least 2 classes"
+    if series.value_counts().min() < 2:
+        return False, "each class needs at least 2 samples for stratified split"
+    return True, None
+
+
+def _resolve_stratify(
+    df: pd.DataFrame,
+    form_data: dict,
+    node_item: Optional[NodeItem],
+    *,
+    shuffle: bool,
+) -> Tuple[Optional[Any], Dict[str, Any]]:
+    mode = _normalize_stratify_mode(form_data)
+    meta = _stratify_form_defaults(form_data)
+    meta["stratify_mode"] = mode
+
+    if mode == "none":
+        return None, meta
+
+    col = _resolve_stratify_column_name(form_data, df, node_item)
+    meta["stratify_column"] = col
+
+    if mode == "column":
+        if not col:
+            raise ValueError(
+                'stratify_mode is "column" but stratify_column was not found in the data.'
+            )
+        if not shuffle:
+            raise ValueError('stratify_mode "column" requires shuffle=True.')
+    elif not col:
+        return _stratify_skip(meta, "Auto stratification skipped: no target column configured.")
+    elif not shuffle:
+        return _stratify_skip(meta, "Auto stratification skipped: shuffle=False.")
+
+    series = df[col]
+    task_type = _normalize_task_type(_pick(form_data, "task_type", "taskType"), series)
+    meta["task_type"] = task_type
+
+    if mode == "auto" and task_type != "classification":
+        return _stratify_skip(
+            meta, f"Auto stratification skipped: inferred task type is {task_type}."
+        )
+    if mode == "auto" and series.nunique() > _MAX_AUTO_CLASS_CARDINALITY:
+        return _stratify_skip(
+            meta,
+            f"Auto stratification skipped: more than {_MAX_AUTO_CLASS_CARDINALITY} classes.",
+        )
+
+    ok, reason = _stratify_class_check(series)
+    if not ok:
+        if mode == "column":
+            raise ValueError(f"Stratified split not possible: {reason}")
+        return _stratify_skip(meta, f"Auto stratification skipped: {reason}")
+
+    meta["stratify_enabled"] = True
+    if pd.api.types.is_numeric_dtype(series):
+        stratify_values = series.to_numpy()
+    else:
+        stratify_values, _ = pd.factorize(series.astype(str))
+    return stratify_values, meta
+
+
+def _split_config(
+    form_data: dict,
+    *,
+    status: str = "pending",
+    train_rows: int = 0,
+    test_rows: int = 0,
+    total_rows: int = 0,
+    resolved_test_size: Any = None,
+    resolved_train_size: Any = None,
+    resolved_random_state: Any = None,
+    resolved_shuffle: Optional[bool] = None,
+    stratify_meta: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    total = total_rows or train_rows + test_rows
+    shuffle = (
+        resolved_shuffle
+        if resolved_shuffle is not None
+        else _truthy(_pick(form_data, "shuffle", default=True))
     )
-    return {
-        "test_size": test_size,
-        "train_size": train_size,
-        "random_state": random_state,
-        "shuffle": _truthy(shuffle),
-        "stratify": _truthy(_pick(form_data, "stratify", default=False)),
-        "stratify_column": str(stratify_col).strip() if stratify_col else None,
-        "train_rows": 0,
-        "test_rows": 0,
-        "total_rows": 0,
-        "train_fraction": None,
-        "test_fraction": None,
+    cfg: Dict[str, Any] = {
+        "test_size": resolved_test_size if resolved_test_size is not None else _pick(
+            form_data, "test_size", "testSize", default=0.25
+        ),
+        "train_size": resolved_train_size if resolved_train_size is not None else _pick(
+            form_data, "train_size", "trainSize"
+        ),
+        "random_state": (
+            resolved_random_state
+            if resolved_random_state is not None
+            else _pick(form_data, "random_state", "randomState", default=42)
+        ),
+        "shuffle": shuffle,
+        "train_rows": train_rows,
+        "test_rows": test_rows,
+        "total_rows": total,
+        "train_fraction": round(train_rows / total, 6) if total else None,
+        "test_fraction": round(test_rows / total, 6) if total else None,
         "sklearn_version": sklearn.__version__,
         "status": status,
+        **(stratify_meta or _stratify_form_defaults(form_data)),
     }
-
-
-def _attach_split_payload(
-    result: Dict[str, Any],
-    form_data: dict,
-    extra: Optional[Dict[str, Any]] = None,
-    *,
-    status: Optional[str] = None,
-) -> Dict[str, Any]:
-    split_config = _split_config_from_form(form_data, status=status or "pending")
-    if extra and extra.get("split_config"):
-        split_config.update(extra["split_config"])
-    result["split_config"] = _json_safe(split_config)
-    result["splitConfig"] = result["split_config"]
-    return result
+    return cfg
 
 
 def _get_parquet_collection() -> Collection:
@@ -192,9 +306,7 @@ def _get_parquet_collection() -> Collection:
 
 
 def _document_title(node_item: NodeItem, suffix: str = "") -> str:
-    if suffix:
-        return f"{node_item.html_id}_{suffix}"
-    return node_item.html_id
+    return f"{node_item.html_id}_{suffix}" if suffix else node_item.html_id
 
 
 def _persist_parquet(
@@ -242,53 +354,30 @@ def _resolve_parquet_file_id(node_item: NodeItem, form_data: Optional[dict] = No
     raise ValueError("No input data. Connect this node to a data source and run the parent first.")
 
 
+def _load_dataframe(parquet_file_id: int) -> pd.DataFrame:
+    doc = Document.objects.get(id=parquet_file_id)
+    with doc.file.open(mode="rb") as f:
+        return pd.read_parquet(f)
+
+
 def _load_parent_dataframe(
     node_item: NodeItem,
     form_data: Optional[dict] = None,
 ) -> pd.DataFrame:
-    parquet_file_id = _resolve_parquet_file_id(node_item, form_data)
-    parquet_doc = Document.objects.get(id=parquet_file_id)
-    with parquet_doc.file.open(mode="rb") as f:
-        return pd.read_parquet(f)
+    """Resolve upstream parquet id and load it.
 
-
-def _resolve_stratify_column(
-    form_data: dict,
-    df: pd.DataFrame,
-    node_item: NodeItem,
-) -> Optional[str]:
-    col = _pick(
-        form_data,
-        "stratify_column",
-        "stratifyColumn",
-        "target_column",
-        "targetColumn",
-    )
-    if col and str(col).strip() in df.columns:
-        return str(col).strip()
-
-    parent = node_item.parent
-    if parent and parent.response_data:
-        parent_ml = parent.response_data.get("ml_config") or parent.response_data.get("mlConfig") or {}
-        parent_target = parent_ml.get("target_column")
-        if parent_target and parent_target in df.columns:
-            return str(parent_target)
-
-    return None
-
-
-def _stratify_values(series: pd.Series):
-    """Stratify labels for train_test_split (same length as input rows)."""
-    if pd.api.types.is_numeric_dtype(series):
-        return series.to_numpy()
-    encoder = LabelEncoder()
-    return encoder.fit_transform(series.astype(str))
+    Raises ValueError when no input is wired or the document is missing.
+    """
+    try:
+        return _load_dataframe(_resolve_parquet_file_id(node_item, form_data))
+    except Document.DoesNotExist:
+        raise ValueError("Parquet document for input data does not exist.") from None
 
 
 def execute_split_data(
     df: pd.DataFrame,
     form_data: dict,
-    node_item: NodeItem,
+    node_item: Optional[NodeItem] = None,
 ) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
     if df.empty:
         raise ValueError("Cannot split an empty dataset.")
@@ -297,7 +386,6 @@ def execute_split_data(
     train_size_raw = _pick(form_data, "train_size", "trainSize")
     random_state = _pick(form_data, "random_state", "randomState", default=42)
     shuffle = _truthy(_pick(form_data, "shuffle", default=True))
-    use_stratify = _truthy(_pick(form_data, "stratify", default=False))
 
     split_kwargs: Dict[str, Any] = {
         "random_state": int(random_state) if random_state is not None else None,
@@ -310,24 +398,11 @@ def execute_split_data(
     else:
         split_kwargs["test_size"] = _normalize_test_size(test_size_raw)
 
-    stratify_col = None
-    if use_stratify:
-        if not shuffle:
-            raise ValueError("stratify requires shuffle=True.")
-        stratify_col = _resolve_stratify_column(form_data, df, node_item)
-        if not stratify_col:
-            raise ValueError(
-                "stratify is enabled but no stratify column was found. "
-                "Set stratify_column or connect a Feature Selection node with a target."
-            )
-        stratify_series = df[stratify_col].dropna()
-        if stratify_series.empty:
-            raise ValueError(f'stratify column "{stratify_col}" has no non-null values.')
-        if stratify_series.nunique() < 2:
-            raise ValueError(
-                f'stratify column "{stratify_col}" must have at least 2 classes.'
-            )
-        split_kwargs["stratify"] = _stratify_values(df[stratify_col])
+    stratify_values, stratify_meta = _resolve_stratify(
+        df, form_data, node_item, shuffle=shuffle
+    )
+    if stratify_values is not None:
+        split_kwargs["stratify"] = stratify_values
 
     train_df, test_df = train_test_split(df, **split_kwargs)
     train_df = train_df.reset_index(drop=True)
@@ -338,35 +413,29 @@ def execute_split_data(
             "Split produced an empty train or test set. Adjust test_size / train_size."
         )
 
-    total = len(df)
-    split_config = {
-        "test_size": split_kwargs.get("test_size", test_size_raw),
-        "train_size": split_kwargs.get("train_size", train_size_raw),
-        "random_state": split_kwargs.get("random_state"),
-        "shuffle": shuffle,
-        "stratify": use_stratify,
-        "stratify_column": stratify_col,
-        "train_rows": len(train_df),
-        "test_rows": len(test_df),
-        "total_rows": total,
-        "train_fraction": round(len(train_df) / total, 6),
-        "test_fraction": round(len(test_df) / total, 6),
-        "sklearn_version": sklearn.__version__,
-        "status": "complete",
-    }
-
-    return train_df, test_df, {"split_config": split_config}
+    split_config = _split_config(
+        form_data,
+        status="complete",
+        train_rows=len(train_df),
+        test_rows=len(test_df),
+        total_rows=len(df),
+        resolved_test_size=split_kwargs.get("test_size", test_size_raw),
+        resolved_train_size=split_kwargs.get("train_size", train_size_raw),
+        resolved_random_state=split_kwargs.get("random_state"),
+        resolved_shuffle=shuffle,
+        stratify_meta=stratify_meta,
+    )
+    return train_df, test_df, split_config
 
 
 def _build_response_data(
     train_df: pd.DataFrame,
     form_data: dict,
-    train_doc: Document,
+    train_doc: Optional[Document],
     *,
+    split_config: Dict[str, Any],
     test_df: Optional[pd.DataFrame] = None,
     test_doc: Optional[Document] = None,
-    extra: Optional[Dict[str, Any]] = None,
-    status: Optional[str] = None,
     message: Optional[str] = None,
 ) -> dict:
     preview_max_rows = resolve_preview_max_rows(form_data)
@@ -377,43 +446,41 @@ def _build_response_data(
         "figure": plotly_figure,
         "preview_max_rows": preview_max_rows,
         "max_rows": preview_max_rows,
-        "stats": _dataframe_stats(train_df),
-        "parquet_file_id": train_doc.id,
-        "parquet_file_url": train_doc.file.url,
-        "parquet_file_title": train_doc.title,
+        "stats": {
+            "rows": len(train_df),
+            "columns": len(train_df.columns),
+            "column_names": list(train_df.columns),
+        },
+        "split_config": split_config,
+        "splitConfig": split_config,
     }
+    if train_doc is not None:
+        result["parquet_file_id"] = train_doc.id
+        result["parquet_file_url"] = train_doc.file.url
+        result["parquet_file_title"] = train_doc.title
     if message:
         result["message"] = message
     if test_df is not None:
-        result["test_stats"] = _dataframe_stats(test_df)
+        result["test_stats"] = {
+            "rows": len(test_df),
+            "columns": len(test_df.columns),
+            "column_names": list(test_df.columns),
+        }
     if test_doc is not None:
         result["test_parquet_file_id"] = test_doc.id
         result["test_parquet_file_url"] = test_doc.file.url
         result["test_parquet_file_title"] = test_doc.title
-    return _attach_split_payload(result, form_data, extra=extra, status=status)
+    return result
 
 
-def _empty_response(message: str) -> dict:
-    split_config = _split_config_from_form({}, status="unavailable")
-    return {
-        "html_table": "",
-        "stats": {"rows": 0, "columns": 0, "column_names": []},
-        "test_stats": {"rows": 0, "columns": 0, "column_names": []},
-        "message": message,
-        "split_config": split_config,
-        "splitConfig": split_config,
-    }
-
-
-def delete_split_data_parquets(node_item: NodeItem) -> None:
-    """Delete train + test Wagtail documents owned by this split_data node."""
-    Document.objects.filter(title=_document_title(node_item)).delete()
-    Document.objects.filter(title=_document_title(node_item, "test")).delete()
-
-
-def _delete_test_parquet(node_item: NodeItem) -> None:
-    """Remove stale test document so init does not leave a misleading empty test set."""
-    Document.objects.filter(title=_document_title(node_item, "test")).delete()
+def _empty_response(message: str, form_data: Optional[dict] = None) -> dict:
+    return _build_response_data(
+        pd.DataFrame(),
+        form_data or {},
+        None,
+        split_config=_split_config(form_data or {}, status="unavailable"),
+        message=message,
+    )
 
 
 def init_split_data_from_parent(node_item: NodeItem) -> dict:
@@ -427,63 +494,46 @@ def init_split_data_from_parent(node_item: NodeItem) -> dict:
         return _empty_response("Run the parent node first.")
 
     try:
-        parquet_doc = Document.objects.get(id=parquet_file_id)
+        df = _load_dataframe(int(parquet_file_id))
     except Document.DoesNotExist:
         return _empty_response("Parent parquet document not found.")
 
-    with parquet_doc.file.open(mode="rb") as f:
-        df = pd.read_parquet(f)
-
     form_data = node_item.formData if isinstance(node_item.formData, dict) else {}
-    _delete_test_parquet(node_item)
+    Document.objects.filter(title=_document_title(node_item, "test")).delete()
     train_doc = _persist_parquet(node_item, df)
-
-    split_config = _split_config_from_form(form_data, status="not_executed")
-    split_config["total_rows"] = len(df)
 
     return _build_response_data(
         df,
         form_data,
         train_doc,
-        status="not_executed",
+        split_config=_split_config(form_data, status="not_executed", total_rows=len(df)),
         message="Split not executed yet. Run the node to create train and test sets.",
-        extra={"split_config": split_config},
-    )
-
-
-def run_split_data(form_data: dict) -> dict:
-    """Load parent parquet → train_test_split → persist train + test → response_data."""
-    node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
-    if node_item_id is None:
-        raise ValueError("node_item_id is required.")
-    node_item = NodeItem.objects.get(id=node_item_id)
-
-    df = _load_parent_dataframe(node_item, form_data)
-    train_df, test_df, extra = execute_split_data(df, form_data, node_item)
-
-    train_doc = _persist_parquet(node_item, train_df)
-    test_doc = _persist_parquet(node_item, test_df, suffix="test")
-
-    return _build_response_data(
-        train_df,
-        form_data,
-        train_doc,
-        test_df=test_df,
-        test_doc=test_doc,
-        extra=extra,
     )
 
 
 def split_data(form_data: dict) -> dict:
     """Dispatcher entry (original_id: split_data)."""
     try:
-        return run_split_data(form_data)
-    except Document.DoesNotExist:
-        raise ValueError("Parquet document for input data does not exist.")
+        node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
+        if node_item_id is None:
+            raise ValueError("node_item_id is required.")
+        node_item = NodeItem.objects.get(id=node_item_id)
+
+        df = _load_parent_dataframe(node_item, form_data)
+        train_df, test_df, split_config = execute_split_data(df, form_data, node_item)
+
+        return _build_response_data(
+            train_df,
+            form_data,
+            _persist_parquet(node_item, train_df),
+            test_df=test_df,
+            test_doc=_persist_parquet(node_item, test_df, suffix="test"),
+            split_config=split_config,
+        )
     except NodeItem.DoesNotExist:
         nid = _pick(form_data, "node_item_id", "nodeItemId")
-        raise ValueError(f"NodeItem with id {nid} does not exist.")
+        raise ValueError(f"NodeItem with id {nid} does not exist.") from None
+    except ValueError:
+        raise
     except Exception as e:
-        if isinstance(e, ValueError):
-            raise
         raise RuntimeError(f"An error occurred: {e}") from e

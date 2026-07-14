@@ -1,16 +1,14 @@
 import logging
 import os
-import time
-import uuid
 from pathlib import Path
 from urllib import request as urllib_request
 
+from django.db import transaction
 from rest_framework import generics, status
+from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
-from node_editor.utils.miscellaneous.scraper import normalize_session_id, session_destroy
 
 from .models import NodeCategory, Node, Workflow, NodeItem, Connection, WorkflowRun
 from .serializers import (
@@ -23,8 +21,54 @@ from .serializers import (
 )
 
 from .dispatcher import get_reader_function
+from node_editor.utils.visualization.form_data_hooks import form_data_update_context
 
 logger = logging.getLogger(__name__)
+
+_TERMINAL_RUN_STATUSES = frozenset({"success", "failed", "partial"})
+
+
+def _request_context(request):
+    return {"request": request}
+
+
+def get_workflow(pk):
+    workflow = Workflow.objects.filter(pk=pk).first()
+    if workflow is None:
+        raise NotFound("Workflow not found.")
+    return workflow
+
+
+def get_workflow_run(run_id, *, select_related=None):
+    qs = WorkflowRun.objects.filter(pk=run_id)
+    if select_related:
+        qs = qs.select_related(select_related)
+    workflow_run = qs.first()
+    if workflow_run is None:
+        raise NotFound("Workflow run not found.")
+    return workflow_run
+
+
+def ensure_run_not_terminal(workflow_run):
+    if workflow_run.status in _TERMINAL_RUN_STATUSES:
+        raise ValidationError(
+            f"Run already finished with status '{workflow_run.status}'."
+        )
+
+
+def ensure_run_paused(workflow_run):
+    if workflow_run.status != "paused":
+        raise ValidationError(
+            f"Cannot resume run with status '{workflow_run.status}'. "
+            "Only paused runs can be resumed."
+        )
+
+
+def parse_on_failure(value):
+    on_failure = value or "stop"
+    if on_failure not in ("stop", "continue"):
+        raise ValidationError("on_failure must be 'stop' or 'continue'.")
+    return on_failure
 
 
 class NodeCategoryListCreate(generics.ListCreateAPIView):
@@ -58,14 +102,48 @@ class WorkflowDetail(generics.RetrieveUpdateDestroyAPIView):
 
 
 class WorkflowBulkDelete(generics.GenericAPIView):
+    """Bulk-delete workflows. Same auth posture as WorkflowDetail (no extra permission)."""
+
     queryset = Workflow.objects.all()
 
     def post(self, request):
-        ids = request.data
-        for workflow_id in ids:
-            workflow = Workflow.objects.get(id=workflow_id)
-            workflow.delete()
-        return Workflow(ids, status=status.HTTP_200_OK)
+        """
+        Accept either a raw JSON list of ids, or {"ids": [...]}.
+        """
+        payload = request.data
+        if isinstance(payload, dict):
+            ids = payload.get("ids", payload.get("id_list"))
+        else:
+            ids = payload
+
+        if not isinstance(ids, (list, tuple)):
+            raise ValidationError(
+                "Expected a list of workflow ids, or an object with an 'ids' list."
+            )
+
+        cleaned_ids = []
+        for raw in ids:
+            try:
+                cleaned_ids.append(int(raw))
+            except (TypeError, ValueError) as exc:
+                raise ValidationError("All ids must be integers.") from exc
+
+        if not cleaned_ids:
+            return Response({"deleted": []}, status=status.HTTP_200_OK)
+
+        # Prefer the authenticated user when present; otherwise match WorkflowDetail
+        # and delete by id (frontend already scopes the list to the current user).
+        qs = Workflow.objects.filter(id__in=cleaned_ids)
+        if getattr(request.user, "is_authenticated", False):
+            qs = qs.filter(user=request.user)
+        workflows = list(qs)
+        deleted_ids = [workflow.id for workflow in workflows]
+
+        with transaction.atomic():
+            for workflow in workflows:
+                workflow.delete()
+
+        return Response({"deleted": deleted_ids}, status=status.HTTP_200_OK)
 
 
 class NodeItemListCreate(generics.ListCreateAPIView):
@@ -87,6 +165,11 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
         instance = self.get_object()
         request_data = request.data.copy()
 
+        from pricing.entitlements import assert_node_allowed
+
+        user = request.user if getattr(request.user, "is_authenticated", False) else instance.workflow.user
+        assert_node_allowed(user, instance.original_id)
+
         # Safely access the formData from request
         form_data = request_data.get('formData', {}) or {}
         form_data['node_item_id'] = form_data.get('node_item_id') or instance.id
@@ -95,93 +178,68 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
         # with the full node payload, which would clear the FK and break readers on the next save.
         request_data.pop('parent', None)
         original_id = instance.original_id
-        is_bar_chart = original_id == "bar_chart"
-        t0 = time.monotonic() if is_bar_chart else None
-
-        def _bar_chart_view_log(msg: str) -> None:
-            logger.info(msg)
-            print(msg, flush=True)
-
-        if is_bar_chart:
-            fd = form_data if isinstance(form_data, dict) else {}
-            _bar_chart_view_log(
-                "[BAR_CHART] PUT form_data start | pk=%s node_item_id=%s x=%s y=%s theme=%s"
-                % (
-                    kwargs.get("pk"),
-                    fd.get("node_item_id"),
-                    fd.get("x_column") or fd.get("xColumn"),
-                    fd.get("y_column") or fd.get("yColumn"),
-                    fd.get("theme"),
-                )
-            )
+        update_ctx = form_data_update_context(
+            original_id,
+            pk=kwargs.get("pk"),
+            form_data=form_data,
+        )
 
         # Get the appropriate reader function using the dispatcher
         reader_function = get_reader_function(original_id)
 
         # Execute the function if found, otherwise return empty dict
         try:
-            response_data = reader_function(form_data) if reader_function else {}
+            reader_result = reader_function(form_data) if reader_function else {}
         except Exception:
-            if is_bar_chart:
-                logger.exception(
-                    "[BAR_CHART] reader raised | pk=%s elapsed_ms=%s",
-                    kwargs.get("pk"),
-                    int((time.monotonic() - t0) * 1000),
-                )
+            update_ctx.reader_failed()
             raise
 
-        if is_bar_chart:
-            fig = (response_data or {}).get("plotly_figure")
-            trace_count = (
-                len(fig.get("data", [])) if isinstance(fig, dict) else 0
-            )
-            _bar_chart_view_log(
-                "[BAR_CHART] reader returned | pk=%s elapsed_ms=%s "
-                "has_figure=%s traces=%s message=%s"
-                % (
-                    kwargs.get("pk"),
-                    int((time.monotonic() - t0) * 1000),
-                    trace_count > 0,
-                    trace_count,
-                    (response_data or {}).get("message")
-                    or (response_data or {}).get("error"),
-                )
-            )
+        if isinstance(reader_result, dict) and reader_result.get('preserve_previous_output'):
+            preserved = {
+                k: v for k, v in reader_result.items()
+                if k != 'preserve_previous_output'
+            }
+            response_data = dict(instance.response_data or {})
+            response_data.update(preserved)
+        else:
+            response_data = reader_result or {}
+
+        update_ctx.reader_success(response_data or {})
 
         # Update the instance and save
         request_data["response_data"] = response_data
         instance.response_data = response_data
         instance.save()
 
-        if is_bar_chart:
-            _bar_chart_view_log(
-                "[BAR_CHART] instance saved | pk=%s elapsed_ms=%s"
-                % (kwargs.get("pk"), int((time.monotonic() - t0) * 1000))
-            )
+        update_ctx.instance_saved()
 
         # Proceed with the normal update flow
         serializer = self.get_serializer(instance, data=request_data, partial=partial)
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
 
-        if is_bar_chart:
-            rd = serializer.data.get("response_data") or {}
-            fig = rd.get("plotly_figure")
-            trace_count = (
-                len(fig.get("data", [])) if isinstance(fig, dict) else 0
-            )
-            _bar_chart_view_log(
-                "[BAR_CHART] HTTP response ready | pk=%s elapsed_ms=%s "
-                "has_figure=%s traces=%s"
-                % (
-                    kwargs.get("pk"),
-                    int((time.monotonic() - t0) * 1000),
-                    trace_count > 0,
-                    trace_count,
-                )
-            )
+        update_ctx.response_ready(serializer.data)
 
         return Response(serializer.data)
+
+
+class NodeItemDuplicate(APIView):
+    def post(self, request, pk):
+        try:
+            source = NodeItem.objects.get(pk=pk)
+        except NodeItem.DoesNotExist:
+            return Response({'detail': 'Node item not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        from pricing.entitlements import assert_node_allowed
+
+        user = request.user if getattr(request.user, 'is_authenticated', False) else source.workflow.user
+        assert_node_allowed(user, source.original_id)
+
+        from node_editor.utils.node_item_duplicate import duplicate_node_item
+
+        duplicate = duplicate_node_item(source)
+        serializer = NodeItemSerializer(duplicate, context=_request_context(request))
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 class ConnectionListCreate(generics.ListCreateAPIView):
@@ -192,48 +250,6 @@ class ConnectionListCreate(generics.ListCreateAPIView):
 class ConnectionNodeDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Connection.objects.all()
     serializer_class = ConnectionSerializer
-
-
-class ScraperSessionListCreate(APIView):
-    """
-    POST /node_editor/scraper/session/
-    Body: {"url": "https://...", "node_item_id": 123}
-    Response: {"session_id": "<str>", "url": "https://..."}
-    """
-
-    def post(self, request):
-        url = (request.data.get("url") or "").strip()
-        node_item_id = request.data.get("node_item_id")
-
-        if node_item_id is not None:
-            if not NodeItem.objects.filter(pk=node_item_id).exists():
-                return Response(
-                    {"detail": f"NodeItem {node_item_id} does not exist."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-        session_id = normalize_session_id(request.data.get("session_id") or uuid.uuid4())
-
-        # Reserve session id only — Playwright starts on WebSocket connect (same event loop).
-        # Creating the browser here via async_to_sync breaks the live session under Daphne.
-        return Response(
-            {
-                "session_id": session_id,
-                "id": session_id,
-                "url": url,
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-
-class ScraperSessionDetail(APIView):
-    """DELETE /node_editor/scraper/session/<session_id>/"""
-
-    def delete(self, request, session_id):
-        from asgiref.sync import async_to_sync
-
-        async_to_sync(session_destroy)(session_id)
-        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class DownloadFile(APIView):
@@ -253,13 +269,10 @@ def _build_ws_url(request, run_id: int) -> str:
     return f"{scheme}://{request.get_host()}/ws/workflow/run/{run_id}/"
 
 
-_TERMINAL_RUN_STATUSES = frozenset({"success", "failed", "partial"})
-
-
 class WorkflowAssistant(APIView):
     """
     POST /node_editor/<workflow_id>/assistant/
-    Body: { "prompt": "...", "document_ids": [1], "mode": "start"|"help" }
+    Body: { "prompt": "...", "document_ids": [1, ...] }
     """
 
     permission_classes = [IsAuthenticated]
@@ -270,13 +283,13 @@ class WorkflowAssistant(APIView):
             AssistantValidationError,
             run_assistant,
         )
+        from pricing.entitlements import assert_ai_assistant_allowed
 
-        workflow = Workflow.objects.filter(pk=pk).first()
-        if workflow is None:
-            return Response({"detail": "Workflow not found."}, status=status.HTTP_404_NOT_FOUND)
+        assert_ai_assistant_allowed(request.user)
+
+        workflow = get_workflow(pk)
 
         prompt = request.data.get("prompt", "")
-        mode = request.data.get("mode", "start")
         raw_ids = request.data.get("document_ids") or []
         try:
             document_ids = [int(x) for x in raw_ids]
@@ -292,22 +305,22 @@ class WorkflowAssistant(APIView):
                 request.user,
                 prompt=prompt,
                 document_ids=document_ids,
-                mode=mode,
             )
         except AssistantValidationError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         except AssistantGeminiError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
+        ctx = _request_context(request)
         node_items = NodeItemSerializer(
             result.pop("node_items"),
             many=True,
-            context={"request": request},
+            context=ctx,
         ).data
         connections = ConnectionSerializer(
             result.pop("connections"),
             many=True,
-            context={"request": request},
+            context=ctx,
         ).data
 
         payload = {
@@ -316,7 +329,9 @@ class WorkflowAssistant(APIView):
             "node_items": node_items,
             "connections": connections,
         }
-        http_status = status.HTTP_201_CREATED if mode == "start" else status.HTTP_200_OK
+        http_status = (
+            status.HTTP_201_CREATED if node_items else status.HTTP_200_OK
+        )
         return Response(payload, status=http_status)
 
 
@@ -329,10 +344,10 @@ class PythonCodeGenerate(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        from node_editor.utils.miscellaneous.python_code_ai import (
+        from node_editor.utils.miscellaneous.python_code.ai import (
             PythonCodeAiError,
             PythonCodeGeminiError,
-            run_python_code_generate,
+            generate_python_code,
         )
 
         node_item = NodeItem.objects.select_related("workflow").filter(pk=pk).first()
@@ -349,18 +364,97 @@ class PythonCodeGenerate(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            result = run_python_code_generate(
-                node_item,
-                user_prompt=user_prompt,
-                context=context,
+        if node_item.original_id != "python_code":
+            return Response(
+                {"detail": "AI code generation is only available for Python Code nodes."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
+
+        try:
+            code = generate_python_code(user_prompt=user_prompt, context=context)
         except PythonCodeAiError as exc:
             return Response({"detail": str(exc)}, status=exc.status_code)
         except PythonCodeGeminiError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
-        return Response(result, status=status.HTTP_200_OK)
+        return Response({"code": code}, status=status.HTTP_200_OK)
+
+
+class WorkflowSaveCode(APIView):
+    """
+    GET/POST/DELETE /node_editor/<workflow_id>/save_code/
+
+    GET    — load stored IR / artifact urls (or empty)
+    POST   — export (body: export_format, execute_export, export_name)
+    DELETE — remove wf_* documents and clear NodeItem IR
+
+    Pro plan only (same gate as the save_code node / transport bar).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _owned_workflow(self, request, pk):
+        from pricing.entitlements import assert_node_allowed
+
+        assert_node_allowed(request.user, "save_code")
+        workflow = get_workflow(pk)
+        if workflow.user_id != request.user.id:
+            return None
+        return workflow
+
+    def get(self, request, pk):
+        from node_editor.save_code import get_workflow_save_code_state
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = get_workflow_save_code_state(workflow)
+        except Exception as exc:
+            logger.exception("Workflow save_code GET failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
+
+    def post(self, request, pk):
+        from node_editor.save_code import export_workflow_code
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = export_workflow_code(workflow, request.data)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            logger.exception("Workflow save_code failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        return Response(payload, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        from node_editor.save_code import clear_workflow_save_code
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = clear_workflow_save_code(workflow)
+        except Exception as exc:
+            logger.exception("Workflow save_code DELETE failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class WorkflowRunStart(APIView):
@@ -370,17 +464,10 @@ class WorkflowRunStart(APIView):
     """
 
     def post(self, request, pk):
-        workflow = Workflow.objects.filter(pk=pk).first()
-        if workflow is None:
-            return Response({"detail": "Workflow not found."}, status=status.HTTP_404_NOT_FOUND)
+        workflow = get_workflow(pk)
 
         start_node_html_id = (request.data.get("start_node_html_id") or "").strip() or None
-        on_failure = request.data.get("on_failure") or "stop"
-        if on_failure not in ("stop", "continue"):
-            return Response(
-                {"detail": "on_failure must be 'stop' or 'continue'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        on_failure = parse_on_failure(request.data.get("on_failure"))
 
         workflow_run = WorkflowRun.objects.create(
             workflow=workflow,
@@ -392,7 +479,6 @@ class WorkflowRunStart(APIView):
 
         run_workflow_task.delay(
             workflow.id,
-            None,
             "manual",
             workflow_run_id=workflow_run.id,
             start_node_html_id=start_node_html_id,
@@ -414,10 +500,11 @@ class WorkflowRunList(APIView):
     """GET /node_editor/<workflow_id>/runs/"""
 
     def get(self, request, pk):
-        if not Workflow.objects.filter(pk=pk).exists():
-            return Response({"detail": "Workflow not found."}, status=status.HTTP_404_NOT_FOUND)
+        get_workflow(pk)
         runs = WorkflowRun.objects.filter(workflow_id=pk).order_by("-created")[:50]
-        serializer = WorkflowRunSerializer(runs, many=True, context={"request": request})
+        serializer = WorkflowRunSerializer(
+            runs, many=True, context=_request_context(request)
+        )
         return Response(serializer.data)
 
 
@@ -425,10 +512,10 @@ class WorkflowRunDetail(APIView):
     """GET /node_editor/runs/<run_id>/ — poll fallback when WebSocket disconnects."""
 
     def get(self, request, run_id):
-        workflow_run = WorkflowRun.objects.filter(pk=run_id).select_related("workflow").first()
-        if workflow_run is None:
-            return Response({"detail": "Workflow run not found."}, status=status.HTTP_404_NOT_FOUND)
-        data = WorkflowRunSerializer(workflow_run, context={"request": request}).data
+        workflow_run = get_workflow_run(run_id, select_related="workflow")
+        data = WorkflowRunSerializer(
+            workflow_run, context=_request_context(request)
+        ).data
         data["ws_url"] = _build_ws_url(request, workflow_run.id)
         return Response(data)
 
@@ -437,14 +524,8 @@ class WorkflowRunPause(APIView):
     """POST /node_editor/runs/<run_id>/pause/"""
 
     def post(self, request, run_id):
-        workflow_run = WorkflowRun.objects.filter(pk=run_id).first()
-        if workflow_run is None:
-            return Response({"detail": "Workflow run not found."}, status=status.HTTP_404_NOT_FOUND)
-        if workflow_run.status in _TERMINAL_RUN_STATUSES:
-            return Response(
-                {"detail": f"Run already finished with status '{workflow_run.status}'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        workflow_run = get_workflow_run(run_id)
+        ensure_run_not_terminal(workflow_run)
         if workflow_run.status == "paused":
             return Response(
                 {"run_id": workflow_run.id, "status": "paused", "message": "Already paused."},
@@ -467,21 +548,10 @@ class WorkflowRunResume(APIView):
     """POST /node_editor/runs/<run_id>/resume/"""
 
     def post(self, request, run_id):
-        workflow_run = WorkflowRun.objects.filter(pk=run_id).first()
-        if workflow_run is None:
-            return Response({"detail": "Workflow run not found."}, status=status.HTTP_404_NOT_FOUND)
-        if workflow_run.status != "paused":
-            return Response(
-                {"detail": f"Cannot resume run with status '{workflow_run.status}'. Only paused runs can be resumed."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        workflow_run = get_workflow_run(run_id)
+        ensure_run_paused(workflow_run)
 
-        on_failure = request.data.get("on_failure") or "stop"
-        if on_failure not in ("stop", "continue"):
-            return Response(
-                {"detail": "on_failure must be 'stop' or 'continue'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        on_failure = parse_on_failure(request.data.get("on_failure"))
 
         workflow_run.pause_requested = False
         workflow_run.status = "pending"
@@ -491,7 +561,6 @@ class WorkflowRunResume(APIView):
 
         run_workflow_task.delay(
             workflow_run.workflow_id,
-            None,
             workflow_run.triggered_by,
             workflow_run_id=workflow_run.id,
             on_failure=on_failure,

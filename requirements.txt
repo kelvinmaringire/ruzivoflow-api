@@ -1,8 +1,6 @@
 anyascii==0.3.3
 asgiref==3.9.1
-beautifulsoup4==4.13.5
 celery==5.5.3
-croniter==3.0.4
 certifi==2025.8.3
 charset-normalizer==3.4.3
 channels[daphne]==4.3.2
@@ -25,6 +23,7 @@ et_xmlfile==2.0.0
 filetype==1.2.0
 google-genai==2.8.0
 gunicorn==20.0.4
+httpx==0.28.1
 idna==3.10
 joblib==1.5.3
 laces==0.1.2
@@ -36,7 +35,6 @@ packaging==26.0
 pandas==2.3.2
 pillow==11.3.0
 pillow_heif==1.1.0
-playwright==1.59.0
 plotly==6.7.0
 psycopg2==2.9.10
 pyarrow==23.0.1
@@ -52,7 +50,6 @@ scipy==1.17.1
 scikit-learn==1.9.0
 setuptools==80.9.0
 six==1.17.0
-soupsieve==2.8
 sqlparse==0.5.3
 telepath==0.3.1
 typing_extensions==4.15.0

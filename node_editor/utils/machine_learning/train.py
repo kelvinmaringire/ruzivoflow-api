@@ -6,15 +6,14 @@ held-out evaluation belong in separate preprocessing / evaluate nodes.
 
 formData:
   - node_item_id, task_type (classification|regression), target_column
-  - feature_columns (optional; else upstream ml_config.selected_features)
   - n_estimators, learning_rate, max_depth, num_leaves, min_child_samples,
     subsample, colsample_bytree, class_weight, early_stopping_rounds, use_early_stopping
   - preprocessor_file_id (optional pass-through reference)
 
 response_data:
-  - model_file_id — native LightGBM booster (.txt); save/load nodes can wrap this later
+  - model_file_id — native LightGBM booster (.txt)
   - parquet_file_id — train parquet persisted as a Wagtail Document for this node
-  - train_config / trainConfig, training_metrics (fit loss curves only), plotly_figure
+  - train_config / trainConfig, training_metrics (fit loss curves only), plotly_figure (learning curve)
 """
 from __future__ import annotations
 
@@ -22,11 +21,10 @@ import io
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
-import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-import plotly.express as px
+import plotly.graph_objects as go
 from django.core.files.base import ContentFile
 from lightgbm import LGBMClassifier, LGBMRegressor
 from wagtail.documents.models import Document
@@ -81,6 +79,8 @@ def _json_safe(value: Any) -> Any:
         return {str(k): _json_safe(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_json_safe(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return [_json_safe(v) for v in value.tolist()]
     return value
 
 
@@ -246,16 +246,9 @@ def _resolve_target_column(form_data: dict, node_item: NodeItem) -> str:
 
 def _resolve_feature_columns(
     df: pd.DataFrame,
-    form_data: dict,
     node_item: NodeItem,
     target: str,
 ) -> List[str]:
-    explicit = _pick(form_data, "feature_columns", "featureColumns")
-    if explicit is not None:
-        if not isinstance(explicit, list):
-            raise ValueError("feature_columns must be a list.")
-        return [str(c) for c in explicit if str(c) in df.columns and str(c) != target]
-
     ml_config = _find_upstream_ml_config(node_item)
     selected = ml_config.get("selected_features")
     if selected:
@@ -364,30 +357,92 @@ def _eval_history_summary(model) -> Dict[str, Any]:
     }
 
 
-def _feature_importance_figure(
-    feature_names: List[str],
-    importances: np.ndarray,
-) -> dict:
-    imp_df = pd.DataFrame({
-        "feature": feature_names,
-        "importance": importances,
-    }).sort_values("importance", ascending=True).tail(25)
-
-    fig = px.bar(
-        imp_df,
-        x="importance",
-        y="feature",
-        orientation="h",
-        title="Feature importance (gain)",
-    )
-    fig.update_layout(
+def _dark_layout(**kwargs) -> dict:
+    base = dict(
         template="plotly_dark",
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=8, r=8, t=40, b=8),
-        height=max(320, 28 * len(imp_df)),
+        margin=dict(l=56, r=24, t=48, b=48),
+        autosize=True,
     )
-    return fig.to_plotly_json()
+    base.update(kwargs)
+    return base
+
+
+def _format_eval_series_label(key: str) -> str:
+    """Turn eval_history keys like train_binary_logloss into readable legend labels."""
+    if "_" not in key:
+        return key.replace("_", " ")
+    dataset, metric = key.split("_", 1)
+    return f"{dataset.title()} · {metric.replace('_', ' ')}"
+
+
+def _training_curve_figure(training_metrics: Dict[str, Any]) -> dict:
+    """Line chart of LightGBM training metrics by boosting round."""
+    history = training_metrics.get("eval_history") or {}
+    if not isinstance(history, dict) or not history:
+        return {"data": [], "layout": {}}
+
+    palette = {
+        "train": "#818cf8",
+        "valid": "#22d3ee",
+    }
+    fig = go.Figure()
+    for key in sorted(history.keys()):
+        values = history.get(key) or []
+        if not isinstance(values, list) or not values:
+            continue
+        y = [_json_safe(v) for v in values]
+        if all(v is None for v in y):
+            continue
+        rounds = list(range(1, len(y) + 1))
+        dataset = key.split("_", 1)[0] if "_" in key else "train"
+        fig.add_trace(go.Scatter(
+            x=rounds,
+            y=y,
+            mode="lines",
+            name=_format_eval_series_label(key),
+            line=dict(color=palette.get(dataset)),
+        ))
+
+    if not fig.data:
+        return {"data": [], "layout": {}}
+
+    best_iteration = training_metrics.get("best_iteration")
+    layout_kwargs = _dark_layout(
+        title="Training learning curve",
+        xaxis_title="Boosting round",
+        yaxis_title="Metric value",
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1,
+        ),
+    )
+    if best_iteration is not None and int(best_iteration) > 0:
+        layout_kwargs["shapes"] = [{
+            "type": "line",
+            "x0": int(best_iteration),
+            "x1": int(best_iteration),
+            "y0": 0,
+            "y1": 1,
+            "yref": "paper",
+            "line": {"color": "rgba(248, 250, 252, 0.35)", "dash": "dash", "width": 1},
+        }]
+        layout_kwargs["annotations"] = [{
+            "x": int(best_iteration),
+            "y": 1,
+            "yref": "paper",
+            "text": f"Best round {int(best_iteration)}",
+            "showarrow": False,
+            "yanchor": "bottom",
+            "font": {"color": "#e2e8f0", "size": 11},
+        }]
+
+    fig.update_layout(**layout_kwargs)
+    return _json_safe(fig.to_plotly_json())
 
 
 def _train_config_from_form(
@@ -427,7 +482,7 @@ def execute_train(
         raise ValueError('task_type must be "classification" or "regression".')
 
     target = _resolve_target_column(form_data, node_item)
-    feature_cols = _resolve_feature_columns(train_df, form_data, node_item, target)
+    feature_cols = _resolve_feature_columns(train_df, node_item, target)
     X_train, y_train = _prepare_xy(train_df, target, feature_cols, task_type)
     params = _hyperparameters(form_data, task_type)
     model = _build_model(task_type, params)
@@ -460,8 +515,7 @@ def execute_train(
     model.fit(X_train, y_train, **fit_kwargs)
 
     training_metrics = _eval_history_summary(model)
-    importances = getattr(model, "feature_importances_", np.zeros(len(feature_cols)))
-    importance_figure = _feature_importance_figure(feature_cols, importances)
+    training_curve_figure = _training_curve_figure(training_metrics)
 
     preprocessor_file_id = _pick(form_data, "preprocessor_file_id", "preprocessorFileId")
     if preprocessor_file_id is None:
@@ -488,7 +542,7 @@ def execute_train(
     extra = {
         "train_config": train_config,
         "training_metrics": training_metrics,
-        "feature_importance_figure": importance_figure,
+        "training_curve_figure": training_curve_figure,
     }
     return model, extra
 
@@ -529,8 +583,8 @@ def _build_response_data(
             train_config.update(extra["train_config"])
         if extra.get("training_metrics"):
             result["training_metrics"] = _json_safe(extra["training_metrics"])
-        if extra.get("feature_importance_figure"):
-            fig = extra["feature_importance_figure"]
+        if extra.get("training_curve_figure"):
+            fig = _json_safe(extra["training_curve_figure"])
             result["plotly_figure"] = fig
             result["figure"] = fig
         if train_config.get("feature_names"):
@@ -633,7 +687,7 @@ def train(form_data: dict) -> dict:
     except NodeItem.DoesNotExist:
         nid = _pick(form_data, "node_item_id", "nodeItemId")
         raise ValueError(f"NodeItem with id {nid} does not exist.")
+    except ValueError:
+        raise
     except Exception as e:
-        if isinstance(e, ValueError):
-            raise
         raise RuntimeError(f"An error occurred: {e}") from e

@@ -1,25 +1,37 @@
 """
-Evaluate node — score a fitted model on holdout data with sklearn.metrics + Plotly.
+Evaluate node — holdout metrics for a model trained on the upstream ML pipeline.
 
-Loads model_file_id (LightGBM .txt from train node) and test parquet (preprocessed
-holdout from upstream). No retraining.
+Expected workflow chain:
+  Split Data → Feature Select → Preprocess → Train → Evaluation → Predict (new data)
 
-formData (snake_case; camelCase aliases accepted):
-  - node_item_id, task_type, target_column, feature_columns
-  - model_file_id, test_parquet_file_id (optional overrides)
-  - average (micro|macro|weighted) for multiclass precision/recall/F1
+Evaluation resolves:
+  - model + train_config from parent Train
+  - raw test parquet from ancestor Split Data
+  - fitted preprocessor joblib from Train's preprocessor_file_id (Preprocess node)
+  - applies transform only (no refit), scores holdout, returns sklearn metrics + Plotly charts
+
+Target leakage contract (preprocess transform on holdout):
+  - pipeline.transform / feature_selector.transform receive ONLY artifact.feature_columns
+  - target_column must not appear in feature_columns or passthrough_columns
+  - target is encoded separately after feature transform (same as Preprocess fit path)
+  - model scoring uses train_config.feature_names only; target is never a model input
+
+formData:
+  - node_item_id
+  - average (micro|macro|weighted) — multiclass precision/recall/F1 only
+  - classification_threshold (0–1, default 0.5) — decision threshold for holdout
+    predictions / confusion matrix; ROC and PR curves use probabilities only
 
 response_data:
-  - metrics / evaluation_metrics — sklearn scores
-  - plotly_figures — confusion matrix, ROC, PR, parity, residuals
-  - plotly_figure — primary chart for the panel
-  - eval_config / evalConfig
+  - metrics, plotly_figures, warnings, eval_config / evalConfig
 """
 from __future__ import annotations
 
+import logging
 import math
 from typing import Any, Dict, List, Optional, Tuple
 
+import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
@@ -43,9 +55,19 @@ from sklearn.metrics import (
 from wagtail.documents.models import Document
 
 from node_editor.models import NodeItem
+from node_editor.utils.machine_learning.predict import _resolve_classification_threshold
+from node_editor.utils.machine_learning.utils.lgb_inference import (
+    binary_positive_scores,
+    booster_num_classes,
+    classification_predict,
+    normalize_classification_proba,
+)
+
+logger = logging.getLogger(__name__)
 
 _TASK_TYPES = frozenset({"classification", "regression"})
 _AVERAGES = frozenset({"micro", "macro", "weighted"})
+_PREPROCESS_ORIGINAL_IDS = frozenset({"preprocess", "Preprocess", "preprocessing"})
 
 
 def _pick(d: dict, *keys, default=None):
@@ -75,13 +97,6 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
-def _normalize_task_type(raw) -> Optional[str]:
-    if raw is None or str(raw).strip() == "":
-        return None
-    task = str(raw).strip().lower()
-    return task if task in _TASK_TYPES else None
-
-
 def _normalize_average(raw) -> str:
     avg = str(raw or "weighted").strip().lower()
     return avg if avg in _AVERAGES else "weighted"
@@ -93,172 +108,300 @@ def _load_dataframe(parquet_file_id: int) -> pd.DataFrame:
         return pd.read_parquet(f)
 
 
-def _load_model_text(model_file_id: int) -> str:
+def _load_booster(model_file_id: int) -> lgb.Booster:
     doc = Document.objects.get(id=model_file_id)
     with doc.file.open(mode="rb") as f:
-        return f.read().decode("utf-8")
+        return lgb.Booster(model_str=f.read().decode("utf-8"))
 
 
-def _load_booster(model_file_id: int) -> lgb.Booster:
-    return lgb.Booster(model_str=_load_model_text(model_file_id))
+def _load_preprocessor_artifact(preprocessor_file_id: int) -> dict:
+    doc = Document.objects.get(id=preprocessor_file_id)
+    with doc.file.open(mode="rb") as f:
+        artifact = joblib.load(f)
+    if not isinstance(artifact, dict) or "pipeline" not in artifact:
+        raise ValueError("Invalid preprocessor artifact.")
+    return artifact
 
 
-def _softmax(x: np.ndarray) -> np.ndarray:
-    shifted = x - np.max(x, axis=1, keepdims=True)
-    exp = np.exp(shifted)
-    return exp / np.sum(exp, axis=1, keepdims=True)
+def _assert_artifact_leak_safe(artifact: dict) -> None:
+    """Target must stay out of the feature transform path (pipeline + feature_selector)."""
+    target = str(artifact.get("target_column") or "")
+    feature_cols = [str(c) for c in (artifact.get("feature_columns") or [])]
+    if not target:
+        raise ValueError("Preprocessor artifact is missing target_column.")
+    if not feature_cols:
+        raise ValueError("Preprocessor artifact is missing feature_columns.")
+    if target in feature_cols:
+        raise ValueError(
+            f"Preprocessor artifact lists target_column '{target}' in feature_columns; "
+            "refit Preprocess upstream."
+        )
+    passthrough = [str(c) for c in (artifact.get("passthrough_columns") or [])]
+    if target in passthrough:
+        raise ValueError(
+            f"Preprocessor artifact lists target_column '{target}' in passthrough_columns."
+        )
 
 
-def _predict(
-    booster: lgb.Booster,
-    X: pd.DataFrame,
-    task_type: str,
-    y_true: np.ndarray,
-) -> Tuple[np.ndarray, Optional[np.ndarray]]:
-    if task_type == "regression":
-        return booster.predict(X), None
-
-    classes = sorted(np.unique(y_true).tolist())
-    n_classes = len(classes)
-
-    if n_classes <= 2:
-        proba_pos = booster.predict(X)
-        if proba_pos.ndim != 1:
-            proba_pos = proba_pos.reshape(-1)
-        y_proba = np.column_stack([1.0 - proba_pos, proba_pos])
-        y_pred_idx = (proba_pos >= 0.5).astype(int)
-        if len(classes) == 2:
-            y_pred = np.where(y_pred_idx == 1, classes[1], classes[0])
-        else:
-            y_pred = y_pred_idx
-        return y_pred, y_proba
-
-    y_pred = booster.predict(X)
-    if y_pred.ndim != 1:
-        y_pred = y_pred.reshape(-1)
-    y_pred = y_pred.astype(int)
-
-    raw = booster.predict(X, raw_score=True)
-    proba = _softmax(raw.reshape(len(X), n_classes))
-    return y_pred, proba
+def _train_context_from_parent(node_item: NodeItem) -> Dict[str, Any]:
+    parent = node_item.parent
+    if parent is None or parent.original_id != "train":
+        raise ValueError("Evaluation must connect directly to a Train node.")
+    response = parent.response_data or {}
+    model_file_id = response.get("model_file_id")
+    train_config = response.get("train_config") or response.get("trainConfig") or {}
+    if model_file_id is None or train_config.get("status") != "complete":
+        raise ValueError("Parent Train node has no completed model. Run Train first.")
+    return {
+        "model_file_id": int(model_file_id),
+        "train_config": train_config,
+        "source_node_id": parent.id,
+    }
 
 
-def _find_train_context(node_item: NodeItem) -> Dict[str, Any]:
-    """Walk ancestors for a trained model + train_config."""
-    fallback: Optional[Dict[str, Any]] = None
-    nodes: List[NodeItem] = []
-    if node_item.parent:
-        nodes.append(node_item.parent)
-    nodes.extend(node_item.get_ancestors())
-
-    for node in nodes:
-        response = node.response_data or {}
-        model_file_id = response.get("model_file_id")
-        train_config = response.get("train_config") or response.get("trainConfig") or {}
-        if model_file_id is None or train_config.get("status") != "complete":
-            continue
-        ctx = {
-            "model_file_id": int(model_file_id),
-            "train_config": train_config,
-            "source_node_id": node.id,
-        }
-        if node.original_id == "train":
-            return ctx
-        if fallback is None:
-            fallback = ctx
-    return fallback or {}
+def _split_holdout_metadata(response: dict) -> Tuple[Optional[int], Optional[int], Optional[int]]:
+    """Return (test_parquet_id, train_parquet_id, expected_test_rows) from Split Data response."""
+    test_id = _pick(response, "test_parquet_file_id", "testParquetFileId")
+    train_id = _pick(response, "parquet_file_id", "parquetFileId")
+    test_stats = response.get("test_stats") or response.get("testStats") or {}
+    split_cfg = response.get("split_config") or response.get("splitConfig") or {}
+    expected_rows = split_cfg.get("test_rows") or test_stats.get("rows")
+    return (
+        int(test_id) if test_id is not None else None,
+        int(train_id) if train_id is not None else None,
+        int(expected_rows) if expected_rows is not None else None,
+    )
 
 
-def _find_split_test_parquet(node_item: NodeItem) -> Optional[int]:
+def _split_test_parquet_from_ancestors(node_item: NodeItem) -> Tuple[int, int]:
     for node in node_item.get_ancestors():
         if node.original_id != "split_data":
             continue
         response = node.response_data or {}
-        test_id = response.get("test_parquet_file_id")
         split_cfg = response.get("split_config") or response.get("splitConfig") or {}
-        if test_id is not None and split_cfg.get("status") == "complete":
-            return int(test_id)
-    return None
+        if split_cfg.get("status") != "complete":
+            continue
 
+        test_id, train_id, expected_test_rows = _split_holdout_metadata(response)
+        if test_id is None:
+            continue
 
-def _resolve_model_context(node_item: NodeItem, form_data: dict) -> Dict[str, Any]:
-    explicit = _pick(form_data, "model_file_id", "modelFileId")
-    if explicit is not None:
-        train_config = _pick(form_data, "train_config", "trainConfig") or {}
-        if not train_config:
-            ctx = _find_train_context(node_item)
-            train_config = ctx.get("train_config", {})
-        return {
-            "model_file_id": int(explicit),
-            "train_config": train_config,
-            "source_node_id": None,
-        }
+        if train_id is not None and test_id == train_id:
+            raise ValueError(
+                "Split Data holdout file matches the train file. Re-run Split Data to "
+                "create a separate test parquet."
+            )
 
-    ctx = _find_train_context(node_item)
-    if not ctx:
-        raise ValueError(
-            "No trained model found. Connect to a Train node (or set model_file_id)."
-        )
-    return ctx
+        raw_test_df = _load_dataframe(test_id)
+        actual_rows = len(raw_test_df)
+        train_rows = split_cfg.get("train_rows")
 
+        if expected_test_rows is not None and actual_rows != expected_test_rows:
+            raise ValueError(
+                f"Holdout parquet has {actual_rows} rows but Split Data reports "
+                f"{expected_test_rows} test rows. Re-run Split Data upstream."
+            )
 
-def _resolve_test_parquet_id(node_item: NodeItem, form_data: dict) -> int:
-    explicit = _pick(form_data, "test_parquet_file_id", "testParquetFileId")
-    if explicit is not None:
-        return int(explicit)
+        if train_rows is not None and actual_rows == int(train_rows):
+            raise ValueError(
+                f"Holdout parquet has {actual_rows} rows, matching the train split size "
+                f"({train_rows}). Evaluation must score the test split, not train data."
+            )
 
-    if node_item.parent:
-        parent_response = node_item.parent.response_data or {}
-        parquet_file_id = parent_response.get("parquet_file_id")
-        if parquet_file_id is not None:
-            return int(parquet_file_id)
-
-    split_test = _find_split_test_parquet(node_item)
-    if split_test is not None:
-        return split_test
-
+        return test_id, node.id
     raise ValueError(
-        "No test data. Connect preprocessed holdout parquet or set test_parquet_file_id."
+        "No completed test split found upstream. Run Split Data before Train in the pipeline."
     )
 
 
-def _resolve_target_column(form_data: dict, train_config: dict) -> str:
-    target = _pick(form_data, "target_column", "targetColumn")
-    if target and str(target).strip():
-        return str(target).strip()
+def _preprocessor_id_from_node_response(response: dict) -> Optional[int]:
+    prep_id = _pick(response, "preprocessor_file_id", "preprocessorFileId")
+    if prep_id is None:
+        return None
+    cfg = response.get("preprocess_config") or response.get("preprocessConfig") or {}
+    status = cfg.get("status")
+    if status is not None and status != "complete":
+        return None
+    return int(prep_id)
+
+
+def _resolve_preprocessor_file_id(node_item: NodeItem, train_config: dict) -> int:
+    """Return the first existing preprocessor document from upstream Preprocess or Train config."""
+    candidates: List[Tuple[int, str]] = []
+
+    for node in node_item.get_ancestors():
+        if node.original_id not in _PREPROCESS_ORIGINAL_IDS:
+            continue
+        prep_id = _preprocessor_id_from_node_response(node.response_data or {})
+        if prep_id is not None:
+            candidates.append((prep_id, f"Preprocess node {node.id}"))
+
+    pid = _pick(train_config, "preprocessor_file_id", "preprocessorFileId")
+    if pid is not None:
+        candidates.append((int(pid), "Train train_config"))
+
+    seen: set = set()
+    missing: List[int] = []
+    for prep_id, _source in candidates:
+        if prep_id in seen:
+            continue
+        seen.add(prep_id)
+        if Document.objects.filter(id=prep_id).exists():
+            return prep_id
+        missing.append(prep_id)
+
+    if not candidates:
+        raise ValueError(
+            "No preprocessor_file_id found upstream. Run Preprocess before Train."
+        )
+    raise ValueError(
+        f"Preprocessor document not found (tried ids={missing}). "
+        "Re-run the Preprocess node to save a new preprocessor artifact, then re-run Train."
+    )
+
+
+def _task_type_from_train_config(train_config: dict) -> str:
+    task_type = str(train_config.get("task_type") or "").strip().lower()
+    if task_type in _TASK_TYPES:
+        return task_type
+    raise ValueError('train_config.task_type must be "classification" or "regression".')
+
+
+def _target_from_train_config(train_config: dict) -> str:
     target = train_config.get("target_column")
-    if target:
-        return str(target)
-    raise ValueError("target_column is required.")
+    if not target:
+        raise ValueError("train_config.target_column is missing.")
+    return str(target)
 
 
-def _resolve_feature_columns(
-    df: pd.DataFrame,
-    form_data: dict,
+def _encode_target_from_artifact(df: pd.DataFrame, target: str, artifact: dict) -> np.ndarray:
+    target_encoder = artifact.get("target_encoder")
+    cfg = artifact.get("config") or {}
+    ml_config = artifact.get("ml_config") or {}
+    task_type = str(cfg.get("task_type") or ml_config.get("task_type") or "classification").lower()
+
+    if target_encoder is not None:
+        return target_encoder.transform(df[target].astype(str))
+
+    if task_type == "regression":
+        values = pd.to_numeric(df[target], errors="coerce").to_numpy(dtype=float)
+        if np.isnan(values).any():
+            raise ValueError("Regression target must be numeric.")
+        return values
+
+    if not pd.api.types.is_numeric_dtype(df[target]):
+        raise ValueError(
+            "Classification target must be numeric in test data after Preprocess transform."
+        )
+    return df[target].to_numpy()
+
+
+def _assemble_preprocessed_frame(
+    transformed: np.ndarray,
+    output_names: List[str],
+    source_df: pd.DataFrame,
+    target: str,
+    target_values: np.ndarray,
+    passthrough_columns: List[str],
+) -> pd.DataFrame:
+    out = pd.DataFrame(transformed, columns=output_names, index=source_df.index)
+    out[target] = target_values
+    for col in passthrough_columns:
+        if col in source_df.columns and col not in out.columns:
+            out[col] = source_df[col].values
+    cols = [*output_names, target, *[c for c in passthrough_columns if c in out.columns and c != target]]
+    seen: set = set()
+    ordered: List[str] = []
+    for col in cols:
+        if col not in seen:
+            ordered.append(col)
+            seen.add(col)
+    return out[ordered]
+
+
+def _transform_test_with_preprocessor(raw_df: pd.DataFrame, artifact: dict) -> pd.DataFrame:
+    """Apply saved Preprocess artifact (transform only) to raw Split test rows.
+
+    Only artifact.feature_columns are passed to pipeline.transform and
+    feature_selector.transform. Target encoding runs afterward on raw_df[target].
+    """
+    _assert_artifact_leak_safe(artifact)
+
+    target = artifact["target_column"]
+    feature_cols = [str(c) for c in artifact["feature_columns"]]
+    passthrough = artifact.get("passthrough_columns") or []
+    output_names = artifact["output_feature_names"]
+
+    if target not in raw_df.columns:
+        raise ValueError(f"target_column '{target}' not found in test data.")
+    missing = [c for c in feature_cols if c not in raw_df.columns]
+    if missing:
+        raise ValueError(f"Columns missing for preprocessing test data: {missing}")
+
+    X = raw_df[feature_cols].copy()
+    transformed = artifact["pipeline"].transform(X)
+
+    feature_selector = artifact.get("feature_selector")
+    if feature_selector is not None:
+        transformed = feature_selector.transform(transformed)
+
+    target_values = _encode_target_from_artifact(raw_df, target, artifact)
+    return _assemble_preprocessed_frame(
+        transformed,
+        output_names,
+        raw_df,
+        target,
+        target_values,
+        passthrough,
+    )
+
+
+def _feature_names_from_train_config(
     train_config: dict,
     target: str,
-) -> List[str]:
-    explicit = _pick(form_data, "feature_columns", "featureColumns")
-    if explicit is not None:
-        if not isinstance(explicit, list):
-            raise ValueError("feature_columns must be a list.")
-        return [str(c) for c in explicit if str(c) in df.columns and str(c) != target]
-
+    preprocessor_output_names: Optional[List[str]] = None,
+) -> Tuple[List[str], List[Dict[str, str]]]:
     from_train = train_config.get("feature_names")
-    if from_train:
-        return [str(c) for c in from_train if str(c) in df.columns and str(c) != target]
+    if not from_train:
+        raise ValueError(
+            "train_config.feature_names is required. Run Train on preprocessed data first."
+        )
+    names = [str(c) for c in from_train if str(c) != target]
+    if not names:
+        raise ValueError("train_config.feature_names is empty.")
 
-    return [c for c in df.columns if c != target and pd.api.types.is_numeric_dtype(df[c])]
+    warnings: List[Dict[str, str]] = []
+    if not preprocessor_output_names:
+        return names, warnings
 
-
-def _resolve_task_type(form_data: dict, train_config: dict) -> str:
-    task_type = _normalize_task_type(_pick(form_data, "task_type", "taskType"))
-    if task_type:
-        return task_type
-    task_type = _normalize_task_type(train_config.get("task_type"))
-    if task_type:
-        return task_type
-    raise ValueError('task_type must be "classification" or "regression".')
+    train_set = set(names)
+    prep_set = {str(c) for c in preprocessor_output_names}
+    missing = sorted(train_set - prep_set)
+    if missing:
+        raise ValueError(
+            f"train_config.feature_names not found in preprocessor output: {missing}"
+        )
+    unused = sorted(prep_set - train_set)
+    if unused:
+        warnings.append({
+            "code": "preprocessor_features_unused",
+            "severity": "info",
+            "message": (
+                f"Preprocessor outputs {len(unused)} column(s) not used by the trained model; "
+                "using train_config.feature_names for inference."
+            ),
+        })
+    prep_features = [str(c) for c in preprocessor_output_names]
+    if train_set == prep_set and names != prep_features:
+        warnings.append({
+            "code": "feature_order_differs",
+            "severity": "info",
+            "message": (
+                "Feature column order differs between train_config.feature_names and "
+                "preprocessor output_feature_names; using train column order for the model."
+            ),
+        })
+    return names, warnings
 
 
 def _prepare_xy(
@@ -267,13 +410,15 @@ def _prepare_xy(
     feature_cols: List[str],
     task_type: str,
 ) -> Tuple[pd.DataFrame, np.ndarray]:
+    if target in feature_cols:
+        raise ValueError("target_column must not appear in model feature columns.")
+
     missing = [c for c in [target, *feature_cols] if c not in df.columns]
     if missing:
         raise ValueError(f"Columns not found in test data: {missing}")
-    if not feature_cols:
-        raise ValueError("No feature columns available for evaluation.")
 
-    work = df[[target, *feature_cols]].dropna(subset=[target, *feature_cols]).copy()
+    row_ok = df[target].notna() & df[feature_cols].notna().all(axis=1)
+    work = df.loc[row_ok]
     if work.empty:
         raise ValueError("No rows remain after dropping nulls in target and features.")
 
@@ -281,13 +426,44 @@ def _prepare_xy(
     y_raw = work[target]
     if task_type == "classification":
         if not pd.api.types.is_numeric_dtype(y_raw):
-            raise ValueError("Classification target must be numeric (use preprocessing upstream).")
+            raise ValueError("Classification target must be numeric after Preprocess transform.")
         y = y_raw.to_numpy()
     else:
         y = pd.to_numeric(y_raw, errors="coerce").to_numpy(dtype=float)
         if np.isnan(y).any():
             raise ValueError("Regression target must be numeric.")
     return X, y
+
+
+def _label_classes_from_artifact(artifact: dict) -> List[str]:
+    encoder = artifact.get("target_encoder")
+    if encoder is None:
+        return []
+    classes = getattr(encoder, "classes_", None)
+    if classes is None:
+        return []
+    return [str(c) for c in classes]
+
+
+def _resolve_evaluation_class_labels(
+    booster: lgb.Booster,
+    prep_meta: Dict[str, Any],
+) -> Tuple[List[int], List[str]]:
+    display = list(prep_meta.get("label_classes") or [])
+    n_model = booster_num_classes(booster)
+
+    if display:
+        encoded = list(range(len(display)))
+        if n_model > 2 and len(display) != n_model:
+            raise ValueError(
+                f"Target encoder defines {len(display)} classes but the model expects {n_model}."
+            )
+        return encoded, display
+
+    if n_model > 2:
+        encoded = list(range(n_model))
+        return encoded, [str(i) for i in encoded]
+    return [0, 1], ["0", "1"]
 
 
 def _dark_layout(**kwargs) -> dict:
@@ -301,14 +477,19 @@ def _dark_layout(**kwargs) -> dict:
     return base
 
 
-def _confusion_matrix_figure(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
-    labels = sorted(np.unique(np.concatenate([y_true, y_pred])).tolist())
-    cm = confusion_matrix(y_true, y_pred, labels=labels)
+def _confusion_matrix_figure(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    *,
+    class_labels: List[int],
+    display_labels: List[str],
+) -> dict:
+    cm = confusion_matrix(y_true, y_pred, labels=class_labels)
     text = [[str(v) for v in row] for row in cm]
     fig = go.Figure(data=go.Heatmap(
         z=cm,
-        x=[str(l) for l in labels],
-        y=[str(l) for l in labels],
+        x=display_labels,
+        y=display_labels,
         text=text,
         texttemplate="%{text}",
         colorscale="Blues",
@@ -356,41 +537,64 @@ def _residual_figure(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     return fig.to_plotly_json()
 
 
+def _classification_curve_metadata(
+    n_classes: int,
+    y_proba: Optional[np.ndarray],
+) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
+    warnings: List[Dict[str, str]] = []
+    skipped: List[Dict[str, str]] = []
+
+    if n_classes > 2:
+        reason = (
+            f"ROC and PR curves are only generated for binary classification "
+            f"({n_classes} classes detected). Use roc_auc_ovr in metrics for multiclass."
+        )
+        warnings.append({"code": "roc_pr_binary_only", "severity": "info", "message": reason})
+        for figure in ("roc_curve", "pr_curve"):
+            skipped.append({"figure": figure, "reason": reason})
+    elif n_classes == 2 and y_proba is None:
+        reason = "ROC and PR curves require class probabilities; the model returned none."
+        warnings.append({"code": "roc_pr_no_probabilities", "severity": "info", "message": reason})
+        for figure in ("roc_curve", "pr_curve"):
+            skipped.append({"figure": figure, "reason": reason})
+
+    return warnings, skipped
+
+
 def _classification_metrics(
     y_true: np.ndarray,
     y_pred: np.ndarray,
-    y_proba: Optional[np.ndarray],
     average: str,
+    *,
+    class_labels: List[int],
+    display_labels: List[str],
+    y_score: Optional[np.ndarray] = None,
+    y_proba: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
-    classes = np.unique(y_true)
-    n_classes = len(classes)
+    n_classes = len(class_labels)
+    n_samples = len(y_true)
     metrics: Dict[str, Any] = {
         "accuracy": _json_safe(accuracy_score(y_true, y_pred)),
         "precision": _json_safe(precision_score(y_true, y_pred, average=average, zero_division=0)),
         "recall": _json_safe(recall_score(y_true, y_pred, average=average, zero_division=0)),
         "f1": _json_safe(f1_score(y_true, y_pred, average=average, zero_division=0)),
-        "n_samples": int(len(y_true)),
-        "n_classes": int(n_classes),
+        "n_samples": n_samples,
+        "n_classes": n_classes,
     }
     metrics["confusion_matrix"] = _json_safe(
-        confusion_matrix(y_true, y_pred, labels=sorted(classes.tolist())).tolist(),
+        confusion_matrix(y_true, y_pred, labels=class_labels).tolist(),
     )
-    metrics["confusion_matrix_labels"] = [str(c) for c in sorted(classes.tolist())]
+    metrics["confusion_matrix_labels"] = list(display_labels)
 
-    if y_proba is not None and n_classes == 2:
-        try:
-            scores = y_proba[:, 1] if y_proba.ndim == 2 else y_proba
-            metrics["roc_auc"] = _json_safe(roc_auc_score(y_true, scores))
-            metrics["pr_auc"] = _json_safe(average_precision_score(y_true, scores))
-        except ValueError:
-            pass
+    if len(np.unique(y_true)) < 2:
+        return metrics
+    if y_score is not None and n_classes == 2:
+        metrics["roc_auc"] = _json_safe(roc_auc_score(y_true, y_score))
+        metrics["pr_auc"] = _json_safe(average_precision_score(y_true, y_score))
     elif y_proba is not None and n_classes > 2:
-        try:
-            metrics["roc_auc_ovr"] = _json_safe(
-                roc_auc_score(y_true, y_proba, multi_class="ovr", average=average),
-            )
-        except ValueError:
-            pass
+        metrics["roc_auc_ovr"] = _json_safe(
+            roc_auc_score(y_true, y_proba, multi_class="ovr", average=average),
+        )
     return metrics
 
 
@@ -405,92 +609,180 @@ def _regression_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> Dict[str, Any
     }
 
 
-def execute_evaluation(
-    test_df: pd.DataFrame,
-    form_data: dict,
-    model_context: Dict[str, Any],
-) -> Tuple[Dict[str, Any], Dict[str, Any], dict]:
-    train_config = model_context["train_config"]
-    task_type = _resolve_task_type(form_data, train_config)
-    target = _resolve_target_column(form_data, train_config)
-    feature_cols = _resolve_feature_columns(test_df, form_data, train_config, target)
-    X, y_true = _prepare_xy(test_df, target, feature_cols, task_type)
+def _prepare_test_dataframe(
+    node_item: NodeItem,
+    train_ctx: Dict[str, Any],
+) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    train_config = train_ctx["train_config"]
+    test_parquet_id, split_source_id = _split_test_parquet_from_ancestors(node_item)
+    raw_test_df = _load_dataframe(test_parquet_id)
 
-    booster = _load_booster(model_context["model_file_id"])
-    y_pred, y_proba = _predict(booster, X, task_type, y_true)
-    metrics: Dict[str, Any]
-    figures: Dict[str, Any] = {}
+    prep_id = _resolve_preprocessor_file_id(node_item, train_config)
+    artifact = _load_preprocessor_artifact(prep_id)
+    test_df = _transform_test_with_preprocessor(raw_test_df, artifact)
 
-    if task_type == "classification":
-        average = _normalize_average(_pick(form_data, "average", default="weighted"))
-        n_classes = len(np.unique(y_true))
-        metrics = _classification_metrics(y_true, y_pred, y_proba, average)
-        figures["confusion_matrix"] = _confusion_matrix_figure(y_true, y_pred)
-        if y_proba is not None and n_classes == 2:
-            scores = y_proba[:, 1] if y_proba.ndim == 2 else y_proba
-            figures["roc_curve"] = _roc_curve_figure(y_true, scores)
-            figures["pr_curve"] = _pr_curve_figure(y_true, scores)
-        primary = figures["confusion_matrix"]
-    else:
-        metrics = _regression_metrics(y_true, y_pred)
-        figures["parity_plot"] = _parity_plot_figure(y_true, y_pred)
-        figures["residual_distribution"] = _residual_figure(y_true, y_pred)
-        primary = figures["parity_plot"]
+    prep_meta: Dict[str, Any] = {
+        "test_parquet_file_id": test_parquet_id,
+        "split_node_item_id": split_source_id,
+        "preprocessor_file_id": prep_id,
+        "output_feature_names": [str(c) for c in (artifact.get("output_feature_names") or [])],
+        "label_classes": _label_classes_from_artifact(artifact),
+    }
+    return test_df, prep_meta
 
-    eval_config = {
-        "task_type": task_type,
-        "target_column": target,
-        "feature_names": feature_cols,
-        "model_file_id": model_context["model_file_id"],
-        "n_samples": len(y_true),
-        "status": "complete",
+
+def _build_eval_config(
+    *,
+    status: str,
+    train_ctx: Optional[Dict[str, Any]] = None,
+    prep_meta: Optional[Dict[str, Any]] = None,
+    **fields: Any,
+) -> Dict[str, Any]:
+    """Single builder for eval_config across pending, complete, and unavailable states."""
+    if train_ctx is None:
+        return {
+            "task_type": None,
+            "target_column": None,
+            "model_file_id": None,
+            "status": status,
+            "library": "sklearn",
+            "sklearn_version": sklearn.__version__,
+            **fields,
+        }
+
+    train_config = train_ctx.get("train_config") or {}
+    prep_meta = prep_meta or {}
+    cfg: Dict[str, Any] = {
+        "task_type": train_config.get("task_type"),
+        "target_column": train_config.get("target_column"),
+        "model_file_id": train_ctx.get("model_file_id"),
+        "train_node_id": train_ctx.get("source_node_id"),
+        "preprocessor_file_id": prep_meta.get("preprocessor_file_id") or _pick(
+            train_config, "preprocessor_file_id", "preprocessorFileId",
+        ),
+        "status": status,
         "library": "sklearn",
         "sklearn_version": sklearn.__version__,
         "model_library": train_config.get("library", "lightgbm"),
     }
-    if model_context.get("source_node_id"):
-        eval_config["train_node_id"] = model_context["source_node_id"]
+    if prep_meta.get("test_parquet_file_id") is not None:
+        cfg["test_parquet_file_id"] = prep_meta["test_parquet_file_id"]
+    if prep_meta.get("split_node_item_id") is not None:
+        cfg["split_node_item_id"] = prep_meta["split_node_item_id"]
+    cfg.update(fields)
+    return cfg
 
+
+def execute_evaluation(
+    test_df: pd.DataFrame,
+    train_ctx: Dict[str, Any],
+    prep_meta: Dict[str, Any],
+    *,
+    average: str = "weighted",
+    classification_threshold: float = 0.5,
+    threshold_meta: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], dict]:
+    train_config = train_ctx["train_config"]
+    task_type = _task_type_from_train_config(train_config)
+    target = _target_from_train_config(train_config)
+    feature_cols, feature_warnings = _feature_names_from_train_config(
+        train_config,
+        target,
+        prep_meta.get("output_feature_names"),
+    )
+    X, y_true = _prepare_xy(test_df, target, feature_cols, task_type)
+    n_samples = len(X)
+    booster = _load_booster(train_ctx["model_file_id"])
+    n_model_classes = booster_num_classes(booster)
+    if task_type == "regression":
+        y_pred, y_proba = booster.predict(X), None
+    else:
+        y_pred, y_proba = classification_predict(
+            booster, X, classification_threshold=classification_threshold,
+        )
+        if y_proba is not None:
+            y_proba = normalize_classification_proba(y_proba, n_samples, n_model_classes)
+
+    figures: Dict[str, Any] = {}
+    eval_warnings: List[Dict[str, str]] = list(feature_warnings)
+    curve_warnings: List[Dict[str, str]] = []
+    skipped_figures: List[Dict[str, str]] = []
+
+    if task_type == "classification":
+        class_labels, display_labels = _resolve_evaluation_class_labels(booster, prep_meta)
+        n_classes = len(class_labels)
+        curve_warnings, skipped_figures = _classification_curve_metadata(n_classes, y_proba)
+        y_score = (
+            binary_positive_scores(y_proba, n_samples)
+            if n_classes == 2 and y_proba is not None
+            else None
+        )
+        metrics = _classification_metrics(
+            y_true, y_pred, average,
+            class_labels=class_labels,
+            display_labels=display_labels,
+            y_score=y_score,
+            y_proba=y_proba if n_classes > 2 else None,
+        )
+        figures["confusion_matrix"] = _confusion_matrix_figure(
+            y_true, y_pred,
+            class_labels=class_labels,
+            display_labels=display_labels,
+        )
+        if y_score is not None:
+            figures["roc_curve"] = _roc_curve_figure(y_true, y_score)
+            figures["pr_curve"] = _pr_curve_figure(y_true, y_score)
+    else:
+        metrics = _regression_metrics(y_true, y_pred)
+        figures["parity_plot"] = _parity_plot_figure(y_true, y_pred)
+        figures["residual_distribution"] = _residual_figure(y_true, y_pred)
+
+    runtime: Dict[str, Any] = {
+        "feature_names": feature_cols,
+        "n_samples": n_samples,
+        "average": average,
+    }
+    if task_type == "classification":
+        runtime["classification_threshold"] = classification_threshold
+        if threshold_meta:
+            if threshold_meta.get("source_node_id") is not None:
+                runtime["threshold_node_item_id"] = threshold_meta["source_node_id"]
+            if threshold_meta.get("threshold_objective") is not None:
+                runtime["threshold_objective"] = threshold_meta["threshold_objective"]
+        eval_warnings.extend(curve_warnings)
+        runtime["n_classes"] = n_classes
+        runtime["roc_pr_charts_available"] = y_score is not None
+        if skipped_figures:
+            runtime["skipped_plotly_figures"] = skipped_figures
+    if eval_warnings:
+        runtime["warnings"] = eval_warnings
+
+    eval_config = _build_eval_config(
+        status="complete",
+        train_ctx=train_ctx,
+        prep_meta=prep_meta,
+        **runtime,
+    )
     return metrics, figures, eval_config
 
 
-def _eval_config_from_form(
-    form_data: dict,
-    node_item: NodeItem,
-    *,
-    status: str = "pending",
-) -> Dict[str, Any]:
-    ctx = _find_train_context(node_item)
-    train_config = ctx.get("train_config", {})
-    return {
-        "task_type": _normalize_task_type(
-            _pick(form_data, "task_type", "taskType") or train_config.get("task_type"),
-        ),
-        "target_column": _pick(form_data, "target_column", "targetColumn") or train_config.get("target_column"),
-        "model_file_id": ctx.get("model_file_id") or _pick(form_data, "model_file_id", "modelFileId"),
-        "status": status,
-        "library": "sklearn",
-        "sklearn_version": sklearn.__version__,
-    }
-
-
 def _build_response_data(
-    form_data: dict,
-    node_item: NodeItem,
+    eval_config: Dict[str, Any],
     *,
-    test_parquet_id: Optional[int] = None,
     metrics: Optional[Dict[str, Any]] = None,
     figures: Optional[Dict[str, Any]] = None,
-    eval_config: Optional[Dict[str, Any]] = None,
-    status: str = "pending",
     message: Optional[str] = None,
 ) -> dict:
     result: Dict[str, Any] = {}
     if message:
         result["message"] = message
+
+    cfg = _json_safe(eval_config)
+    test_parquet_id = cfg.get("test_parquet_file_id")
     if test_parquet_id is not None:
         test_doc = Document.objects.get(id=test_parquet_id)
-        test_df = _load_dataframe(test_parquet_id)
+        with test_doc.file.open(mode="rb") as f:
+            test_df = pd.read_parquet(f)
         result["test_parquet_file_id"] = test_doc.id
         result["test_parquet_file_url"] = test_doc.file.url
         result["test_parquet_file_title"] = test_doc.title
@@ -499,18 +791,18 @@ def _build_response_data(
             "columns": len(test_df.columns),
             "column_names": list(test_df.columns),
         }
+        if cfg.get("n_samples") is not None:
+            result["stats"]["rows"] = cfg["n_samples"]
 
-    cfg = _eval_config_from_form(form_data, node_item, status=status)
-    if eval_config:
-        cfg.update(eval_config)
-
-    result["eval_config"] = _json_safe(cfg)
-    result["evalConfig"] = result["eval_config"]
+    result["eval_config"] = cfg
+    result["evalConfig"] = cfg
+    if cfg.get("model_file_id") is not None:
+        result["model_file_id"] = cfg["model_file_id"]
 
     if metrics is not None:
         result["metrics"] = _json_safe(metrics)
-        result["evaluation_metrics"] = result["metrics"]
-
+    if cfg.get("warnings"):
+        result["warnings"] = cfg["warnings"]
     if figures:
         result["plotly_figures"] = figures
         primary = (
@@ -526,92 +818,113 @@ def _build_response_data(
 
 
 def _empty_response(message: str) -> dict:
-    eval_config = {
-        "task_type": None,
-        "target_column": None,
-        "model_file_id": None,
-        "status": "unavailable",
-        "library": "sklearn",
-        "sklearn_version": sklearn.__version__,
-    }
-    return {
-        "message": message,
-        "eval_config": eval_config,
-        "evalConfig": eval_config,
-        "metrics": {},
-        "evaluation_metrics": {},
-    }
+    return _build_response_data(
+        _build_eval_config(status="unavailable"),
+        message=message,
+        metrics={},
+    )
 
 
 def init_evaluation_from_parent(node_item: NodeItem) -> dict:
-    """On connection: expose test parquet metadata; evaluation not run yet."""
-    if not node_item.parent:
-        return _empty_response("No parent connected.")
+    """On connection: expose upstream test split metadata; evaluation not run yet."""
+    if not node_item.parent or node_item.parent.original_id != "train":
+        return _empty_response("Connect Evaluation directly to a Train node.")
 
-    form_data = node_item.formData if isinstance(node_item.formData, dict) else {}
     try:
-        test_parquet_id = _resolve_test_parquet_id(node_item, form_data)
+        train_ctx = _train_context_from_parent(node_item)
+        test_parquet_id, split_source_id = _split_test_parquet_from_ancestors(node_item)
     except ValueError as e:
         return _empty_response(str(e))
 
-    ctx = _find_train_context(node_item)
-    message = "Model evaluation not run yet."
-    if not ctx:
-        message = "Connect upstream Train node with a saved model, then run evaluation."
-
-    return _build_response_data(
-        form_data,
-        node_item,
-        test_parquet_id=test_parquet_id,
+    prep_meta = {
+        "test_parquet_file_id": test_parquet_id,
+        "split_node_item_id": split_source_id,
+    }
+    try:
+        prep_meta["preprocessor_file_id"] = _resolve_preprocessor_file_id(
+            node_item,
+            train_ctx["train_config"],
+        )
+    except ValueError:
+        pass
+    eval_config = _build_eval_config(
         status="not_executed",
-        message=message,
+        train_ctx=train_ctx,
+        prep_meta=prep_meta,
+    )
+    return _build_response_data(
+        eval_config,
+        message="Model evaluation not run yet.",
     )
 
 
 def run_evaluation(form_data: dict) -> dict:
-    """Load model + test parquet → predict → sklearn metrics + Plotly charts."""
+    """Split test → Preprocess transform → score with Train model → metrics."""
     node_item_id = _pick(form_data, "node_item_id", "nodeItemId")
     if node_item_id is None:
         raise ValueError("node_item_id is required.")
     node_item = NodeItem.objects.get(id=node_item_id)
 
-    model_context = _resolve_model_context(node_item, form_data)
-    train_config = model_context.get("train_config") or {}
-    if train_config.get("status") not in (None, "complete"):
-        return _build_response_data(
-            form_data,
-            node_item,
-            status="not_executed",
-            message="Upstream model is not trained yet. Run the Train node first.",
-        )
+    train_ctx = _train_context_from_parent(node_item)
+    average = _normalize_average(_pick(form_data, "average", default="weighted"))
+    classification_threshold, threshold_meta = _resolve_classification_threshold(node_item, form_data)
 
-    test_parquet_id = _resolve_test_parquet_id(node_item, form_data)
-    test_df = _load_dataframe(test_parquet_id)
-
-    metrics, figures, eval_config = execute_evaluation(test_df, form_data, model_context)
-    eval_config["test_parquet_file_id"] = test_parquet_id
+    test_df, prep_meta = _prepare_test_dataframe(node_item, train_ctx)
+    metrics, figures, eval_config = execute_evaluation(
+        test_df,
+        train_ctx,
+        prep_meta,
+        average=average,
+        classification_threshold=classification_threshold,
+        threshold_meta=threshold_meta,
+    )
 
     return _build_response_data(
-        form_data,
-        node_item,
-        test_parquet_id=test_parquet_id,
+        eval_config,
         metrics=metrics,
         figures=figures,
-        eval_config=eval_config,
-        status="complete",
     )
+
+
+def _evaluation_node_context(form_data: dict) -> str:
+    parts: List[str] = []
+    nid = _pick(form_data, "node_item_id", "nodeItemId")
+    if nid is not None:
+        parts.append(f"node_item_id={nid}")
+        try:
+            node = NodeItem.objects.only("workflow_id", "original_id", "html_id").get(id=nid)
+            parts.append(f"workflow_id={node.workflow_id}")
+            parts.append(f"original_id={node.original_id}")
+            if node.html_id:
+                parts.append(f"html_id={node.html_id}")
+        except NodeItem.DoesNotExist:
+            pass
+    return " ".join(parts) if parts else "node context unavailable"
 
 
 def evaluation(form_data: dict) -> dict:
     """Dispatcher entry (original_id: evaluation)."""
     try:
         return run_evaluation(form_data)
-    except Document.DoesNotExist:
-        raise ValueError("Model or test parquet document does not exist.")
     except NodeItem.DoesNotExist:
         nid = _pick(form_data, "node_item_id", "nodeItemId")
-        raise ValueError(f"NodeItem with id {nid} does not exist.")
-    except Exception as e:
-        if isinstance(e, ValueError):
-            raise
-        raise RuntimeError(f"An error occurred: {e}") from e
+        return _empty_response(f"NodeItem with id {nid} does not exist.")
+    except Document.DoesNotExist:
+        logger.warning(
+            "Evaluation missing document | %s",
+            _evaluation_node_context(form_data),
+        )
+        return _empty_response(
+            "Preprocessor, model, or test parquet document was not found. "
+            "Re-run Split Data, Preprocess, and Train upstream."
+        )
+    except ValueError as e:
+        logger.warning(
+            "Evaluation validation error | %s | %s",
+            _evaluation_node_context(form_data),
+            e,
+        )
+        return _empty_response(str(e))
+    except Exception:
+        logger.exception("Evaluation failed | %s", _evaluation_node_context(form_data))
+        raise

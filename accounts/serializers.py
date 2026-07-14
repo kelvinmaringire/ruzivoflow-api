@@ -46,6 +46,7 @@ class UserSerializer(serializers.ModelSerializer):
 
 class ExtendedUserSerializer(serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField('get_image_url')
+    plan_detail = serializers.SerializerMethodField('get_plan_detail')
 
     class Meta:
         model = ExtendedUser
@@ -57,4 +58,13 @@ class ExtendedUserSerializer(serializers.ModelSerializer):
             image_url = obj.pic.file.url
             return request.build_absolute_uri(image_url)
         return None
+
+    def get_plan_detail(self, obj):
+        from pricing.entitlements import get_default_plan
+        from pricing.serializers import PlanSummarySerializer
+
+        plan = obj.plan or get_default_plan()
+        if plan is None:
+            return None
+        return PlanSummarySerializer(plan).data
 

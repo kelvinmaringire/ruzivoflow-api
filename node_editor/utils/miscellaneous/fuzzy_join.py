@@ -4,7 +4,6 @@ using RapidFuzz (contract version 1).
 """
 from __future__ import annotations
 
-import io
 import re
 import time
 import unicodedata
@@ -12,13 +11,13 @@ from collections import defaultdict
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import pandas as pd
-from django.core.files.base import ContentFile
 from rapidfuzz import fuzz, process, utils
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 
 from node_editor.models import Connection, NodeItem
+from node_editor.utils.data.get_api import persist_node_parquet
 from node_editor.utils.data.merge import resolve_dataframe
+from node_editor.utils.plotly_table import table_preview_payload
 
 _SCORER_MAP: Dict[str, Callable[..., float]] = {
     "ratio": fuzz.ratio,
@@ -26,14 +25,12 @@ _SCORER_MAP: Dict[str, Callable[..., float]] = {
     "token_sort_ratio": fuzz.token_sort_ratio,
     "token_set_ratio": fuzz.token_set_ratio,
     "WRatio": fuzz.WRatio,
-    "QRatio": fuzz.QRatio,
 }
 
-_ALLOWED_SCORERS = frozenset(_SCORER_MAP.keys()) - {"QRatio"}
+_ALLOWED_SCORERS = frozenset(_SCORER_MAP.keys())
 _PREPROCESSING_PROFILES = frozenset({"strict", "default", "aggressive", "custom"})
-_OUTPUT_MODES = frozenset({"enriched", "join", "match_table"})
-_UNMATCHED_HANDLING = frozenset({"keep", "drop", "separate_port"})
-_CONFLICT_STRATEGIES = frozenset({"highest_score", "score_gap"})
+_OUTPUT_MODES = frozenset({"enriched", "match_table"})
+_UNMATCHED_HANDLING = frozenset({"keep", "drop"})
 _BLOCKING_STRATEGIES = frozenset({"first_letter", "length_bucket"})
 _DEFAULT_STOPWORDS = frozenset({"fc", "united", "the", "club", "city"})
 _PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
@@ -44,42 +41,6 @@ def _pick(d: dict, *keys, default=None):
         if k in d and d[k] is not None:
             return d[k]
     return default
-
-
-def _stats_dtypes(df: pd.DataFrame) -> Dict[str, str]:
-    return {str(c): str(df[c].dtype) for c in df.columns}
-
-
-def _persist_parquet(node_item: NodeItem, df: pd.DataFrame) -> Document:
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
-
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
-
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
-
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        return existing_doc
-
-    return Document.objects.create(
-        title=node_item.html_id,
-        file=parquet_file,
-        collection=collection,
-    )
-
-
-def _html_preview(df: Optional[pd.DataFrame]) -> str:
-    if df is None or df.empty:
-        return ""
-    return df.head(20).to_html(index=False)
 
 
 def build_key(row: pd.Series, columns: Sequence[str], separator: str = " ") -> str:
@@ -129,8 +90,16 @@ def _resolve_preprocessing_config(form_data: dict) -> dict:
 
     stopwords: List[str] = []
     if profile == "aggressive":
-        stopwords = list(_DEFAULT_STOPWORDS)
-    if profile == "custom" and custom.get("stopwords"):
+        # Missing key → defaults. Explicit list (including []) is respected.
+        if "stopwords" in form_data and isinstance(form_data.get("stopwords"), list):
+            stopwords = [
+                str(w).strip().lower()
+                for w in form_data["stopwords"]
+                if str(w).strip()
+            ]
+        else:
+            stopwords = list(_DEFAULT_STOPWORDS)
+    if profile == "custom" and custom.get("stopwords") is not None:
         raw = custom["stopwords"]
         if isinstance(raw, list):
             stopwords = [str(w).strip().lower() for w in raw if str(w).strip()]
@@ -166,7 +135,7 @@ def _resolve_preprocessing_config(form_data: dict) -> dict:
             "remove_stopwords": True,
             "unicode_normalize": True,
             "transliterate": True,
-            "stopwords": stopwords or list(_DEFAULT_STOPWORDS),
+            "stopwords": stopwords,
         }
     return {
         "profile": "custom",
@@ -245,16 +214,14 @@ def _normalize_match_keys(form_data: dict) -> Tuple[List[str], List[str]]:
 
 
 def _resolve_upstream_ids(form_data: dict, node: NodeItem) -> Tuple[int, int]:
+    """
+    Resolve primary/lookup NodeItem ids.
+
+    Prefer explicit primary/lookup from formData when both are present (e.g. after
+    Swap). Otherwise use the first two incoming connections ordered by id.
+    """
     primary = _pick(form_data, "primary") or {}
     lookup = _pick(form_data, "lookup") or {}
-    primary_id = _pick(primary, "node_item_id", "nodeItemId") or _pick(
-        form_data, "left_node_item_id", "leftNodeItemId", "primary_node_item_id"
-    )
-    lookup_id = _pick(lookup, "node_item_id", "nodeItemId") or _pick(
-        form_data, "right_node_item_id", "rightNodeItemId", "lookup_node_item_id"
-    )
-    if primary_id is not None and lookup_id is not None:
-        return int(primary_id), int(lookup_id)
 
     conns = list(
         Connection.objects.filter(
@@ -264,13 +231,31 @@ def _resolve_upstream_ids(form_data: dict, node: NodeItem) -> Tuple[int, int]:
     )
     if len(conns) < 2:
         raise ValueError(
-            "Connect two upstream datasets and run them, "
-            "or set primary.node_item_id and lookup.node_item_id."
+            "Connect two upstream datasets to this node's left port and run them."
         )
 
     def _node_id(html_id: str) -> Optional[int]:
         n = NodeItem.objects.filter(workflow=node.workflow, html_id=html_id).first()
         return n.id if n else None
+
+    connected_ids = []
+    for conn in conns[:2]:
+        nid = _node_id(conn.sourceId)
+        if nid is None:
+            raise ValueError("Could not resolve upstream node items from connections.")
+        connected_ids.append(nid)
+    connected_set = set(connected_ids)
+
+    primary_id = _pick(primary, "node_item_id", "nodeItemId") or _pick(
+        form_data, "left_node_item_id", "leftNodeItemId", "primary_node_item_id"
+    )
+    lookup_id = _pick(lookup, "node_item_id", "nodeItemId") or _pick(
+        form_data, "right_node_item_id", "rightNodeItemId", "lookup_node_item_id"
+    )
+    if primary_id is not None and lookup_id is not None:
+        pid, lid = int(primary_id), int(lookup_id)
+        if pid != lid and {pid, lid} == connected_set:
+            return pid, lid
 
     primary_html = _pick(primary, "source_html_id") or _pick(
         form_data, "primary_source_html_id", "left_source_html_id"
@@ -280,14 +265,10 @@ def _resolve_upstream_ids(form_data: dict, node: NodeItem) -> Tuple[int, int]:
     )
     if primary_html and lookup_html:
         pid, lid = _node_id(primary_html), _node_id(lookup_html)
-        if pid and lid:
+        if pid and lid and pid != lid and {pid, lid} == connected_set:
             return pid, lid
 
-    first = _node_id(conns[0].sourceId)
-    second = _node_id(conns[1].sourceId)
-    if first is None or second is None:
-        raise ValueError("Could not resolve upstream node items from connections.")
-    return first, second
+    return connected_ids[0], connected_ids[1]
 
 
 def _get_scorer(
@@ -389,8 +370,6 @@ def _apply_conflict_resolution(
             return []
         return ordered[:max_n]
 
-    if strategy not in _CONFLICT_STRATEGIES:
-        pass
     return ordered[:max_n]
 
 
@@ -414,38 +393,6 @@ def _clamp_threshold(value: Any, default: float = 80.0) -> float:
     except (TypeError, ValueError):
         return default
     return max(0.0, min(100.0, v))
-
-
-def _dry_run_response(
-    primary_df: pd.DataFrame,
-    lookup_df: pd.DataFrame,
-    form_data: dict,
-    left_cols: List[str],
-    right_cols: List[str],
-    scorer_method: str,
-) -> dict:
-    blocking = _pick(form_data, "blocking") or {}
-    lr, rr = len(primary_df), len(lookup_df)
-    comparisons = lr * rr
-    return {
-        "dry_run": True,
-        "primary_rows": lr,
-        "lookup_rows": rr,
-        "candidate_pairs": comparisons,
-        "match_keys": {"left": left_cols, "right": right_cols},
-        "scorer": scorer_method,
-        "matching_threshold": _clamp_threshold(
-            _pick(
-                form_data,
-                "matching_threshold",
-                "similarity_threshold",
-                "threshold",
-                default=80,
-            )
-        ),
-        "blocking_enabled": bool(blocking.get("enabled")),
-        "message": "Dry-run summary only; run workflow to materialize fuzzy join.",
-    }
 
 
 def _row_without_internal(row: pd.Series) -> dict:
@@ -501,12 +448,6 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
 
     left_cols, right_cols = _normalize_match_keys(form_data)
     _validate_columns(primary_df, lookup_df, left_cols, right_cols)
-
-    if _pick(form_data, "dry_run", "dryRun", default=False):
-        _, _, method = _get_scorer(form_data)
-        return _dry_run_response(
-            primary_df, lookup_df, form_data, left_cols, right_cols, method
-        )
 
     max_pairs = int(_pick(form_data, "max_candidate_pairs", default=1_000_000) or 1_000_000)
     if len(primary_df) * len(lookup_df) > max_pairs:
@@ -579,19 +520,33 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
             default=80,
         )
     )
-    min_score = _clamp_threshold(_pick(form_data, "min_acceptable_score", "min_score", default=0))
     max_matches = max(1, int(_pick(form_data, "max_matches_per_row", default=1) or 1))
 
     output_cfg = _pick(form_data, "output") or {}
     output_mode = str(
-        _pick(output_cfg, "mode", "output_mode", default="enriched")
+        _pick(
+            output_cfg,
+            "mode",
+            "output_mode",
+            default=_pick(form_data, "output_mode", default="enriched"),
+        )
     ).lower()
+    if output_mode == "join":
+        output_mode = "enriched"
     if output_mode not in _OUTPUT_MODES:
         output_mode = "enriched"
 
     unmatched_handling = str(
-        _pick(output_cfg, "unmatched_handling", "unmatched_handling", default="keep")
+        _pick(
+            output_cfg,
+            "unmatched_handling",
+            "unmatchedHandling",
+            default=_pick(form_data, "unmatched_handling", "unmatchedHandling", default="keep"),
+        )
     ).lower()
+    # Legacy "separate_port" had no second canvas port; same result as drop.
+    if unmatched_handling == "separate_port":
+        unmatched_handling = "drop"
     if unmatched_handling not in _UNMATCHED_HANDLING:
         unmatched_handling = "keep"
 
@@ -604,22 +559,20 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
         is not False
     )
 
+    # Legacy forms may still set output_ports.debug_matches.
     output_ports = _pick(form_data, "output_ports") or {}
-    want_unmatched_port = bool(output_ports.get("unmatched")) or (
-        unmatched_handling == "separate_port"
-    )
     want_debug = bool(output_ports.get("debug_matches")) or output_mode == "match_table"
 
-    enriched_rows: List[dict] = []
-    join_rows: List[dict] = []
-    unmatched_rows: List[dict] = []
+    output_rows: List[dict] = []
+    matched_output_rows: List[dict] = []
+    unmatched_preview_rows: List[dict] = []
     debug_rows: List[dict] = []
 
     scores_for_avg: List[float] = []
     matched_primary_indices: set = set()
 
     extract_limit = max_matches
-    if output_mode == "match_table" or want_debug:
+    if want_debug:
         extract_limit = max(max_matches, len(lookup_choices))
 
     for p_idx, prow in primary_df.iterrows():
@@ -650,7 +603,7 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
             )
             candidates = []
             for _choice, score, sub_idx in extracted:
-                if score < threshold or score < min_score:
+                if score < threshold:
                     continue
                 global_idx = candidate_positions[sub_idx]
                 candidates.append((global_idx, float(score)))
@@ -659,7 +612,7 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
 
         accepted_indices = {gidx for gidx, _ in resolved}
 
-        if want_debug or output_mode == "match_table":
+        if want_debug:
             for gidx, score in candidates:
                 lrow = lookup_df.iloc[gidx]
                 debug_rows.append(
@@ -678,7 +631,7 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
             for gidx, score in resolved:
                 scores_for_avg.append(score)
                 lrow = lookup_df.iloc[gidx]
-                if output_mode in ("enriched", "join"):
+                if output_mode == "enriched":
                     row = _enrich_row(
                         prow,
                         lrow,
@@ -690,16 +643,13 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
                         lookup_name=lookup_name,
                         score=score,
                     )
-                    if output_mode == "enriched":
-                        enriched_rows.append(row)
-                    else:
-                        join_rows.append(row)
+                    matched_output_rows.append(row)
+                    output_rows.append(row)
         else:
+            unmatched_preview_rows.append(_row_without_internal(prow))
             if unmatched_handling == "drop":
                 continue
-            if unmatched_handling == "separate_port":
-                unmatched_rows.append(_row_without_internal(prow))
-            elif output_mode in ("enriched", "join"):
+            if output_mode == "enriched":
                 row = _enrich_row(
                     prow,
                     None,
@@ -711,29 +661,25 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
                     lookup_name=lookup_name,
                     score=None,
                 )
-                if output_mode == "enriched":
-                    enriched_rows.append(row)
-                else:
-                    join_rows.append(row)
+                output_rows.append(row)
 
     if output_mode == "match_table":
         result_df = pd.DataFrame(debug_rows)
-    elif output_mode == "join":
-        result_df = pd.DataFrame(join_rows)
-    else:
-        result_df = pd.DataFrame(enriched_rows)
-
-    drop_internal = [c for c in result_df.columns if str(c).startswith("_")]
-    result_df = result_df.drop(columns=drop_internal, errors="ignore")
-
-    unmatched_df = pd.DataFrame(unmatched_rows) if unmatched_rows else pd.DataFrame()
-    if not unmatched_df.empty:
-        unmatched_df = unmatched_df.drop(
-            columns=[c for c in unmatched_df.columns if str(c).startswith("_")],
-            errors="ignore",
+        matched_preview_df = pd.DataFrame(
+            [r for r in debug_rows if r.get("accepted")]
         )
+    else:
+        result_df = pd.DataFrame(output_rows)
+        matched_preview_df = pd.DataFrame(matched_output_rows)
 
-    debug_df = pd.DataFrame(debug_rows) if debug_rows else pd.DataFrame()
+    if unmatched_preview_rows:
+        unmatched_preview_df = pd.DataFrame(unmatched_preview_rows)
+    else:
+        # Preserve primary column headers so the UI can still show an empty table shell.
+        unmatched_preview_df = primary_df.drop(
+            columns=[c for c in primary_df.columns if str(c).startswith("_")],
+            errors="ignore",
+        ).iloc[0:0].copy()
 
     total_primary = len(primary_df)
     matched_count = len(matched_primary_indices)
@@ -748,31 +694,48 @@ def execute_fuzzy_join_dataframe(form_data: dict) -> dict:
         "total_lookup_rows": int(len(lookup_df)),
     }
 
-    out_doc = _persist_parquet(fuzzy_node, result_df)
+    out_doc = persist_node_parquet(fuzzy_node, result_df)
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
 
-    matched_html = _html_preview(result_df)
+    main_preview = table_preview_payload(result_df, form_data)
+    matched_preview = table_preview_payload(matched_preview_df, form_data)
+    unmatched_preview = table_preview_payload(unmatched_preview_df, form_data)
     response: Dict[str, Any] = {
-        "html_table": matched_html,
-        "matched_html_table": matched_html,
+        **main_preview,
         "stats": {
             "rows": len(result_df),
             "columns": len(result_df.columns),
             "column_names": [str(c) for c in result_df.columns],
-            "dtypes": _stats_dtypes(result_df) if not result_df.empty else {},
+            "dtypes": {
+                str(c): str(result_df[c].dtype) for c in result_df.columns
+            } if not result_df.empty else {},
         },
         "match_stats": match_stats,
+        "matched_stats": {
+            "rows": int(len(matched_preview_df)),
+            "columns": int(len(matched_preview_df.columns)),
+            "column_names": [str(c) for c in matched_preview_df.columns],
+        },
+        "unmatched_stats": {
+            "rows": int(len(unmatched_preview_df)),
+            "columns": int(len(unmatched_preview_df.columns)),
+            "column_names": [str(c) for c in unmatched_preview_df.columns],
+        },
+        "matched_plotly_figure": (
+            matched_preview.get("plotly_figure")
+            if matched_count > 0
+            else None
+        ),
+        "unmatched_plotly_figure": (
+            unmatched_preview.get("plotly_figure")
+            if unmatched_count > 0
+            else None
+        ),
         "parquet_file_id": out_doc.id,
         "parquet_file_url": out_doc.file.url,
         "parquet_file_title": out_doc.title,
         "execution_time_ms": elapsed_ms,
     }
-
-    if want_unmatched_port and (unmatched_df is not None or unmatched_handling == "separate_port"):
-        response["unmatched_html_table"] = _html_preview(unmatched_df)
-
-    if want_debug and not debug_df.empty:
-        response["debug_matches_html_table"] = _html_preview(debug_df)
 
     return response
 
@@ -808,8 +771,8 @@ def init_fuzzy_join_from_parent(node_item: NodeItem) -> dict:
     else:
         msg = "Configure match columns and apply fuzzy join to preview results."
     return {
-        "html_table": "",
-        "matched_html_table": "",
+        "plotly_figure": None,
+        "figure": None,
         "stats": {"rows": 0, "columns": 0, "column_names": [], "dtypes": {}},
         "match_stats": {
             "matched_rows": 0,

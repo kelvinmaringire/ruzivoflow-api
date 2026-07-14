@@ -1,5 +1,5 @@
 """
-ASGI config — HTTP via Django, WebSockets via Channels (scraper sessions).
+ASGI config — HTTP via Django, WebSockets via Channels (workflow runs).
 """
 
 import os

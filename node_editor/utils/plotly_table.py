@@ -3,6 +3,10 @@ Shared Plotly table preview for node editor response_data.
 
 Builds dark-themed go.Table figures matching Ruzivoflow node-panel-shared.scss
 so the frontend can render plotly_figure via Plotly.js with transparent layout.
+
+Preview slicing (max_rows):
+  - 5  → first 5 rows
+  - 10 → first 5 + last 5 (no overlap: short frames with len ≤ 10 are shown whole)
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ from plotly.io.json import to_json_plotly
 
 PREVIEW_MAX_ROWS = 10
 VALID_PREVIEW_MAX_ROWS = frozenset({5, 10})
+_HEAD_TAIL_HALF = 5
 
 # Ruzivoflow node panel table palette (node-panel-shared.scss)
 HEADER_BG = "rgba(30, 41, 59, 0.95)"  # $enp-slate-head
@@ -62,11 +67,32 @@ def cell_to_str(value: Any) -> str:
 
 
 def alternating_row_colors(n_rows: int) -> list[str]:
-    """Odd rows use canvas; even rows use slate-32."""
+    """Odd rows use canvas; even rows use slate-32 (preview display order)."""
     return [
         ROW_ODD_BG if i % 2 == 0 else ROW_EVEN_BG
         for i in range(n_rows)
     ]
+
+
+def preview_dataframe_slice(
+    df: pd.DataFrame,
+    max_rows: int = PREVIEW_MAX_ROWS,
+) -> pd.DataFrame:
+    """
+    Slice a DataFrame for table preview.
+
+    - max_rows=5  → first 5
+    - max_rows=10 → first 5 + last 5 when len(df) > 10
+    - len(df) ≤ max_rows → entire frame (avoids head/tail overlap on short frames)
+    """
+    if max_rows not in VALID_PREVIEW_MAX_ROWS:
+        max_rows = PREVIEW_MAX_ROWS
+    if df.empty or len(df) <= max_rows:
+        return df
+    if max_rows == 5:
+        return df.head(5)
+    # max_rows == 10 and len(df) > 10: head 5 + tail 5, no shared rows
+    return pd.concat([df.head(_HEAD_TAIL_HALF), df.tail(_HEAD_TAIL_HALF)])
 
 
 def dataframe_to_plotly_table(
@@ -78,11 +104,12 @@ def dataframe_to_plotly_table(
     Build JSON-safe {data, layout} Plotly table figure from a DataFrame preview.
 
     Trace styling uses the dark editor palette; layout backgrounds stay transparent.
+    For max_rows=10, shows first 5 and last 5 when the frame is longer than 10.
     """
     if max_rows not in VALID_PREVIEW_MAX_ROWS:
         max_rows = PREVIEW_MAX_ROWS
 
-    preview = df.head(max_rows)
+    preview = preview_dataframe_slice(df, max_rows)
     column_names = [str(c) for c in preview.columns]
     n_rows = len(preview)
     n_cols = len(column_names)

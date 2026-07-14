@@ -1,55 +1,73 @@
-import io
 import re
 
 import numpy as np
 import pandas as pd
-from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 
 from node_editor.models import NodeItem
-from node_editor.utils.plotly_table import (
-    dataframe_to_plotly_table,
-    resolve_preview_max_rows,
-)
+from node_editor.utils.data.get_api import persist_node_parquet
+from node_editor.utils.plotly_table import table_preview_payload
 
+_OPERATOR_ALIASES = {
+    "eq": "equals",
+    "==": "equals",
+    "equal": "equals",
+    "equals": "equals",
+    "ne": "not_equals",
+    "!=": "not_equals",
+    "not_equal": "not_equals",
+    "not_equals": "not_equals",
+    "notequals": "not_equals",
+    "gte": "greater_than_or_equal",
+    "ge": "greater_than_or_equal",
+    ">=": "greater_than_or_equal",
+    "greater_than_or_equal": "greater_than_or_equal",
+    "greaterthanorequal": "greater_than_or_equal",
+    "gt": "greater_than_or_equal",
+    ">": "greater_than_or_equal",
+    "greater_than": "greater_than_or_equal",
+    "greaterthan": "greater_than_or_equal",
+    "lte": "less_than_or_equal",
+    "le": "less_than_or_equal",
+    "<=": "less_than_or_equal",
+    "less_than_or_equal": "less_than_or_equal",
+    "lessthanorequal": "less_than_or_equal",
+    "lt": "less_than_or_equal",
+    "<": "less_than_or_equal",
+    "less_than": "less_than_or_equal",
+    "lessthan": "less_than_or_equal",
+    "contains": "contains",
+    "contain": "contains",
+    "contains_text": "contains",
+    "startswith": "starts_with",
+    "starts_with": "starts_with",
+    "starts_with_text": "starts_with",
+    "endswith": "ends_with",
+    "ends_with": "ends_with",
+    "ends_with_text": "ends_with",
+}
 
-def _operator_aliases():
-    return {
-        "eq": "equals",
-        "==": "equals",
-        "equal": "equals",
-        "equals": "equals",
-        "ne": "not_equals",
-        "!=": "not_equals",
-        "not_equal": "not_equals",
-        "not_equals": "not_equals",
-        "notequals": "not_equals",
-        "gt": "greater_than",
-        ">": "greater_than",
-        "greater_than": "greater_than",
-        "greaterthan": "greater_than",
-        "lt": "less_than",
-        "<": "less_than",
-        "less_than": "less_than",
-        "lessthan": "less_than",
-        "contains": "contains",
-        "contain": "contains",
-        "contains_text": "contains",
-        "startswith": "starts_with",
-        "starts_with": "starts_with",
-        "starts_with_text": "starts_with",
-        "endswith": "ends_with",
-        "ends_with": "ends_with",
-        "ends_with_text": "ends_with",
-    }
+_SUPPORTED_OPS = frozenset({
+    "equals",
+    "not_equals",
+    "greater_than_or_equal",
+    "less_than_or_equal",
+    "contains",
+    "starts_with",
+    "ends_with",
+})
+
+_COMPARISON_OPS_REQUIRING_VALUE = frozenset({
+    "greater_than_or_equal",
+    "less_than_or_equal",
+})
 
 
 def normalize_filter_operator(raw):
     if raw is None:
         return None
     key = str(raw).strip().lower().replace(" ", "_").replace("-", "_")
-    return _operator_aliases().get(key, key)
+    return _OPERATOR_ALIASES.get(key, key)
 
 
 def _series_as_string(s):
@@ -87,80 +105,71 @@ def _try_parse_datetime(val):
         return None
 
 
+def _numeric_equals_mask(series, num):
+    s_num = pd.to_numeric(series, errors="coerce")
+    if isinstance(num, (int, np.integer)) and not isinstance(num, (bool, np.bool_)):
+        return s_num == num
+    out = np.isclose(
+        s_num.astype(float, copy=False), float(num), equal_nan=True
+    )
+    return pd.Series(out, index=series.index)
+
+
 def _compare_values_for_equals(series, filter_value):
     """Compare filter_value (often a string from JSON) to series values using column dtype hints."""
-    col = series
-    fv = filter_value
-    if fv is None:
-        return col.isna()
+    if filter_value is None:
+        return series.isna()
 
-    # Strict boolean dtype: allow common string forms from the frontend
-    if pd.api.types.is_bool_dtype(col):
-        lowered = str(fv).strip().lower()
+    if pd.api.types.is_bool_dtype(series):
+        lowered = str(filter_value).strip().lower()
         if lowered in ("true", "1", "yes"):
-            return col == True
+            return series == True
         if lowered in ("false", "0", "no"):
-            return col == False
+            return series == False
 
-    # Numeric column (including nullable Int64, Float64, etc.)
-    if pd.api.types.is_numeric_dtype(col):
-        num = _try_parse_number(fv)
+    if pd.api.types.is_numeric_dtype(series):
+        num = _try_parse_number(filter_value)
         if num is not None:
-            s_num = pd.to_numeric(col, errors="coerce")
-            if isinstance(num, (int, np.integer)) and not isinstance(num, (bool, np.bool_)):
-                return s_num == num
-            out = np.isclose(
-                s_num.astype(float, copy=False), float(num), equal_nan=True
-            )
-            return pd.Series(out, index=col.index)
+            return _numeric_equals_mask(series, num)
 
-    # Datetime-like
-    if pd.api.types.is_datetime64_any_dtype(col):
-        ts = _try_parse_datetime(fv)
+    if pd.api.types.is_datetime64_any_dtype(series):
+        ts = _try_parse_datetime(filter_value)
         if ts is not None:
-            return col == ts
+            return series == ts
 
-    # Object columns that are numeric strings: compare as numbers when possible
-    if col.dtype == object or pd.api.types.is_string_dtype(col):
-        num = _try_parse_number(fv)
+    if series.dtype == object or pd.api.types.is_string_dtype(series):
+        num = _try_parse_number(filter_value)
         if num is not None:
-            s_num = pd.to_numeric(col, errors="coerce")
+            s_num = pd.to_numeric(series, errors="coerce")
             if s_num.notna().any():
-                out = np.isclose(
-                    s_num.astype(float, copy=False), float(num), equal_nan=True
-                )
-                return pd.Series(out, index=col.index)
+                return _numeric_equals_mask(series, num)
 
-    # Default: string equality (trim frontend string)
-    left = _series_as_string(col)
-    right = str(fv).strip()
-    return left == right
+    left = _series_as_string(series)
+    return left == str(filter_value).strip()
+
+
+def _apply_ordered_compare(left, right, op):
+    if op == "greater_than_or_equal":
+        return left >= right
+    return left <= right
 
 
 def _mask_numeric_compare(series, filter_value, op):
-    """Greater / less than using numeric coercion when possible."""
+    """Greater / less than or equal using numeric coercion when possible."""
     num_val = _try_parse_number(filter_value)
     s = pd.to_numeric(series, errors="coerce")
     if num_val is not None and s.notna().any():
         v = float(num_val) if isinstance(num_val, float) else num_val
-        if op == "greater_than":
-            return s > v
-        return s < v
+        return _apply_ordered_compare(s, v, op)
 
-    # Datetime
     if pd.api.types.is_datetime64_any_dtype(series):
         ts = _try_parse_datetime(filter_value)
         if ts is not None:
-            if op == "greater_than":
-                return series > ts
-            return series < ts
+            return _apply_ordered_compare(series, ts, op)
 
-    # Lexicographic on string form
     left = _series_as_string(series)
     right = str(filter_value).strip()
-    if op == "greater_than":
-        return left > right
-    return left < right
+    return _apply_ordered_compare(left, right, op)
 
 
 def build_filter_mask(df, column, operator, filter_value):
@@ -168,16 +177,15 @@ def build_filter_mask(df, column, operator, filter_value):
         raise ValueError(f'Column not found in data: "{column}"')
 
     op = normalize_filter_operator(operator)
-    if op not in (
-        "equals",
-        "not_equals",
-        "greater_than",
-        "less_than",
-        "contains",
-        "starts_with",
-        "ends_with",
-    ):
+    if op not in _SUPPORTED_OPS:
         raise ValueError(f'Unsupported filter operator: "{operator}"')
+
+    if op in _COMPARISON_OPS_REQUIRING_VALUE and (
+        filter_value is None or str(filter_value).strip() == ""
+    ):
+        raise ValueError(
+            f'Filter operator "{operator}" requires a value for column "{column}".'
+        )
 
     s = df[column]
 
@@ -185,10 +193,8 @@ def build_filter_mask(df, column, operator, filter_value):
         return _compare_values_for_equals(s, filter_value)
     if op == "not_equals":
         return ~_compare_values_for_equals(s, filter_value)
-    if op == "greater_than":
-        return _mask_numeric_compare(s, filter_value, "greater_than")
-    if op == "less_than":
-        return _mask_numeric_compare(s, filter_value, "less_than")
+    if op in _COMPARISON_OPS_REQUIRING_VALUE:
+        return _mask_numeric_compare(s, filter_value, op)
 
     needle = "" if filter_value is None else str(filter_value)
     str_s = _series_as_string(s)
@@ -196,85 +202,82 @@ def build_filter_mask(df, column, operator, filter_value):
     if op == "contains":
         if needle == "":
             return pd.Series(True, index=df.index)
-        escaped = re.escape(needle)
-        return str_s.str.contains(escaped, case=False, na=False, regex=True)
+        return str_s.str.contains(re.escape(needle), case=False, na=False, regex=True)
     if op == "starts_with":
         if needle == "":
             return pd.Series(True, index=df.index)
-        lo = str_s.str.lower()
-        return lo.str.startswith(needle.lower(), na=False)
+        return str_s.str.lower().str.startswith(needle.lower(), na=False)
     if op == "ends_with":
         if needle == "":
             return pd.Series(True, index=df.index)
-        lo = str_s.str.lower()
-        return lo.str.endswith(needle.lower(), na=False)
-
-    raise ValueError(f'Unsupported filter operator: "{operator}"')
+        return str_s.str.lower().str.endswith(needle.lower(), na=False)
 
 
-def init_filter_from_parent(node_item):
-    """On connection: copy parent's parquet to this node and set preview."""
-    if not node_item.parent:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "No parent connected.",
-        }
+def parse_filter_conditions(form_data):
+    """Return ordered AND conditions from filter_pipeline or legacy single-field form data."""
+    if not form_data or not isinstance(form_data, dict):
+        return []
 
-    parent_response = node_item.parent.response_data or {}
-    parquet_file_id = parent_response.get("parquet_file_id")
+    pipeline = form_data.get("filter_pipeline")
+    if pipeline is None:
+        pipeline = form_data.get("filterPipeline")
 
-    if parquet_file_id is None:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Run the parent node first.",
-        }
+    conditions = []
+    if isinstance(pipeline, list):
+        for item in pipeline:
+            if not isinstance(item, dict):
+                continue
+            column = item.get("column") or item.get("filter_column")
+            if not column:
+                continue
+            operator = item.get("operator") or item.get("filter_operator")
+            value = item.get("value") if "value" in item else item.get("filter_value")
+            conditions.append({
+                "column": column,
+                "operator": operator,
+                "value": value,
+            })
 
-    try:
-        parquet_doc = Document.objects.get(id=parquet_file_id)
-    except Document.DoesNotExist:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Parent parquet document not found.",
-        }
+    if conditions:
+        return conditions
 
-    with parquet_doc.file.open(mode="rb") as f:
-        df = pd.read_parquet(f)
+    column = form_data.get("filter_column")
+    if column:
+        return [{
+            "column": column,
+            "operator": form_data.get("filter_operator"),
+            "value": form_data.get("filter_value"),
+        }]
 
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
+    return []
 
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
 
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
+def apply_filter_pipeline(df, conditions):
+    if not conditions:
+        raise ValueError("No filter conditions configured.")
 
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        parquet_doc = existing_doc
-    else:
-        parquet_doc = Document.objects.create(
-            title=node_item.html_id,
-            file=parquet_file,
-            collection=collection,
+    mask = pd.Series(True, index=df.index)
+    for condition in conditions:
+        mask &= build_filter_mask(
+            df,
+            condition["column"],
+            condition["operator"],
+            condition.get("value"),
         )
+    return df.loc[mask].copy()
 
-    preview_max_rows = resolve_preview_max_rows(node_item.formData)
-    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
 
+def _empty_init_response(message):
     return {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
+        "html_table": "",
+        "stats": {"rows": 0, "columns": 0, "column_names": []},
+        "message": message,
+    }
+
+
+def _node_parquet_response(df, form_data, parquet_doc):
+    return {
+        **table_preview_payload(df, form_data),
         "stats": {
             "rows": len(df),
             "columns": len(df.columns),
@@ -286,10 +289,33 @@ def init_filter_from_parent(node_item):
     }
 
 
+def init_filter_from_parent(node_item):
+    """On connection: copy parent's parquet to this node and set preview."""
+    if not node_item.parent:
+        return _empty_init_response("No parent connected.")
+
+    parent_response = node_item.parent.response_data or {}
+    parquet_file_id = parent_response.get("parquet_file_id")
+
+    if parquet_file_id is None:
+        return _empty_init_response("Run the parent node first.")
+
+    try:
+        parquet_doc = Document.objects.get(id=parquet_file_id)
+    except Document.DoesNotExist:
+        return _empty_init_response("Parent parquet document not found.")
+
+    with parquet_doc.file.open(mode="rb") as f:
+        df = pd.read_parquet(f)
+
+    out_doc = persist_node_parquet(node_item, df)
+    return _node_parquet_response(df, node_item.formData, out_doc)
+
+
 def filter_dataframe(form_data):
     """
-    Read parent's parquet, apply a single-column filter, write result to this node's parquet.
-    form_data: filter_column, filter_operator, filter_value (often strings from the frontend).
+    Read parent's parquet, apply chained AND filter conditions, write result parquet.
+    form_data: filter_pipeline (preferred) or legacy filter_column / filter_operator / filter_value.
     """
     try:
         node_item_id = form_data.get("node_item_id")
@@ -304,61 +330,18 @@ def filter_dataframe(form_data):
         if parquet_file_id is None:
             raise ValueError("No input data. Run the parent node first.")
 
-        column = form_data.get("filter_column")
-        if not column:
-            raise ValueError("No filter column selected.")
-
-        operator = form_data.get("filter_operator")
-        filter_value = form_data.get("filter_value")
+        conditions = parse_filter_conditions(form_data)
+        if not conditions:
+            raise ValueError("No filter conditions configured.")
 
         parquet_doc = Document.objects.get(id=parquet_file_id)
         with parquet_doc.file.open(mode="rb") as f:
             df = pd.read_parquet(f)
 
-        mask = build_filter_mask(df, column, operator, filter_value)
-        df_out = df.loc[mask].copy()
+        df_out = apply_filter_pipeline(df, conditions)
 
-        parquet_buffer = io.BytesIO()
-        df_out.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-        parquet_buffer.seek(0)
-
-        collection, _ = Collection.objects.get_or_create(name="Parquet")
-        parquet_filename = f"{node_item.html_id}.parquet"
-
-        existing_doc = Document.objects.filter(
-            title=node_item.html_id,
-            collection=collection,
-        ).first()
-
-        parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-        if existing_doc:
-            existing_doc.file.save(parquet_filename, parquet_file, save=True)
-            out_doc = existing_doc
-        else:
-            out_doc = Document.objects.create(
-                title=node_item.html_id,
-                file=parquet_file,
-                collection=collection,
-            )
-
-        preview_max_rows = resolve_preview_max_rows(form_data)
-        plotly_figure = dataframe_to_plotly_table(df_out, max_rows=preview_max_rows)
-
-        return {
-            "plotly_figure": plotly_figure,
-            "figure": plotly_figure,
-            "preview_max_rows": preview_max_rows,
-            "max_rows": preview_max_rows,
-            "stats": {
-                "rows": len(df_out),
-                "columns": len(df_out.columns),
-                "column_names": list(df_out.columns),
-            },
-            "parquet_file_id": out_doc.id,
-            "parquet_file_url": out_doc.file.url,
-            "parquet_file_title": out_doc.title,
-        }
+        out_doc = persist_node_parquet(node_item, df_out)
+        return _node_parquet_response(df_out, form_data, out_doc)
 
     except Document.DoesNotExist:
         raise ValueError(f"Parquet document with id {parquet_file_id} does not exist.")
@@ -367,4 +350,4 @@ def filter_dataframe(form_data):
     except Exception as e:
         if isinstance(e, ValueError):
             raise
-        raise RuntimeError(f"An error occurred: {e}")
+        raise RuntimeError(f"An error occurred: {e}") from e

@@ -1,109 +1,72 @@
-import io
 import re
 from typing import Any, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 
 from node_editor.models import NodeItem
-from node_editor.utils.plotly_table import (
-    dataframe_to_plotly_table,
-    resolve_preview_max_rows,
-)
+from node_editor.utils.data.get_api import persist_node_parquet
+from node_editor.utils.plotly_table import table_preview_payload
 
 
-def _persist_parquet(node_item: NodeItem, df: pd.DataFrame) -> Document:
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
-
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
-
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
-
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        return existing_doc
-
-    return Document.objects.create(
-        title=node_item.html_id,
-        file=parquet_file,
-        collection=collection,
-    )
+def _coerce_bool(value: Any, default: bool = False) -> bool:
+    """Parse booleans from JSON, form strings, and numeric toggles."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, np.integer)):
+        return value != 0
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in ("1", "true", "yes", "on"):
+            return True
+        if normalized in ("0", "false", "no", "off", ""):
+            return False
+        return default
+    return bool(value)
 
 
-def init_cleaning_from_parent(node_item: NodeItem) -> dict:
-    """On connection: copy parent's parquet to this node and set preview (same pattern as filter)."""
-    if not node_item.parent:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "No parent connected.",
-        }
+def _step_is_enabled(step: dict) -> bool:
+    if not isinstance(step, dict):
+        return False
+    for key in ("enabled", "isEnabled", "is_enabled"):
+        if key in step:
+            return _coerce_bool(step.get(key), default=False)
+    return False
 
-    parent_response = node_item.parent.response_data or {}
-    parquet_file_id = parent_response.get("parquet_file_id")
 
-    if parquet_file_id is None:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Run the parent node first.",
-        }
+def _normalize_case_mode(case: Any) -> str:
+    mode = str(case or "none").strip().lower().replace("-", "_")
+    if mode in ("lower", "lowercase", "low"):
+        return "lower"
+    if mode in ("upper", "uppercase", "up"):
+        return "upper"
+    return "none"
 
-    try:
-        parquet_doc = Document.objects.get(id=parquet_file_id)
-    except Document.DoesNotExist:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Parent parquet document not found.",
-        }
 
-    with parquet_doc.file.open(mode="rb") as f:
-        df = pd.read_parquet(f)
+def _column_name_list(raw: Any) -> List[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [c.strip() for c in re.split(r"[,\n;]+", raw) if c.strip()]
+    if isinstance(raw, list):
+        return [str(c).strip() for c in raw if c is not None and str(c).strip()]
+    return []
 
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
 
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
-    parquet_filename = f"{node_item.html_id}.parquet"
-
-    existing_doc = Document.objects.filter(
-        title=node_item.html_id,
-        collection=collection,
-    ).first()
-
-    parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-    if existing_doc:
-        existing_doc.file.save(parquet_filename, parquet_file, save=True)
-        parquet_doc = existing_doc
-    else:
-        parquet_doc = Document.objects.create(
-            title=node_item.html_id,
-            file=parquet_file,
-            collection=collection,
-        )
-
-    preview_max_rows = resolve_preview_max_rows(node_item.formData)
-    plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
-
+def _empty_init_response(message: str) -> dict:
     return {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
+        "html_table": "",
+        "stats": {"rows": 0, "columns": 0, "column_names": []},
+        "message": message,
+    }
+
+
+def _node_parquet_response(df: pd.DataFrame, form_data: dict, parquet_doc: Document) -> dict:
+    return {
+        **table_preview_payload(df, form_data),
         "stats": {
             "rows": len(df),
             "columns": len(df.columns),
@@ -115,12 +78,50 @@ def init_cleaning_from_parent(node_item: NodeItem) -> dict:
     }
 
 
+def init_cleaning_from_parent(node_item: NodeItem) -> dict:
+    """On connection: copy parent's parquet to this node and set preview (same pattern as filter)."""
+    if not node_item.parent:
+        return _empty_init_response("No parent connected.")
+
+    parent_response = node_item.parent.response_data or {}
+    parquet_file_id = parent_response.get("parquet_file_id")
+
+    if parquet_file_id is None:
+        return _empty_init_response("Run the parent node first.")
+
+    try:
+        parent_parquet_doc = Document.objects.get(id=parquet_file_id)
+    except Document.DoesNotExist:
+        return _empty_init_response("Parent parquet document not found.")
+
+    with parent_parquet_doc.file.open(mode="rb") as f:
+        df = pd.read_parquet(f)
+
+    out_doc = persist_node_parquet(node_item, df)
+    return _node_parquet_response(df, node_item.formData, out_doc)
+
+
 def _string_like_columns(df: pd.DataFrame) -> List[str]:
     out = []
     for c in df.columns:
-        if pd.api.types.is_string_dtype(df[c]) or df[c].dtype == object:
+        series = df[c]
+        if (
+            pd.api.types.is_string_dtype(series)
+            or isinstance(series.dtype, pd.CategoricalDtype)
+            or series.dtype == object
+        ):
             out.append(c)
     return out
+
+
+def _text_clean_target_columns(df: pd.DataFrame, columns: List[str]) -> List[str]:
+    """Empty column list means all text-like columns; explicit names must exist."""
+    if columns:
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            raise ValueError(f"Unknown columns for text_clean: {missing}")
+        return list(columns)
+    return _string_like_columns(df)
 
 
 def _numeric_columns(df: pd.DataFrame, subset: Optional[List[str]] = None) -> List[str]:
@@ -234,36 +235,50 @@ def _clean_text_series(
     remove_special: bool,
     standardize_spacing: bool,
 ) -> pd.Series:
-    out = s.astype("string")
+    out = s.copy()
+    mask = out.notna()
+    if not mask.any():
+        return out
+
+    text = out.loc[mask].astype("string")
     if trim:
-        out = out.str.strip()
-    case = (case or "none").strip().lower()
-    if case == "lower":
-        out = out.str.lower()
-    elif case == "upper":
-        out = out.str.upper()
+        text = text.str.strip()
+    case_mode = _normalize_case_mode(case)
+    if case_mode == "lower":
+        text = text.str.lower()
+    elif case_mode == "upper":
+        text = text.str.upper()
     if remove_special:
-        out = out.str.replace(r"[^0-9a-zA-Z\s]", "", regex=True)
+        text = text.str.replace(r"[^0-9a-zA-Z\s]", "", regex=True)
     if standardize_spacing:
-        out = out.str.replace(r"\s+", " ", regex=True)
+        text = text.str.replace(r"\s+", " ", regex=True)
+    out.loc[mask] = text
     return out
 
 
 def _step_text_clean(df: pd.DataFrame, config: dict) -> pd.DataFrame:
     cfg = config or {}
-    # Defaults match CleaningNodePanel defaultPipeline (all text toggles off until user enables).
-    trim = bool(cfg.get("trim_whitespace", cfg.get("trimWhitespace", False)))
-    case = cfg.get("case_normalization") or cfg.get("caseNormalization") or "none"
-    remove_special = bool(
+    trim = _coerce_bool(cfg.get("trim_whitespace", cfg.get("trimWhitespace", False)))
+    case = (
+        cfg.get("case_normalization")
+        or cfg.get("caseNormalization")
+        or "none"
+    )
+    remove_special = _coerce_bool(
         cfg.get("remove_special_characters", cfg.get("removeSpecialCharacters", False))
     )
-    standardize_spacing = bool(
+    standardize_spacing = _coerce_bool(
         cfg.get("standardize_spacing", cfg.get("standardizeSpacing", False))
     )
-    columns = cfg.get("columns") or cfg.get("text_columns") or cfg.get("textColumns") or []
+    columns = _column_name_list(
+        cfg.get("columns", cfg.get("text_columns", cfg.get("textColumns")))
+    )
 
     out = df.copy()
-    target_cols = [c for c in columns if c in out.columns] if columns else _string_like_columns(out)
+    target_cols = _text_clean_target_columns(out, columns)
+    if not target_cols:
+        return out
+
     for c in target_cols:
         out[c] = _clean_text_series(
             out[c], trim, case, remove_special, standardize_spacing
@@ -295,100 +310,6 @@ def _step_column_names(df: pd.DataFrame, config: dict) -> pd.DataFrame:
     raise ValueError(f"Unsupported column name style: {style}")
 
 
-def _parse_bool_series(s: pd.Series) -> Optional[pd.Series]:
-    lowered = s.astype("string").str.strip().str.lower()
-    uniques = set(lowered.dropna().unique().tolist())
-    allowed = {"true", "false", "1", "0", "yes", "no", "y", "n", "t", "f"}
-    if not uniques or not uniques.issubset(allowed):
-        return None
-    mapping = {
-        "true": True,
-        "false": False,
-        "1": True,
-        "0": False,
-        "yes": True,
-        "no": False,
-        "y": True,
-        "n": False,
-        "t": True,
-        "f": False,
-    }
-    return lowered.map(mapping)
-
-
-def _auto_convert_column(s: pd.Series) -> pd.Series:
-    if pd.api.types.is_datetime64_any_dtype(s) or pd.api.types.is_bool_dtype(s):
-        return s
-    if pd.api.types.is_numeric_dtype(s):
-        return s
-    as_str = s.astype("string")
-    nn = as_str.notna() & (as_str.str.strip() != "")
-    if not nn.any():
-        return s
-    b = _parse_bool_series(s)
-    if b is not None and b.notna().sum() == nn.sum():
-        return b
-
-    num = pd.to_numeric(as_str.str.strip(), errors="coerce")
-    if num.notna().sum() / nn.sum() >= 0.8:
-        if (num.dropna() == num.dropna().astype(np.int64)).all():
-            return num.astype("Int64")
-        return num.astype(float)
-
-    # Skip datetime inference for very short tokens (avoids noisy per-element parsing).
-    if int(as_str[nn].astype("string").str.len().max()) < 8:
-        return s.astype("string")
-
-    dt = pd.to_datetime(as_str, errors="coerce", utc=False)
-    if dt.notna().sum() / nn.sum() >= 0.8:
-        return dt
-    return s.astype("string")
-
-
-def _apply_dtype_override(s: pd.Series, dtype: str) -> pd.Series:
-    d = str(dtype).strip().lower()
-    if d in ("int", "integer"):
-        return pd.to_numeric(s, errors="coerce").astype("Int64")
-    if d in ("float", "double"):
-        return pd.to_numeric(s, errors="coerce").astype(float)
-    if d in ("datetime", "date", "timestamp"):
-        return pd.to_datetime(s, errors="coerce")
-    if d in ("bool", "boolean"):
-        b = _parse_bool_series(s.astype("string"))
-        if b is None:
-            return s
-        return b
-    if d in ("str", "string", "text"):
-        return s.astype("string")
-    raise ValueError(f"Unsupported dtype override: {dtype}")
-
-
-def _step_dtypes(df: pd.DataFrame, config: dict) -> pd.DataFrame:
-    cfg = config or {}
-    auto = bool(cfg.get("auto_detect", cfg.get("autoDetect", False)))
-    overrides = (
-        cfg.get("overrides")
-        or cfg.get("dtype_overrides")
-        or cfg.get("dtypeOverrides")
-        or []
-    )
-
-    out = df.copy()
-    if auto:
-        for c in list(out.columns):
-            out[c] = _auto_convert_column(out[c])
-
-    for item in overrides:
-        if not isinstance(item, dict):
-            continue
-        col = item.get("column")
-        dtype = item.get("dtype") or item.get("target_type") or item.get("targetType")
-        if not col or not dtype or col not in out.columns:
-            continue
-        out[col] = _apply_dtype_override(out[col], dtype)
-    return out
-
-
 def _iqr_mask(s: pd.Series, mult: float) -> pd.Series:
     s = pd.to_numeric(s, errors="coerce")
     q1 = s.quantile(0.25)
@@ -414,12 +335,14 @@ def _step_outliers(df: pd.DataFrame, config: dict) -> pd.DataFrame:
         or []
     )
     if cfg.get("iqr_multiplier") is not None:
+        # How many IQRs beyond Q1/Q3 count as outliers (default 1.5 = typical box-plot fences).
         mult = float(cfg["iqr_multiplier"])
     elif cfg.get("iqrMultiplier") is not None:
         mult = float(cfg["iqrMultiplier"])
     else:
         mult = 1.5
     if cfg.get("z_threshold") is not None:
+        # Flag values whose |z-score| exceeds this (default 3 ≈ very unusual vs column average).
         z_thr = float(cfg["z_threshold"])
     elif cfg.get("zThreshold") is not None:
         z_thr = float(cfg["zThreshold"])
@@ -459,7 +382,6 @@ def _step_outliers(df: pd.DataFrame, config: dict) -> pd.DataFrame:
                 continue
             z = (s - m).abs() / st
             flags |= z > z_thr
-        out = out.copy()
         out["_cleaning_outlier_zscore"] = flags
         return out
 
@@ -482,7 +404,7 @@ def _split_mapping_from(raw: Any) -> List[str]:
     return []
 
 
-def _coerce_mapped_to(to_val: Any, _example: Any) -> Any:
+def _coerce_mapped_to(to_val: Any) -> Any:
     """Normalize ``to`` from JSON / pandas scalars; strings still parse as number/bool when unambiguous."""
     if to_val is None:
         return None
@@ -524,11 +446,11 @@ def _value_mapping_from_raw(m: dict) -> Any:
 
 def _value_mapping_to_raw(m: dict) -> Any:
     """Resolve target value: ``to`` or ``toValue`` (frontend map row)."""
-    if "to" in m and m["to"] is not None:
+    if m.get("to") is not None:
         return m["to"]
-    if "toValue" in m and m["toValue"] is not None:
+    if m.get("toValue") is not None:
         return m["toValue"]
-    return m.get("to", m.get("toValue"))
+    return None
 
 
 def _step_value_mapping(df: pd.DataFrame, config: dict) -> pd.DataFrame:
@@ -555,8 +477,7 @@ def _step_value_mapping(df: pd.DataFrame, config: dict) -> pd.DataFrame:
         from_set = {f.lower() for f in from_vals}
 
         for c in targets:
-            ex = out[c].dropna().iloc[0] if out[c].notna().any() else None
-            to_coerced = _coerce_mapped_to(to_val, ex)
+            to_coerced = _coerce_mapped_to(to_val)
             s = out[c].astype("string")
             mask = s.str.strip().str.lower().isin(from_set)
             try:
@@ -680,10 +601,10 @@ def _run_pipeline(df: pd.DataFrame, pipeline: List[dict]) -> Tuple[pd.DataFrame,
     out = df.copy()
 
     for step in pipeline:
-        if not isinstance(step, dict) or not step.get("enabled", False):
+        if not isinstance(step, dict) or not _step_is_enabled(step):
             continue
         name = step.get("step")
-        cfg = step.get("config") or {}
+        cfg = dict(step.get("config") or {})
 
         if name == "duplicates":
             out = _step_duplicates(out, cfg)
@@ -694,7 +615,8 @@ def _run_pipeline(df: pd.DataFrame, pipeline: List[dict]) -> Tuple[pd.DataFrame,
         elif name == "column_names":
             out = _step_column_names(out, cfg)
         elif name == "dtypes":
-            out = _step_dtypes(out, cfg)
+            # Legacy step removed from the editor; ignore saved pipelines that still list it.
+            continue
         elif name == "outliers":
             out = _step_outliers(out, cfg)
         elif name == "value_mapping":
@@ -708,70 +630,51 @@ def _run_pipeline(df: pd.DataFrame, pipeline: List[dict]) -> Tuple[pd.DataFrame,
     return out, extra
 
 
-def clean_dataframe(form_data: dict) -> dict:
+def cleaning(form_data: dict) -> dict:
     """
+    Dispatcher entry (original_id: cleaning).
+
     Read parent's parquet, apply cleaning_pipeline steps in order, persist parquet for this node.
 
     form_data (CleaningNodePanel / editor-store):
       - node_item_id: int
       - cleaning_pipeline: list of { step, enabled, config } where step is one of
-        duplicates, missing_values, text_clean, column_names, dtypes, outliers,
+        duplicates, missing_values, text_clean, column_names, outliers,
         value_mapping, validation — config keys match the panel (snake_case), with
         camelCase aliases accepted for several steps.
     """
-    node_item_id = form_data.get("node_item_id")
-    node_item = NodeItem.objects.get(id=node_item_id)
-
-    if not node_item.parent:
-        raise ValueError("No input data. Connect this node to a data source first.")
-
-    parent_response = node_item.parent.response_data or {}
-    parquet_file_id = parent_response.get("parquet_file_id")
-    if parquet_file_id is None:
-        raise ValueError("No input data. Run the parent node first.")
-
-    pipeline = form_data.get("cleaning_pipeline")
-    if pipeline is None:
-        pipeline = form_data.get("cleaningPipeline")
-    if pipeline is None:
-        pipeline = []
-    if not isinstance(pipeline, list):
-        raise ValueError(
-            "cleaning_pipeline (or cleaningPipeline) must be a list of step objects."
-        )
-
-    parquet_doc = Document.objects.get(id=parquet_file_id)
-    with parquet_doc.file.open(mode="rb") as f:
-        df = pd.read_parquet(f)
-
-    df_out, extra = _run_pipeline(df, pipeline)
-    out_doc = _persist_parquet(node_item, df_out)
-
-    preview_max_rows = resolve_preview_max_rows(form_data)
-    plotly_figure = dataframe_to_plotly_table(df_out, max_rows=preview_max_rows)
-
-    result = {
-        "plotly_figure": plotly_figure,
-        "figure": plotly_figure,
-        "preview_max_rows": preview_max_rows,
-        "max_rows": preview_max_rows,
-        "stats": {
-            "rows": len(df_out),
-            "columns": len(df_out.columns),
-            "column_names": list(df_out.columns),
-        },
-        "parquet_file_id": out_doc.id,
-        "parquet_file_url": out_doc.file.url,
-        "parquet_file_title": out_doc.title,
-    }
-    result.update(extra)
-    return result
-
-
-def cleaning(form_data: dict) -> dict:
-    """Dispatcher entry (original_id: cleaning)."""
     try:
-        return clean_dataframe(form_data)
+        node_item_id = form_data.get("node_item_id")
+        node_item = NodeItem.objects.get(id=node_item_id)
+
+        if not node_item.parent:
+            raise ValueError("No input data. Connect this node to a data source first.")
+
+        parent_response = node_item.parent.response_data or {}
+        parquet_file_id = parent_response.get("parquet_file_id")
+        if parquet_file_id is None:
+            raise ValueError("No input data. Run the parent node first.")
+
+        pipeline = form_data.get("cleaning_pipeline")
+        if pipeline is None:
+            pipeline = form_data.get("cleaningPipeline")
+        if pipeline is None:
+            pipeline = []
+        if not isinstance(pipeline, list):
+            raise ValueError(
+                "cleaning_pipeline (or cleaningPipeline) must be a list of step objects."
+            )
+
+        parquet_doc = Document.objects.get(id=parquet_file_id)
+        with parquet_doc.file.open(mode="rb") as f:
+            df = pd.read_parquet(f)
+
+        df_out, extra = _run_pipeline(df, pipeline)
+        out_doc = persist_node_parquet(node_item, df_out)
+
+        result = _node_parquet_response(df_out, form_data, out_doc)
+        result.update(extra)
+        return result
     except Document.DoesNotExist:
         raise ValueError("Parquet document for input data does not exist.")
     except NodeItem.DoesNotExist:

@@ -37,10 +37,8 @@ def _json_safe(value: Any) -> Any:
     if value is None:
         return None
     # np.bool_ before np.integer (numpy bool is a signed integer subclass).
-    if isinstance(value, (np.bool_,)):
+    if isinstance(value, (bool, np.bool_)):
         return bool(value)
-    if isinstance(value, bool):
-        return value
     if isinstance(value, (np.floating, float)):
         if math.isnan(value) or math.isinf(value):
             return None
@@ -49,9 +47,7 @@ def _json_safe(value: Any) -> Any:
         return int(value)
     if isinstance(value, (pd.Timestamp, datetime)):
         return value.isoformat()
-    if isinstance(value, (np.ndarray,)):
-        return [_json_safe(v) for v in value.tolist()]
-    if isinstance(value, (pd.Series,)):
+    if isinstance(value, (np.ndarray, pd.Series)):
         return [_json_safe(v) for v in value.tolist()]
     if isinstance(value, dict):
         return {str(k): _json_safe(v) for k, v in value.items()}
@@ -60,17 +56,9 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
-def _is_null_cell(value: Any) -> bool:
-    if value is None:
-        return True
-    if isinstance(value, float) and pd.isna(value):
-        return True
-    return False
-
-
 def _value_key(value: Any) -> Any:
     """Hashable key for cells that may be lists, dicts, or ndarrays."""
-    if _is_null_cell(value):
+    if value is None or (isinstance(value, float) and pd.isna(value)):
         return None
     if isinstance(value, np.ndarray):
         return ("__ndarray__", tuple(_value_key(v) for v in value.tolist()))
@@ -146,10 +134,6 @@ def _safe_duplicate_row_count(df: pd.DataFrame) -> int:
             else:
                 seen.add(key)
         return duplicates
-
-
-def _actual_type_label(dtype) -> str:
-    return str(dtype)
 
 
 def _normalize_category_key(val: Any) -> str:
@@ -365,7 +349,7 @@ def _build_column_inventory(df: pd.DataFrame) -> Tuple[List[dict], List[dict]]:
         null_count = int(series.isna().sum())
         null_pct = round(100.0 * null_count / row_count, 2) if row_count else 0.0
         inferred = _infer_logical_type(series)
-        actual = _actual_type_label(series.dtype)
+        actual = str(series.dtype)
         mixed = _detect_mixed_types(series)
         mismatch = _logical_family(inferred) != _stored_family(series)
         suggested = _suggested_conversion(series, inferred)
@@ -468,12 +452,6 @@ def _build_categorical_columns(df: pd.DataFrame) -> List[dict]:
     return result
 
 
-def _coerce_datetime_series(series: pd.Series) -> pd.Series:
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return series
-    return pd.to_datetime(series, errors="coerce")
-
-
 def _build_datetime_columns(df: pd.DataFrame) -> List[dict]:
     result = []
     for name in df.columns:
@@ -484,7 +462,11 @@ def _build_datetime_columns(df: pd.DataFrame) -> List[dict]:
         ):
             continue
 
-        parsed = _coerce_datetime_series(series)
+        parsed = (
+            series
+            if pd.api.types.is_datetime64_any_dtype(series)
+            else pd.to_datetime(series, errors="coerce")
+        )
         valid = parsed.dropna()
         if pd.api.types.is_datetime64_any_dtype(series):
             invalid_count = int(series.isna().sum())
@@ -712,46 +694,40 @@ def build_profile(df: pd.DataFrame) -> dict:
     missing = _build_missing(df)
     warnings = _build_warnings(df, numeric_columns, columns)
 
-    return _json_safe(
-        {
-            "overview": _build_overview(df),
-            "columns": columns,
-            "type_profiling": type_profiling,
-            "numeric_columns": numeric_columns,
-            "categorical_columns": categorical_columns,
-            "datetime_columns": datetime_columns,
-            "missing": missing,
-            "warnings": warnings,
-        }
-    )
+    return {
+        "overview": _build_overview(df),
+        "columns": columns,
+        "type_profiling": type_profiling,
+        "numeric_columns": numeric_columns,
+        "categorical_columns": categorical_columns,
+        "datetime_columns": datetime_columns,
+        "missing": missing,
+        "warnings": warnings,
+    }
+
+
+def _empty_response(message: str) -> dict:
+    return {
+        "html_table": "",
+        "stats": {"rows": 0, "columns": 0, "column_names": []},
+        "message": message,
+    }
 
 
 def _copy_parent_parquet_response(node_item: NodeItem) -> dict:
     if not node_item.parent:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "No parent connected.",
-        }
+        return _empty_response("No parent connected.")
 
     parent_response = node_item.parent.response_data or {}
     parquet_file_id = parent_response.get("parquet_file_id")
 
     if parquet_file_id is None:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Run the parent node first.",
-        }
+        return _empty_response("Run the parent node first.")
 
     try:
         parquet_doc = Document.objects.get(id=parquet_file_id)
     except Document.DoesNotExist:
-        return {
-            "html_table": "",
-            "stats": {"rows": 0, "columns": 0, "column_names": []},
-            "message": "Parent parquet document not found.",
-        }
+        return _empty_response("Parent parquet document not found.")
 
     with parquet_doc.file.open(mode="rb") as f:
         df = pd.read_parquet(f)
@@ -816,20 +792,17 @@ def inspect(form_data: dict) -> dict:
         node_item = NodeItem.objects.get(id=node_item_id)
 
         base = _copy_parent_parquet_response(node_item)
-        if "message" in base and base.get("parquet_file_id") is None:
-            return {k: v for k, v in base.items() if k != "_df"}
+        df = base.pop("_df", None)
+        if df is None:
+            return _json_safe(base)
 
-        df = base.pop("_df")
         profile = build_profile(df)
-
         base["profile"] = profile
         base["data_profile"] = profile
         return _json_safe(base)
 
     except NodeItem.DoesNotExist:
         raise ValueError(f"NodeItem with id {form_data.get('node_item_id')} does not exist.")
-    except Document.DoesNotExist:
-        raise ValueError("Parquet document for input data does not exist.")
     except Exception as e:
         if isinstance(e, ValueError):
             raise

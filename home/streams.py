@@ -1,42 +1,50 @@
 from wagtail import blocks
 from wagtail.images.blocks import ImageChooserBlock
-from wagtail.documents.blocks import DocumentChooserBlock
 
 
-class ServicesBlock(blocks.StructBlock):
-    icon = blocks.CharBlock()
-    title = blocks.CharBlock()
-    subtitle = blocks.RichTextBlock()
+FULL_RICH_TEXT_FEATURES = [
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "bold",
+    "italic",
+    "strikethrough",
+    "superscript",
+    "subscript",
+    "ol",
+    "ul",
+    "hr",
+    "blockquote",
+    "code",
+    "link",
+    "document-link",
+    "image",
+    "embed",
+]
 
 
-class FeaturesBlock(blocks.StructBlock):
-    icon = blocks.CharBlock()
-    title = blocks.CharBlock()
-    subtitle = blocks.RichTextBlock()
+class HeroBlock(blocks.StructBlock):
+    heroTitle = blocks.CharBlock(max_length=100, required=True)
+    heroTagline = blocks.CharBlock(max_length=100, required=True)
+    heroSubtitle = blocks.RichTextBlock(required=True, features=FULL_RICH_TEXT_FEATURES)
+    heroImage = ImageChooserBlock(required=True)
+    heroOutlineButtonTitle = blocks.CharBlock(max_length=100, required=True)
+    heroOutlineButtonHref = blocks.CharBlock(required=True)
+    heroFlatButtonTitle = blocks.CharBlock(max_length=100, required=True)
+    heroFlatButtonHref = blocks.CharBlock(required=True)
+
+    class Meta:
+        icon = "desktop"
+        label = "Hero"
 
 
-class TechnologyBlock(blocks.StructBlock):
-    name = blocks.CharBlock(required=True)
+class LegalBlock(blocks.StructBlock):
+    privacy_policy = blocks.RichTextBlock(required=False, features=FULL_RICH_TEXT_FEATURES)
+    terms_of_service = blocks.RichTextBlock(required=False, features=FULL_RICH_TEXT_FEATURES)
 
-
-class PortfolioItemBlock(blocks.StructBlock):
-    name = blocks.CharBlock(required=True, max_length=100)
-    logo = ImageChooserBlock(required=True)
-    platform = blocks.CharBlock(required=True, max_length=100)
-    description = blocks.RichTextBlock(required=True, features=['bold', 'italic', 'link'])
-    features = blocks.ListBlock(
-        blocks.StructBlock([
-            ('name', blocks.CharBlock(required=True))
-        ]),
-        required=True
-    )
-    website_url = blocks.URLBlock(required=False)
-    play_store_url = blocks.URLBlock(required=False, label="Google Play Store URL")
-    file = DocumentChooserBlock(required=False)
-    year = blocks.IntegerBlock(required=True, min_value=2000, max_value=2100)
-
-
-class SocialMediaBlock(blocks.StructBlock):
-    name = blocks.CharBlock()
-    image = ImageChooserBlock()
-    link = blocks.URLBlock()
+    class Meta:
+        icon = "doc-full"
+        label = "Legal"

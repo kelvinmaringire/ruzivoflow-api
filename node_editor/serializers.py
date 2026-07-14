@@ -13,6 +13,7 @@ class NodeCategorySerializer(serializers.ModelSerializer):
 
 class NodeSerializer(serializers.ModelSerializer):
     icon_url = serializers.SerializerMethodField('get_icon_url')
+    disabled = serializers.SerializerMethodField('get_disabled')
 
     class Meta:
         model = Node
@@ -25,12 +26,28 @@ class NodeSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(icon_url)
         return None
 
+    def get_disabled(self, obj):
+        from pricing.entitlements import node_disabled_for_user
+
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        return node_disabled_for_user(user, obj.html_id)
+
 
 class WorkflowSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Workflow
         fields = '__all__'
+
+    def create(self, validated_data):
+        from pricing.entitlements import assert_can_create_workflow
+
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        owner = validated_data.get('user') or user
+        assert_can_create_workflow(owner)
+        return super().create(validated_data)
 
 
 class NodeItemSerializer(serializers.ModelSerializer):
@@ -48,6 +65,19 @@ class NodeItemSerializer(serializers.ModelSerializer):
             return request.build_absolute_uri(icon_url)
         return None
 
+    def create(self, validated_data):
+        from pricing.entitlements import assert_node_allowed
+
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if user is None or not getattr(user, 'is_authenticated', False):
+            workflow = validated_data.get('workflow')
+            user = getattr(workflow, 'user', None)
+        node = validated_data.get('node')
+        original_id = validated_data.get('original_id') or getattr(node, 'html_id', None)
+        assert_node_allowed(user, original_id)
+        return super().create(validated_data)
+
 
 class ConnectionSerializer(serializers.ModelSerializer):
 
@@ -64,7 +94,6 @@ class WorkflowRunSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "workflow_id",
-            "schedule",
             "triggered_by",
             "status",
             "started_at",

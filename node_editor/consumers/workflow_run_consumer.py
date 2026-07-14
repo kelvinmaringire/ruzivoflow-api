@@ -20,7 +20,7 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
 
 from node_editor.models import WorkflowRun
-from node_editor.workflow_events import WS_ERROR, WS_READY, workflow_run_group_name
+from node_editor.run_workflow import WS_ERROR, WS_READY, workflow_run_group_name
 
 logger = logging.getLogger(__name__)
 
