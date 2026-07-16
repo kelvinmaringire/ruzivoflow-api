@@ -19,6 +19,9 @@ from wagtail.documents.models import Document
 from node_editor.models import Connection, Node, NodeItem, Workflow
 from node_editor.utils.node_templates import resolve_node_template
 
+from .connection_rules import evaluate_connection
+from .node_field_schema import NODE_FIELD_SCHEMA, missing_required_fields
+
 logger = logging.getLogger(__name__)
 
 RUZIVOFLOW_DATA_COLLECTION_ID = 4
@@ -170,12 +173,16 @@ def build_node_catalog(user=None) -> List[Dict[str, Any]]:
     for node in Node.objects.filter(show=True).select_related("category").order_by("order", "name"):
         if node_disabled_for_user(user, node.html_id):
             continue
-        catalog.append({
+        entry = {
             "name": node.name,
             "html_id": node.html_id,
             "type": node.type,
             "category": node.category.name if node.category else "",
-        })
+        }
+        schema = NODE_FIELD_SCHEMA.get(node.html_id)
+        if schema:
+            entry["required_fields"] = schema
+        catalog.append(entry)
     return catalog
 
 
@@ -403,7 +410,7 @@ def materialize_graph(
     *,
     primary_file_id: Optional[int] = None,
     default_reader: Optional[str] = None,
-) -> Tuple[List[NodeItem], List[Connection]]:
+) -> Tuple[List[NodeItem], List[Connection], List[Dict[str, str]], List[Dict[str, Any]]]:
     raw_nodes = spec.get("nodes") or []
     raw_edges = spec.get("edges") or []
     if not isinstance(raw_nodes, list):
@@ -415,6 +422,7 @@ def materialize_graph(
     used_html_ids: set[str] = set()
     created_items: List[NodeItem] = []
     created_connections: List[Connection] = []
+    incomplete_nodes: List[Dict[str, Any]] = []
 
     pending_nodes: List[Dict[str, Any]] = []
     for gnode in raw_nodes:
@@ -474,8 +482,22 @@ def materialize_graph(
             node_item.save(update_fields=["formData"])
             created_items.append(node_item)
 
+            missing = missing_required_fields(template.html_id, form_data)
+            if missing:
+                incomplete_nodes.append({
+                    "html_id": html_id,
+                    "name": node_item.name,
+                    "missing": missing,
+                })
+
         existing_html_ids = set(
             NodeItem.objects.filter(workflow=workflow).values_list("html_id", flat=True)
+        )
+        # html_id -> canonical node type (e.g. "read_csv"), for both pre-existing and
+        # newly-created nodes, used to look up connection rules by type rather than
+        # by the ai-generated per-instance html_id.
+        html_id_to_type: Dict[str, str] = dict(
+            NodeItem.objects.filter(workflow=workflow).values_list("html_id", "original_id")
         )
 
         def _resolve_endpoint(ref: str) -> Optional[str]:
@@ -486,6 +508,13 @@ def materialize_graph(
                 return ref
             return None
 
+        # Seed with connections that already exist in the DB so cardinality rules
+        # (e.g. "merge accepts 2 incoming wires") account for prior edges too.
+        target_incoming: Dict[str, List[str]] = {}
+        for conn in Connection.objects.filter(workflow=workflow):
+            target_incoming.setdefault(conn.targetId, []).append(conn.sourceId)
+
+        rejected_edges: List[Dict[str, str]] = []
         for edge in raw_edges:
             if not isinstance(edge, dict):
                 continue
@@ -495,15 +524,30 @@ def materialize_graph(
             target_id = _resolve_endpoint(str(target_ref))
             if not source_id or not target_id:
                 continue
+
+            existing_sources = target_incoming.get(target_id, [])
+            allowed, reason = evaluate_connection(
+                html_id_to_type.get(source_id),
+                html_id_to_type.get(target_id),
+                (html_id_to_type.get(s) for s in existing_sources),
+            )
+            if not allowed:
+                logger.warning(
+                    "Rejecting AI-proposed edge %s -> %s: %s", source_ref, target_ref, reason
+                )
+                rejected_edges.append({"from": str(source_ref), "to": str(target_ref), "reason": reason or ""})
+                continue
+
             conn, created = Connection.objects.get_or_create(
                 workflow=workflow,
                 sourceId=source_id,
                 targetId=target_id,
             )
+            target_incoming.setdefault(target_id, []).append(source_id)
             if created or conn not in created_connections:
                 created_connections.append(conn)
 
-    return created_items, created_connections
+    return created_items, created_connections, rejected_edges, incomplete_nodes
 
 
 def apply_result(
@@ -515,9 +559,11 @@ def apply_result(
 ) -> Dict[str, Any]:
     node_items: List[NodeItem] = []
     connections: List[Connection] = []
+    rejected_edges: List[Dict[str, str]] = []
+    incomplete_nodes: List[Dict[str, Any]] = []
     raw_nodes = gemini_out.get("nodes") or []
     if isinstance(raw_nodes, list) and raw_nodes:
-        node_items, connections = materialize_graph(
+        node_items, connections, rejected_edges, incomplete_nodes = materialize_graph(
             workflow,
             gemini_out,
             primary_file_id=context.get("primary_file_id"),
@@ -532,6 +578,12 @@ def apply_result(
     )
     if not summary and node_items:
         summary = f"Created {len(node_items)} nodes for your workflow."
+    if rejected_edges:
+        reasons = "; ".join(f"{e['from']}→{e['to']}: {e['reason']}" for e in rejected_edges)
+        message += f"\n\n**Note:** skipped {len(rejected_edges)} invalid connection(s) — {reasons}"
+    if incomplete_nodes:
+        details = "; ".join(f"{n['name']} (missing {', '.join(n['missing'])})" for n in incomplete_nodes)
+        message += f"\n\n**Note:** {len(incomplete_nodes)} node(s) still need configuration before they'll run — {details}"
 
     return {
         "message": message,
@@ -545,6 +597,9 @@ def apply_result(
             "edges_planned": len(gemini_out.get("edges") or []),
             "nodes_added": len(node_items),
             "edges_added": len(connections),
+            "edges_rejected": rejected_edges,
+            "nodes_incomplete": incomplete_nodes,
+            "edges_rejected": rejected_edges,
         },
         "node_items": node_items,
         "connections": connections,

@@ -12,9 +12,10 @@ Rules:
 4. Do NOT use save_code unless explicitly requested.
 5. When documents are provided, the first node should read the uploaded file using suggested_reader_node from the document preview.
 6. Chain nodes logically: source → transform → (optional ML) → output/visualization.
-7. Respect connection limits: each node accepts at most 1 incoming wire by default (SINGLE_INPUT_NODE_MAX_CONNECTIONS = 1). Only merge and fuzzy_join accept 2 incoming wires (DUAL_INPUT_NODE_MAX_CONNECTIONS = 2). Each node may fan out to at most 3 outgoing wires (DEFAULT_SOURCE_MAX_CONNECTIONS = 3).
+7. Respect connection limits: most nodes accept only 1 incoming wire; only merge, fuzzy_join, and predict accept 2 (their two named input ports). Output/input types must be compatible (e.g. a model output cannot feed a visualization node directly). This is validated automatically after you respond — invalid edges are dropped and reported back, so get them right the first time.
 8. When improving an existing workflow: explain in "message" (markdown allowed). Add nodes with new refs (n_new_1, etc.). Connect new nodes to each other OR to existing nodes using their exact html_id as ref. Do not remove existing nodes — only suggest additions unless replacement is critical (then explain in message).
-9. Return valid JSON only — no markdown fences.
+9. Some catalog nodes carry a "required_fields" hint (keys form_data must set for that node to actually run, e.g. bar_chart needs x_column/y_column). Fill those using real column names from the document preview — don't leave them blank. Nodes still missing them after you respond are flagged back to the user, so get them right the first time.
+10. Return valid JSON only — no markdown fences.
 
 Catalog nodes:
 {catalog_json}
