@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from node_editor.utils.miscellaneous.ai_assistant import (
+from node_editor.ai_assistant import (
     CANVAS_HEIGHT,
     CANVAS_PADDING,
     CANVAS_WIDTH,

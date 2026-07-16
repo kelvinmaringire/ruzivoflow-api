@@ -310,10 +310,10 @@ class WorkflowAssistant(APIView):
         return Response(payload, status=status.HTTP_200_OK)
 
     def post(self, request, pk):
-        from node_editor.ai_assistant import persist_ai_assistant_run
-        from node_editor.utils.miscellaneous.ai_assistant import (
+        from node_editor.ai_assistant import (
             AssistantGeminiError,
             AssistantValidationError,
+            persist_ai_assistant_run,
             run_assistant,
         )
 

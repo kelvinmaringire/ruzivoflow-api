@@ -3,13 +3,13 @@ import os
 
 from django.test import SimpleTestCase
 
-from node_editor.utils.miscellaneous.ai_assistant.connection_rules import (
+from node_editor.ai_assistant.connection_rules import (
     evaluate_connection,
 )
 
 _BACKEND_RULES_FILE = os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
-    "..", "utils", "miscellaneous", "ai_assistant", "node_connection_rules.json",
+    "..", "ai_assistant", "node_connection_rules.json",
 )
 # ruzivoflow-web lives alongside ruzivoflow-api in the monorepo checkout, but the two
 # apps are deployed/tested independently — this file may not exist in every environment

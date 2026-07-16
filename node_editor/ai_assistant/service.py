@@ -1,8 +1,8 @@
 """
 Workflow AI assistant persistence — GET / POST / DELETE payload helpers.
 
-Wraps the Gemini-powered assistant (node_editor.utils.miscellaneous.ai_assistant)
-with a hidden per-workflow NodeItem, the same way Save Code and Scheduler persist
+Wraps the Gemini-powered assistant (assistant.py in this package) with a
+hidden per-workflow NodeItem, the same way Save Code and Scheduler persist
 their state, so the last prompt/attached file/result survives a page refresh.
 """
 from __future__ import annotations

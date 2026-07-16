@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from node_editor.utils.miscellaneous.ai_assistant.node_field_schema import (
+from node_editor.ai_assistant.node_field_schema import (
     missing_required_fields,
 )
 
