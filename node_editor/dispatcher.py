@@ -6,6 +6,8 @@ from node_editor.utils.miscellaneous.python_code.node import python_code
 from node_editor.utils.miscellaneous.fuzzy_join import fuzzy_join
 from node_editor.utils.miscellaneous.rest_api import rest_api
 from node_editor.save_code import save_code
+from node_editor.scheduler import scheduler_noop
+from node_editor.ai_assistant import ai_assistant_noop
 from node_editor.utils.miscellaneous.condition_router import condition_router
 from node_editor.utils.data.get_api import get_api
 from node_editor.utils.data.filter import filter_dataframe
@@ -62,6 +64,10 @@ READER_FUNCTIONS = {
     "REST_API": rest_api,
     "save_code": save_code,
     "saveCode": save_code,
+    "scheduler": scheduler_noop,
+    "Scheduler": scheduler_noop,
+    "ai_assistant": ai_assistant_noop,
+    "aiAssistant": ai_assistant_noop,
     "condition_router": condition_router,
     "conditional": condition_router,
     "if_else": condition_router,

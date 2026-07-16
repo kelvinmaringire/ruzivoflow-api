@@ -21,6 +21,7 @@ from .views import (
     WorkflowRunPause,
     WorkflowRunResume,
     WorkflowAssistant,
+    WorkflowScheduler,
     WorkflowSaveCode,
     PythonCodeGenerate,
 )
@@ -46,6 +47,7 @@ urlpatterns = [
     path('runs/<int:run_id>/pause/', WorkflowRunPause.as_view()),
     path('runs/<int:run_id>/resume/', WorkflowRunResume.as_view()),
     path('<int:pk>/assistant/', WorkflowAssistant.as_view()),
+    path('<int:pk>/scheduler/', WorkflowScheduler.as_view()),
     path('<int:pk>/save_code/', WorkflowSaveCode.as_view()),
     path('<int:pk>/run/', WorkflowRunStart.as_view()),
     path('<int:pk>/runs/', WorkflowRunList.as_view()),

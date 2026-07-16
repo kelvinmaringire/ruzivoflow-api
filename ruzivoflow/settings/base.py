@@ -174,6 +174,12 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
+CELERY_BEAT_SCHEDULE = {
+    "dispatch-due-workflow-schedules": {
+        "task": "node_editor.scheduler.tasks.dispatch_due_schedules",
+        "schedule": 60.0,
+    },
+}
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 DATABASES = {

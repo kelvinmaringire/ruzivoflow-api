@@ -81,6 +81,46 @@ services:
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
+      # Loopback-only rewrite for Get/Rest API when Celery runs in Docker.
+      # https://ruzivoflow.com/... is never rewritten (production request URLs).
+      # Local http://127.0.0.1:8000 or localhost → compose service ``web``.
+      # Host-machine APIs: HTTP_LOOPBACK_REWRITE_HOST=host.docker.internal
+      HTTP_LOOPBACK_REWRITE_HOST: web
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
+
+  celery_beat:
+    build: .
+    container_name: ruzivoflow_celery_beat
+    image: 7612/ruzivoflow-backend:0.1.0
+    entrypoint: []
+    command:
+      [
+        "celery",
+        "-A",
+        "ruzivoflow",
+        "beat",
+        "-l",
+        "warning",
+        "--schedule",
+        "/var/celery/celerybeat-schedule",
+      ]
+    volumes:
+      - .:/app
+      - ruzivoflow_celery_beat:/var/celery
+    env_file:
+      - .env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
     depends_on:
       db:
         condition: service_healthy
@@ -119,6 +159,7 @@ volumes:
   ruzivoflow_static:  # Stores static files persistently
   ruzivoflow_media:   # Stores uploaded media persistently
   ruzivoflow_redis:   # Redis AOF persistence (Celery broker/result backend)
+  ruzivoflow_celery_beat:  # Celery Beat schedule shelve file
 
 networks:
   ruzivoflow_net: 

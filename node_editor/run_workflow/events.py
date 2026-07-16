@@ -22,6 +22,11 @@ def workflow_run_group_name(run_id: int) -> str:
     return f"workflow_run_{run_id}"
 
 
+def workflow_live_group_name(workflow_id: int) -> str:
+    """All runs for a workflow (manual + schedule) so the open editor can refresh."""
+    return f"workflow_live_{workflow_id}"
+
+
 def publish_workflow_run_event(
     run_id: int,
     event: str,
@@ -29,7 +34,7 @@ def publish_workflow_run_event(
     workflow_id: Optional[int] = None,
     payload: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Publish an event to all WebSocket clients subscribed to this run."""
+    """Publish an event to the run group and, when known, the workflow live group."""
     try:
         from asgiref.sync import async_to_sync
         from channels.layers import get_channel_layer
@@ -37,16 +42,23 @@ def publish_workflow_run_event(
         channel_layer = get_channel_layer()
         if channel_layer is None:
             return
+
+        message = {
+            "type": "run.event",
+            "event": event,
+            "run_id": run_id,
+            "workflow_id": workflow_id,
+            "payload": payload or {},
+        }
         async_to_sync(channel_layer.group_send)(
             workflow_run_group_name(run_id),
-            {
-                "type": "run.event",
-                "event": event,
-                "run_id": run_id,
-                "workflow_id": workflow_id,
-                "payload": payload or {},
-            },
+            message,
         )
+        if workflow_id is not None:
+            async_to_sync(channel_layer.group_send)(
+                workflow_live_group_name(workflow_id),
+                message,
+            )
     except Exception:
         logger.exception("Failed to publish workflow run event run_id=%s event=%s", run_id, event)
 

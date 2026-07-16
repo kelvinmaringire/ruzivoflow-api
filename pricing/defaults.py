@@ -20,7 +20,7 @@ DEFAULT_PRICING_PAGE = {
     "yearlyDiscountPercent": 33,
     "comparisonNote": (
         "Starter includes up to 5 workflows plus all data manipulation, visualization, and ML nodes. "
-        "Pro adds unlimited workflows, Miscellaneous nodes (Python, Rest API, Fuzzy Join, Save Code), "
+        "Pro adds unlimited workflows, Miscellaneous nodes (Python, Rest API, Fuzzy Join, Save Code, Scheduler), "
         "and the AI assistant for creating nodes. Enterprise includes both plus deployment and support controls."
     ),
 }
@@ -52,7 +52,7 @@ DEFAULT_PLAN_CARDS = [
                 {"text": "Local export via Save File", "included": True},
                 {"text": "Community documentation", "included": True},
                 {
-                    "text": "Miscellaneous nodes (Python, Rest API, Fuzzy Join, Save Code)",
+                    "text": "Miscellaneous nodes (Python, Rest API, Fuzzy Join, Save Code, Scheduler)",
                     "included": False,
                 },
                 {"text": "AI assistant for creating nodes", "included": False},
@@ -80,7 +80,7 @@ DEFAULT_PLAN_CARDS = [
                 {"text": "Everything in Starter", "included": True},
                 {"text": "Unlimited workflows", "included": True},
                 {"text": "Python Code & Rest API nodes", "included": True},
-                {"text": "Fuzzy Join & Save Code", "included": True},
+                {"text": "Fuzzy Join, Save Code & Scheduler", "included": True},
                 {"text": "AI assistant to help create nodes", "included": True},
                 {"text": "Priority email support", "included": True},
                 {"text": "SSO & private infrastructure", "included": False},

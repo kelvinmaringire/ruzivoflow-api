@@ -9,7 +9,25 @@ from django.utils import timezone
 from node_editor.models import WorkflowRun
 from node_editor.run_workflow import make_run_event_callback, run_workflow
 
+# Register nested scheduler beat task with the worker/beat process.
+from node_editor.scheduler.tasks import dispatch_due_schedules  # noqa: F401
+
 logger = logging.getLogger(__name__)
+
+
+def _record_schedule_outcome(workflow_run: WorkflowRun) -> None:
+    if workflow_run.triggered_by != "schedule":
+        return
+    try:
+        from node_editor.scheduler.service import record_scheduled_run_outcome
+
+        record_scheduled_run_outcome(workflow_run)
+    except Exception:
+        logger.exception(
+            "Failed to record schedule outcome run_id=%s workflow_id=%s",
+            workflow_run.id,
+            workflow_run.workflow_id,
+        )
 
 
 @shared_task(name="node_editor.tasks.run_workflow_task")
@@ -65,4 +83,6 @@ def run_workflow_task(
             },
         )
 
+    workflow_run.refresh_from_db()
+    _record_schedule_outcome(workflow_run)
     return workflow_run.id

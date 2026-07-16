@@ -7,7 +7,7 @@ CODE_PY_SUFFIX = "_code_py"
 CODE_NB_SUFFIX = "_code_notebook"
 CODE_REQ_SUFFIX = "_code_requirements"
 
-SKIP_TYPES = frozenset({"save_code", "saveCode"})
+SKIP_TYPES = frozenset({"save_code", "saveCode", "scheduler", "Scheduler"})
 
 TYPE_ALIASES = {
     "api": "get_api",

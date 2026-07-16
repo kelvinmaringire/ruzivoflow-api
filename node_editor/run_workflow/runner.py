@@ -94,7 +94,10 @@ def _prepare_form_data(node_item: NodeItem, graph: Dict[str, Any], node_map: Dic
             input_data["parquet_file_id"] = parquet_id
             form_data["input_data"] = input_data
 
-    if node_item.original_id in ("rest_api", "REST_API") and form_data.get("url"):
+    # Source HTTP nodes: re-fetch live data instead of replaying the last browser snapshot.
+    if node_item.original_id in ("rest_api", "REST_API", "get_api", "api") and form_data.get(
+        "url"
+    ):
         form_data["execute_request"] = True
 
     return form_data

@@ -13,6 +13,7 @@ from node_editor.run_workflow.events import (
     WS_RUN_STARTED,
     make_run_event_callback,
     publish_workflow_run_event,
+    workflow_live_group_name,
     workflow_run_group_name,
 )
 from node_editor.run_workflow.graph import (
@@ -38,6 +39,7 @@ __all__ = [
     "publish_workflow_run_event",
     "make_run_event_callback",
     "workflow_run_group_name",
+    "workflow_live_group_name",
     "WS_ERROR",
     "WS_READY",
     "WS_RUN_STARTED",

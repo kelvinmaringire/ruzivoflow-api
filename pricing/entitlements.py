@@ -12,6 +12,7 @@ from .models import Plan, STARTER_DISABLED_NODE_HTML_IDS
 _HTML_ID_ALIASES = {
     "saveCode": "save_code",
     "REST_API": "rest_api",
+    "Scheduler": "scheduler",
 }
 
 
@@ -115,6 +116,9 @@ def me_payload(user: AbstractBaseUser) -> dict:
         },
         "workflowSaveCode": {
             "disabled": node_disabled_for_user(user, "save_code"),
+        },
+        "workflowScheduler": {
+            "disabled": node_disabled_for_user(user, "scheduler"),
         },
         "max_workflows": plan.max_workflows if plan else 5,
         "disabled_node_html_ids": disabled_ids,

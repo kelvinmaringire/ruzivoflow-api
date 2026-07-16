@@ -16,9 +16,19 @@ def read_excel(form_data):
         document_id = form_data.get("file_id")
         original_doc = Document.objects.get(id=document_id)
 
-        # 2. Load CSV content into DataFrame
+        # 2. Load Excel content into DataFrame, honoring a requested sheet if valid
+        requested_sheet = form_data.get("sheet_name") or None
         with original_doc.file.open(mode='rb') as f:
-            df = pd.read_excel(f)
+            excel_file = pd.ExcelFile(f)
+            sheet_names = excel_file.sheet_names
+
+            if requested_sheet and requested_sheet in sheet_names:
+                resolved_sheet = requested_sheet
+            else:
+                # Default way: same sheet pandas picks with no sheet_name argument.
+                resolved_sheet = sheet_names[0]
+
+            df = pd.read_excel(excel_file, sheet_name=resolved_sheet)
             df = df.astype(str)
 
         # 3. Convert DataFrame to in-memory Parquet
@@ -71,7 +81,9 @@ def read_excel(form_data):
             },
             'parquet_file_id': parquet_doc.id,
             'parquet_file_url': parquet_doc.file.url,
-            'parquet_file_title': parquet_doc.title
+            'parquet_file_title': parquet_doc.title,
+            'sheet_names': sheet_names,
+            'sheet_name': resolved_sheet
         }
 
     except Document.DoesNotExist:

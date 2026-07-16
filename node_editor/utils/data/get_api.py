@@ -1,7 +1,9 @@
 import io
 import json
+import time
 
 import pandas as pd
+import requests
 from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from wagtail.models import Collection
@@ -11,6 +13,8 @@ from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
 )
+
+REQUEST_TIMEOUT_MS = 30_000
 
 
 def response_data_to_dataframe(response_data):
@@ -59,30 +63,115 @@ _response_data_to_dataframe = response_data_to_dataframe
 _persist_parquet = persist_node_parquet
 
 
+def _parse_response_body(response: requests.Response):
+    try:
+        return response.json()
+    except ValueError:
+        return response.text
+
+
+def _build_get_request_kwargs(form_data: dict) -> dict:
+    """Build a GET request from the same formData shape GetApi.vue saves."""
+    from node_editor.utils.miscellaneous.rest_api import (
+        _apply_auth,
+        _coerce_list,
+        _pairs_to_dict,
+        _validate_url,
+    )
+
+    url = _validate_url(form_data.get("url"))
+    from node_editor.utils.http_loopback import rewrite_loopback_url
+
+    url = rewrite_loopback_url(url)
+    headers = _pairs_to_dict(_coerce_list(form_data.get("headers")))
+    params = _pairs_to_dict(
+        form_data.get("queryParams") or form_data.get("query_params") or []
+    )
+    _apply_auth(form_data, headers, params)
+
+    return {
+        "method": "GET",
+        "url": url,
+        "headers": headers,
+        "params": params or None,
+        "timeout": REQUEST_TIMEOUT_MS / 1000,
+        "allow_redirects": True,
+    }
+
+
+def _execute_http_get(form_data: dict) -> dict:
+    kwargs = _build_get_request_kwargs(form_data)
+    method = kwargs.pop("method")
+    url = kwargs.pop("url")
+    start = time.perf_counter()
+    response = requests.request(method, url, **kwargs)
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    return {
+        "status": response.status_code,
+        "statusText": response.reason or "",
+        "headers": dict(response.headers),
+        "data": _parse_response_body(response),
+        "time": elapsed_ms,
+    }
+
+
+def _persist_response_snapshot(node_item: NodeItem, http_response: dict) -> None:
+    """Keep formData.response in sync so panel + next save see the live fetch."""
+    form_data = dict(node_item.formData or {})
+    form_data["response"] = http_response
+    form_data["node_item_id"] = node_item.id
+    node_item.formData = form_data
+    node_item.save(update_fields=["formData", "updated"])
+
+
 def get_api(form_data):
     """
-    Save the Get API node's response body as this node's parquet document so it
-    can feed downstream nodes like the other source nodes.
+    Persist Get API response body as this node's parquet for downstream nodes.
+
+    Manual Apply: Vue fetches in the browser and sends ``response`` in formData.
+    Workflow Run / Schedule: set ``execute_request=True`` to re-fetch server-side
+    from saved url/auth/headers/queryParams so scheduled runs get fresh rows.
     """
     try:
-        # 1. Resolve node and saved HTTP response
         node_item_id = form_data.get("node_item_id")
         if node_item_id is None:
             raise ValueError("node_item_id is required.")
 
-        response = form_data.get("response") or {}
-        if "data" not in response:
-            raise ValueError("No API response data found. Run the API request first.")
-
         node_item = NodeItem.objects.get(id=node_item_id)
 
-        # 2. Convert response body to DataFrame
-        df = response_data_to_dataframe(response.get("data"))
+        response = form_data.get("response") or {}
+        if isinstance(response, str):
+            try:
+                response = json.loads(response)
+            except json.JSONDecodeError:
+                response = {}
 
-        # 3. Persist Parquet document for downstream nodes
+        if form_data.get("execute_request"):
+            if not form_data.get("url") and not (node_item.formData or {}).get("url"):
+                raise ValueError("URL is required to execute Get API during a workflow run.")
+            # Prefer live form_data; fall back to persisted config on the node.
+            exec_form = dict(node_item.formData or {})
+            exec_form.update({k: v for k, v in form_data.items() if v is not None})
+            response = _execute_http_get(exec_form)
+            _persist_response_snapshot(node_item, response)
+        elif "data" not in response:
+            raise ValueError("No API response data found. Run the API request first.")
+
+        status = response.get("status")
+        if status == 0 or (isinstance(status, int) and status >= 400):
+            message = response.get("data") or response.get("statusText") or "Request failed"
+            return {
+                "pipeline_status": "error",
+                "status": status,
+                "statusText": response.get("statusText", ""),
+                "message": str(message),
+                "time": response.get("time"),
+                "error": f"Get API request failed ({status}): {message}",
+            }
+
+        df = response_data_to_dataframe(response.get("data"))
         parquet_doc = persist_node_parquet(node_item, df)
 
-        # 4. Return DataFrame preview and document info
         preview_max_rows = resolve_preview_max_rows(form_data)
         plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
 
@@ -106,7 +195,9 @@ def get_api(form_data):
         }
 
     except NodeItem.DoesNotExist:
-        raise ValueError(f"NodeItem with id {node_item_id} does not exist.")
+        raise ValueError(f"NodeItem with id {form_data.get('node_item_id')} does not exist.")
+    except requests.RequestException as exc:
+        raise RuntimeError(f"HTTP request failed: {exc}") from exc
     except json.JSONDecodeError:
         raise ValueError("The API response data is not valid JSON.")
     except ValueError:

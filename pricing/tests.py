@@ -29,6 +29,7 @@ class PlanSeedTests(TestCase):
         self.assertFalse(starter.ai_assistant_enabled)
         self.assertIn("python_code", starter.disabled_node_html_ids)
         self.assertIn("rest_api", starter.disabled_node_html_ids)
+        self.assertIn("scheduler", starter.disabled_node_html_ids)
         self.assertIsNone(pro.max_workflows)
         self.assertTrue(pro.ai_assistant_enabled)
         self.assertEqual(pro.disabled_node_html_ids, [])
@@ -58,8 +59,10 @@ class EntitlementTests(TestCase):
     def test_node_disabled_for_starter(self):
         self.assertTrue(node_disabled_for_user(self.user, "python_code"))
         self.assertTrue(node_disabled_for_user(self.user, "saveCode"))
+        self.assertTrue(node_disabled_for_user(self.user, "scheduler"))
         self.assertFalse(node_disabled_for_user(self.user, "read_csv"))
         self.assertFalse(node_disabled_for_user(self.pro_user, "python_code"))
+        self.assertFalse(node_disabled_for_user(self.pro_user, "scheduler"))
 
     def test_ai_assistant_gate(self):
         self.assertTrue(ai_assistant_disabled_for_user(self.user))
@@ -83,9 +86,12 @@ class EntitlementTests(TestCase):
         self.assertTrue(payload["workflowSaveCode"]["disabled"])
         self.assertIn("python_code", payload["disabled_node_html_ids"])
         self.assertIn("save_code", payload["disabled_node_html_ids"])
+        self.assertIn("scheduler", payload["disabled_node_html_ids"])
+        self.assertTrue(payload["workflowScheduler"]["disabled"])
 
         pro_payload = me_payload(self.pro_user)
         self.assertFalse(pro_payload["workflowSaveCode"]["disabled"])
+        self.assertFalse(pro_payload["workflowScheduler"]["disabled"])
 
 
 class PricingAPITests(TestCase):

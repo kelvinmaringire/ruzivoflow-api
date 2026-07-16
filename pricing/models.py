@@ -15,6 +15,7 @@ STARTER_DISABLED_NODE_HTML_IDS = [
     "rest_api",
     "fuzzy_join",
     "save_code",
+    "scheduler",
 ]
 
 

@@ -387,11 +387,16 @@ def _build_numeric_columns(df: pd.DataFrame) -> List[dict]:
     result = []
     for name in df.columns:
         series = df[name]
-        if not pd.api.types.is_numeric_dtype(series):
+        # Bool is numeric in pandas/numpy, but quantile/lerp uses subtract and fails.
+        if not pd.api.types.is_numeric_dtype(series) or pd.api.types.is_bool_dtype(
+            series
+        ):
             continue
         clean = series.dropna()
         if len(clean) == 0:
             continue
+        # Cast to float so nullable Int64 / edge dtypes don't blow up on percentiles.
+        clean = clean.astype("float64")
         pct = {
             "p5": _json_safe(clean.quantile(0.05)),
             "p25": _json_safe(clean.quantile(0.25)),

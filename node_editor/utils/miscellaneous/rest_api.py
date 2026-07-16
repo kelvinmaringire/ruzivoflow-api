@@ -272,8 +272,10 @@ def _apply_auth(form_data: dict, headers: dict[str, str], params: dict[str, str]
 
 
 def _build_request_kwargs(form_data: dict) -> dict[str, Any]:
+    from node_editor.utils.http_loopback import rewrite_loopback_url
+
     method = _normalize_method(form_data.get('method'))
-    url = _validate_url(form_data.get('url'))
+    url = rewrite_loopback_url(_validate_url(form_data.get('url')))
 
     headers = _pairs_to_dict(_coerce_list(form_data.get('headers')))
     params = _pairs_to_dict(_first_form_value(form_data, 'queryParams', 'query_params'))

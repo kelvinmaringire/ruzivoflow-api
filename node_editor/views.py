@@ -271,23 +271,55 @@ def _build_ws_url(request, run_id: int) -> str:
 
 class WorkflowAssistant(APIView):
     """
-    POST /node_editor/<workflow_id>/assistant/
-    Body: { "prompt": "...", "document_ids": [1, ...] }
+    GET/POST/DELETE /node_editor/<workflow_id>/assistant/
+
+    GET    — load the last saved prompt / attached file / result (or empty)
+    POST   — run the assistant (body: prompt, document_ids) and persist the
+             prompt + primary file_id + result onto the hidden ai_assistant NodeItem
+    DELETE — clear the stored prompt/file_id/result on the hidden NodeItem
+
+    Pro plan only (same gate as the AI prompt in the node library).
     """
 
     permission_classes = [IsAuthenticated]
 
+    def _owned_workflow(self, request, pk):
+        from pricing.entitlements import assert_ai_assistant_allowed
+
+        assert_ai_assistant_allowed(request.user)
+        workflow = get_workflow(pk)
+        if workflow.user_id != request.user.id:
+            return None
+        return workflow
+
+    def get(self, request, pk):
+        from node_editor.ai_assistant import get_workflow_ai_assistant_state
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = get_workflow_ai_assistant_state(workflow)
+        except Exception as exc:
+            logger.exception("Workflow ai_assistant GET failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
+
     def post(self, request, pk):
+        from node_editor.ai_assistant import persist_ai_assistant_run
         from node_editor.utils.miscellaneous.ai_assistant import (
             AssistantGeminiError,
             AssistantValidationError,
             run_assistant,
         )
-        from pricing.entitlements import assert_ai_assistant_allowed
 
-        assert_ai_assistant_allowed(request.user)
-
-        workflow = get_workflow(pk)
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
 
         prompt = request.data.get("prompt", "")
         raw_ids = request.data.get("document_ids") or []
@@ -311,6 +343,19 @@ class WorkflowAssistant(APIView):
         except AssistantGeminiError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
+        try:
+            ai_node_item_id = persist_ai_assistant_run(
+                workflow,
+                prompt=prompt,
+                file_id=document_ids[0] if document_ids else None,
+                result=result,
+            )
+        except ValueError:
+            logger.exception(
+                "Workflow ai_assistant persistence failed workflow_id=%s", pk
+            )
+            ai_node_item_id = None
+
         ctx = _request_context(request)
         node_items = NodeItemSerializer(
             result.pop("node_items"),
@@ -326,6 +371,7 @@ class WorkflowAssistant(APIView):
         payload = {
             **result,
             "workflow_id": workflow.id,
+            "node_item_id": ai_node_item_id,
             "node_items": node_items,
             "connections": connections,
         }
@@ -333,6 +379,23 @@ class WorkflowAssistant(APIView):
             status.HTTP_201_CREATED if node_items else status.HTTP_200_OK
         )
         return Response(payload, status=http_status)
+
+    def delete(self, request, pk):
+        from node_editor.ai_assistant import clear_workflow_ai_assistant
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = clear_workflow_ai_assistant(workflow)
+        except Exception as exc:
+            logger.exception("Workflow ai_assistant DELETE failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class PythonCodeGenerate(APIView):
@@ -378,6 +441,83 @@ class PythonCodeGenerate(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
         return Response({"code": code}, status=status.HTTP_200_OK)
+
+
+
+class WorkflowScheduler(APIView):
+    """
+    GET/POST/DELETE /node_editor/<workflow_id>/scheduler/
+
+    GET    — load stored schedule (or empty)
+    POST   — create or update schedule (body: enabled, schedule_type, …)
+    DELETE — clear schedule config on the hidden NodeItem
+
+    Pro plan only (same gate as the scheduler node / transport bar).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _owned_workflow(self, request, pk):
+        from pricing.entitlements import assert_node_allowed
+
+        assert_node_allowed(request.user, "scheduler")
+        workflow = get_workflow(pk)
+        if workflow.user_id != request.user.id:
+            return None
+        return workflow
+
+    def get(self, request, pk):
+        from node_editor.scheduler import get_workflow_scheduler_state
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = get_workflow_scheduler_state(workflow)
+        except Exception as exc:
+            logger.exception("Workflow scheduler GET failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
+
+    def post(self, request, pk):
+        from node_editor.scheduler import upsert_workflow_schedule
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = upsert_workflow_schedule(workflow, request.data)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            logger.exception("Workflow scheduler POST failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        from node_editor.scheduler import clear_workflow_schedule
+
+        workflow = self._owned_workflow(request, pk)
+        if workflow is None:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            payload = clear_workflow_schedule(workflow)
+        except Exception as exc:
+            logger.exception("Workflow scheduler DELETE failed workflow_id=%s", pk)
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class WorkflowSaveCode(APIView):
