@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 from django.db import transaction
@@ -40,6 +40,7 @@ PROMPT_MAX = 2000
 PREVIEW_ROWS = 10
 
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MAX_CORRECTION_ATTEMPTS = 2
 
 # Visible node-editor canvas for a 1440×900 viewport (~930×800 px workflow panel).
 CANVAS_WIDTH = 930
@@ -404,6 +405,130 @@ def _unique_html_id(base: str, used: set[str]) -> str:
     return candidate
 
 
+def _validate_edges(
+    raw_edges: List[Dict[str, Any]],
+    *,
+    resolve_ref: Callable[[str], Optional[str]],
+    resolve_type: Callable[[str], Optional[str]],
+    target_incoming: Dict[str, List[str]],
+) -> Tuple[List[Tuple[str, str, str, str]], List[Dict[str, str]]]:
+    """Shared connection-rule validation core, used both as a DB-free pre-flight
+    check (find_invalid_edges) and as materialize_graph's final gate before a
+    Connection row is created. resolve_ref maps an edge's raw from/to ref to a
+    resolved node id (or None if unresolvable — such edges are silently
+    skipped, matching historical behavior); resolve_type maps that resolved id
+    to a canonical node type for the rule lookup. target_incoming is mutated
+    in place as edges are accepted, so cardinality rules see prior edges too.
+
+    Returns (accepted, rejected): accepted is a list of
+    (source_ref, target_ref, source_id, target_id) for edges that passed;
+    rejected is [{"from", "to", "reason"}, ...] for edges that didn't.
+    """
+    accepted: List[Tuple[str, str, str, str]] = []
+    rejected: List[Dict[str, str]] = []
+
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            continue
+        source_ref = str(_pick(edge, "from", "source", "sourceId", default=""))
+        target_ref = str(_pick(edge, "to", "target", "targetId", default=""))
+        source_id = resolve_ref(source_ref)
+        target_id = resolve_ref(target_ref)
+        if not source_id or not target_id:
+            continue
+
+        existing_sources = target_incoming.get(target_id, [])
+        allowed, reason = evaluate_connection(
+            resolve_type(source_id),
+            resolve_type(target_id),
+            (resolve_type(s) for s in existing_sources),
+        )
+        if not allowed:
+            rejected.append({"from": source_ref, "to": target_ref, "reason": reason or ""})
+            continue
+
+        target_incoming.setdefault(target_id, []).append(source_id)
+        accepted.append((source_ref, target_ref, source_id, target_id))
+
+    return accepted, rejected
+
+
+def find_invalid_edges(spec: Dict[str, Any], snapshot: Dict[str, Any]) -> List[Dict[str, str]]:
+    """Pure pre-flight check: same rules as materialize_graph's edge gate, run
+    against Gemini's raw proposed spec with no DB writes. Used by run_assistant
+    to detect bad connections before anything is persisted, so it can ask
+    Gemini to self-correct instead of silently dropping them later."""
+    raw_nodes = spec.get("nodes") or []
+    raw_edges = spec.get("edges") or []
+    if not isinstance(raw_nodes, list):
+        raw_nodes = []
+    if not isinstance(raw_edges, list):
+        raw_edges = []
+
+    ref_to_type: Dict[str, str] = {}
+    for gnode in raw_nodes:
+        if not isinstance(gnode, dict):
+            continue
+        ref = str(_pick(gnode, "ref", "id", default=""))
+        node_html_id = str(_pick(gnode, "node_html_id", "original_id", "type", default=""))
+        if not ref or not node_html_id:
+            continue
+        template = resolve_node_template(node_html_id)
+        if template is not None:
+            ref_to_type[ref] = template.html_id
+
+    existing_types: Dict[str, str] = {}
+    for n in snapshot.get("nodes") or []:
+        html_id = n.get("html_id")
+        original_id = n.get("original_id")
+        if html_id and original_id:
+            existing_types[html_id] = original_id
+
+    def _resolve_ref(ref: str) -> Optional[str]:
+        ref = str(ref).strip()
+        if ref in ref_to_type or ref in existing_types:
+            return ref
+        return None
+
+    def _resolve_type(node_id: str) -> Optional[str]:
+        return ref_to_type.get(node_id) or existing_types.get(node_id)
+
+    target_incoming: Dict[str, List[str]] = {}
+    for e in snapshot.get("edges") or []:
+        target = e.get("targetId")
+        if target:
+            target_incoming.setdefault(target, []).append(e.get("sourceId"))
+
+    _, rejected = _validate_edges(
+        raw_edges,
+        resolve_ref=_resolve_ref,
+        resolve_type=_resolve_type,
+        target_incoming=target_incoming,
+    )
+    return rejected
+
+
+def _build_correction_prompt(
+    original_prompt: str,
+    prior_spec: Dict[str, Any],
+    invalid_edges: List[Dict[str, str]],
+) -> str:
+    errors = "\n".join(f'- {e["from"]} -> {e["to"]}: {e["reason"]}' for e in invalid_edges)
+    return (
+        f"{original_prompt}\n\n"
+        "Your previous JSON response proposed connections that violate the connection "
+        "rules and cannot be created:\n"
+        f"{errors}\n\n"
+        "Return a corrected, COMPLETE JSON graph (same schema as before) that fixes "
+        "these specific connections — remove the invalid wire, or restructure so each "
+        "target's inputs respect the rules (e.g. chain single-input nodes sequentially "
+        "instead of fanning multiple sources into one). Keep every other node and edge "
+        "from your previous response unchanged unless it also needs to shift to fix this.\n\n"
+        "Your previous response:\n"
+        f"{json.dumps(prior_spec, indent=2)}"
+    )
+
+
 def materialize_graph(
     workflow: Workflow,
     spec: Dict[str, Any],
@@ -514,38 +639,25 @@ def materialize_graph(
         for conn in Connection.objects.filter(workflow=workflow):
             target_incoming.setdefault(conn.targetId, []).append(conn.sourceId)
 
-        rejected_edges: List[Dict[str, str]] = []
-        for edge in raw_edges:
-            if not isinstance(edge, dict):
-                continue
-            source_ref = _pick(edge, "from", "source", "sourceId", default="")
-            target_ref = _pick(edge, "to", "target", "targetId", default="")
-            source_id = _resolve_endpoint(str(source_ref))
-            target_id = _resolve_endpoint(str(target_ref))
-            if not source_id or not target_id:
-                continue
-
-            existing_sources = target_incoming.get(target_id, [])
-            allowed, reason = evaluate_connection(
-                html_id_to_type.get(source_id),
-                html_id_to_type.get(target_id),
-                (html_id_to_type.get(s) for s in existing_sources),
-            )
-            if not allowed:
-                logger.warning(
-                    "Rejecting AI-proposed edge %s -> %s: %s", source_ref, target_ref, reason
-                )
-                rejected_edges.append({"from": str(source_ref), "to": str(target_ref), "reason": reason or ""})
-                continue
-
+        accepted, rejected_edges = _validate_edges(
+            raw_edges,
+            resolve_ref=_resolve_endpoint,
+            resolve_type=lambda node_id: html_id_to_type.get(node_id),
+            target_incoming=target_incoming,
+        )
+        for source_ref, target_ref, source_id, target_id in accepted:
             conn, created = Connection.objects.get_or_create(
                 workflow=workflow,
                 sourceId=source_id,
                 targetId=target_id,
             )
-            target_incoming.setdefault(target_id, []).append(source_id)
             if created or conn not in created_connections:
                 created_connections.append(conn)
+        for rejected in rejected_edges:
+            logger.warning(
+                "Rejecting AI-proposed edge %s -> %s: %s",
+                rejected["from"], rejected["to"], rejected["reason"],
+            )
 
     return created_items, created_connections, rejected_edges, incomplete_nodes
 
@@ -556,6 +668,7 @@ def apply_result(
     context: Dict[str, Any],
     *,
     prompt: str,
+    correction_attempts: int = 0,
 ) -> Dict[str, Any]:
     node_items: List[NodeItem] = []
     connections: List[Connection] = []
@@ -578,9 +691,11 @@ def apply_result(
     )
     if not summary and node_items:
         summary = f"Created {len(node_items)} nodes for your workflow."
-    if rejected_edges:
-        reasons = "; ".join(f"{e['from']}→{e['to']}: {e['reason']}" for e in rejected_edges)
-        message += f"\n\n**Note:** skipped {len(rejected_edges)} invalid connection(s) — {reasons}"
+    # run_assistant already gave Gemini a chance to self-correct any connection-rule
+    # violation before calling materialize_graph (see the correction loop there), so
+    # by this point a rejection means the correction attempts didn't fully resolve it.
+    # It's still never persisted (materialize_graph's own gate is the final backstop),
+    # but isn't worth a chat warning — full detail stays in gemini.edges_rejected.
     if incomplete_nodes:
         details = "; ".join(f"{n['name']} (missing {', '.join(n['missing'])})" for n in incomplete_nodes)
         message += f"\n\n**Note:** {len(incomplete_nodes)} node(s) still need configuration before they'll run — {details}"
@@ -599,7 +714,7 @@ def apply_result(
             "edges_added": len(connections),
             "edges_rejected": rejected_edges,
             "nodes_incomplete": incomplete_nodes,
-            "edges_rejected": rejected_edges,
+            "correction_attempts": correction_attempts,
         },
         "node_items": node_items,
         "connections": connections,
@@ -621,4 +736,21 @@ def run_assistant(
     context = build_context(workflow, user, document_ids=document_ids)
     system = build_prompt(context)
     gemini_out = _call_gemini(system, prompt)
-    return apply_result(workflow, gemini_out, context, prompt=prompt)
+
+    # Give Gemini a chance to fix its own connection-rule violations before anything
+    # is persisted, instead of just materializing a graph with silently-dropped
+    # edges. Re-validated against the same rules materialize_graph enforces, so a
+    # spec that passes here is guaranteed to keep every edge it proposed.
+    attempts = 0
+    invalid_edges = find_invalid_edges(gemini_out, context["snapshot"])
+    while invalid_edges and attempts < MAX_CORRECTION_ATTEMPTS:
+        attempts += 1
+        logger.info(
+            "AI assistant correction attempt %d/%d for workflow_id=%s: %s",
+            attempts, MAX_CORRECTION_ATTEMPTS, workflow.id, invalid_edges,
+        )
+        correction_prompt = _build_correction_prompt(prompt, gemini_out, invalid_edges)
+        gemini_out = _call_gemini(system, correction_prompt)
+        invalid_edges = find_invalid_edges(gemini_out, context["snapshot"])
+
+    return apply_result(workflow, gemini_out, context, prompt=prompt, correction_attempts=attempts)
