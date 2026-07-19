@@ -1,11 +1,25 @@
-from django.http import FileResponse
-from django.conf import settings
 import os
 
+from django.conf import settings
+from django.http import FileResponse, Http404
+
+WWW_ROOT = os.path.join(settings.BASE_DIR, 'www')
+
+
 def serve_spa(request, path=''):
-    """Serve Vue SPA index.html for all non-API routes"""
-    index_path = os.path.join(settings.BASE_DIR, 'www', 'index.html')
+    """
+    Serve the Vue SPA build. Static files that were copied into www/ (e.g.
+    sitemap.xml, from the frontend's public/ folder - see
+    ruzivoflow-web/scripts/generate-sitemap.js) are served as-is so search
+    engines get real XML instead of the SPA shell; anything else falls
+    back to index.html for client-side routing.
+    """
+    if path:
+        candidate = os.path.realpath(os.path.join(WWW_ROOT, path))
+        if candidate.startswith(os.path.realpath(WWW_ROOT) + os.sep) and os.path.isfile(candidate):
+            return FileResponse(open(candidate, 'rb'))
+
+    index_path = os.path.join(WWW_ROOT, 'index.html')
     if os.path.exists(index_path):
         return FileResponse(open(index_path, 'rb'), content_type='text/html')
-    from django.http import Http404
     raise Http404("SPA index.html not found")
