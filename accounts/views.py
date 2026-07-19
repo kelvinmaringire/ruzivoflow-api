@@ -1,13 +1,17 @@
+from urllib.parse import urlencode
+
 from django.contrib.auth.models import User
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.mail import send_mail
 from django.conf import settings
+from django.http import HttpResponseRedirect
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import ExtendedUser
 from .serializers import (
@@ -116,3 +120,22 @@ class PasswordResetConfirmView(APIView):
         user.set_password(new_password)
         user.save(update_fields=["password"])
         return Response({"detail": "Password reset successfully."})
+
+
+def social_jwt_redirect(request):
+    """
+    Landing point for django-allauth after a Google login/signup completes
+    (see FRONTEND_URL / SOCIALACCOUNT_PROVIDERS in settings). Allauth logs
+    the user into a Django session; the SPA only understands JWTs, so this
+    mints a token pair and hands it to the frontend via a URL fragment
+    (never sent to any server, unlike a query string) for the SPA to pick
+    up exactly like a normal username/password login.
+    """
+    frontend_url = settings.FRONTEND_URL.rstrip("/")
+
+    if not request.user.is_authenticated:
+        return HttpResponseRedirect(f"{frontend_url}/auth/login?error=google_auth_failed")
+
+    refresh = RefreshToken.for_user(request.user)
+    fragment = urlencode({"access": str(refresh.access_token), "refresh": str(refresh)})
+    return HttpResponseRedirect(f"{frontend_url}/auth/social/callback#{fragment}")

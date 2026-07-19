@@ -149,16 +149,6 @@ def _load_preprocessor_artifact(preprocessor_file_id: int) -> dict:
     return artifact
 
 
-def _node_response(node_item_id: int, workflow_id: int) -> dict:
-    try:
-        node = NodeItem.objects.get(id=node_item_id)
-    except NodeItem.DoesNotExist as e:
-        raise ValueError(f"NodeItem {node_item_id} does not exist.") from e
-    if node.workflow_id != workflow_id:
-        raise ValueError(f"NodeItem {node_item_id} is not in the same workflow.")
-    return node.response_data or {}
-
-
 def _node_original_id(node: NodeItem) -> str:
     return str(node.original_id or "").strip().lower()
 

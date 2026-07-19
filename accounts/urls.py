@@ -7,9 +7,8 @@ from .views import (
     ExtendedUserUpdate,
     ChangePasswordView,
     PasswordResetRequestView,
-    PasswordResetConfirmView
-
-
+    PasswordResetConfirmView,
+    social_jwt_redirect,
 )
 
 
@@ -21,6 +20,5 @@ urlpatterns = [
     path('change_password/', ChangePasswordView.as_view()),
     path('password_reset/', PasswordResetRequestView.as_view()),
     path('password_reset_confirm/', PasswordResetConfirmView.as_view()),
-
-
+    path('social/jwt-redirect/', social_jwt_redirect, name='social_jwt_redirect'),
     ]

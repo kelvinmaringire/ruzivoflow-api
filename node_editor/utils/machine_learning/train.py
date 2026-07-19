@@ -181,12 +181,6 @@ def _persist_model(node_item: NodeItem, model) -> Document:
     return Document.objects.create(title=title, file=content, collection=collection)
 
 
-def delete_train_artifacts(node_item: NodeItem) -> None:
-    """Delete saved train parquet and model documents for this node."""
-    Document.objects.filter(title=node_item.html_id).delete()
-    Document.objects.filter(title=_model_document_title(node_item)).delete()
-
-
 def _load_dataframe(parquet_file_id: int) -> pd.DataFrame:
     doc = Document.objects.get(id=parquet_file_id)
     with doc.file.open(mode="rb") as f:

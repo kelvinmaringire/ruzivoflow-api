@@ -29,14 +29,20 @@ def _resolve_file_stem(form_data, node_item):
     return node_item.html_id
 
 
-def _resolve_existing_document(node_item, collection, title):
+def _resolve_existing_document(node_item, collection):
+    """
+    Reuse this node's own previous export on re-apply, so repeated saves replace
+    the same document instead of piling up duplicates. Only ever matched by the
+    file_id this node itself recorded on a prior run — never by title alone.
+    Matching by title against the collection is unsafe: it can silently adopt
+    (and then overwrite) an unrelated pre-existing document, including a document
+    the user uploaded, just because its title happens to match the chosen file name.
+    """
     response = node_item.response_data or {}
     file_id = response.get('file_id')
     if file_id:
-        doc = Document.objects.filter(id=file_id, collection=collection).first()
-        if doc:
-            return doc
-    return Document.objects.filter(title=title, collection=collection).first()
+        return Document.objects.filter(id=file_id, collection=collection).first()
+    return None
 
 
 def _empty_init_response(message):
@@ -134,7 +140,7 @@ def save_file(form_data):
             file_content = ContentFile(buffer.read(), name=filename)
 
         collection = Collection.objects.get(id=DATA_DOCUMENTS_COLLECTION_ID)
-        existing_doc = _resolve_existing_document(node_item, collection, file_stem)
+        existing_doc = _resolve_existing_document(node_item, collection)
 
         if existing_doc:
             if existing_doc.title != file_stem:

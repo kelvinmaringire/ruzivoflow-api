@@ -13,7 +13,16 @@ from wagtail.models import Collection
 
 from node_editor.models import NodeItem, Workflow
 
-# Document id keys stored on a node that point at files this node produced.
+# Document id keys stored on a node that point at internal artifacts (parquet/model/
+# code-export files) this node produced and that are safe to auto-delete along with it.
+#
+# Deliberately EXCLUDES "file_id": that key is used both for a read node's uploaded
+# source document (formData, never scanned here) and for save_file's exported
+# document (response_data). Unlike parquet/model files, a save_file export lives in
+# the same user-facing Documents collection as uploads and may even be a reused/
+# overwritten copy of an uploaded document (see save_file._resolve_existing_document).
+# It must never be auto-deleted just because its node was removed from the canvas —
+# only an explicit delete from the Documents page should remove it.
 _OUTPUT_DOCUMENT_ID_KEYS = frozenset({
     "parquet_file_id",
     "test_parquet_file_id",
@@ -23,7 +32,6 @@ _OUTPUT_DOCUMENT_ID_KEYS = frozenset({
     "python_file_id",
     "notebook_file_id",
     "requirements_file_id",
-    "file_id",  # save_file export (not read-node upload — those live in formData)
 })
 
 # Title suffixes appended to node html_id for stored artifacts.
@@ -64,21 +72,23 @@ def _coerce_int(value: Any) -> Optional[int]:
 
 
 def artifact_titles_for_node(node_item: NodeItem) -> Set[str]:
-    """Document titles owned by this node (html_id + known suffixes + response titles)."""
+    """Document titles owned by this node (html_id + known suffixes + internal-artifact titles).
+
+    Deliberately excludes save_file's "file_title"/"file_name" (response_data) and
+    "file_name"/"filename" (formData) — those name a user-facing exported document
+    in the shared Documents collection, not an internal artifact, and this lookup
+    has no collection scoping (delete_documents_by_titles matches by title across
+    the whole Document table). Including them here previously meant a save_file
+    export — or, worse, an uploaded document it had reused via a title collision in
+    _resolve_existing_document — could be deleted just by deleting its node.
+    """
     base = node_item.html_id
     titles = {f"{base}{suffix}" for suffix in _ARTIFACT_TITLE_SUFFIXES}
     response = node_item.response_data if isinstance(node_item.response_data, dict) else {}
-    for key in ("file_title", "clusterer_file_title", "model_file_title", "parquet_file_title"):
+    for key in ("clusterer_file_title", "model_file_title", "parquet_file_title"):
         title = response.get(key)
         if title:
             titles.add(str(title))
-    file_name = response.get("file_name")
-    if file_name:
-        titles.add(str(file_name))
-    form_data = node_item.formData if isinstance(node_item.formData, dict) else {}
-    form_stem = form_data.get("file_name") or form_data.get("filename")
-    if form_stem:
-        titles.add(str(form_stem).strip())
     return {t for t in titles if t}
 
 

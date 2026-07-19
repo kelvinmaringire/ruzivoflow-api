@@ -17,12 +17,22 @@ DEFAULT_PRICING_PAGE = {
     ),
     "currency": "ZAR",
     "currencySymbol": "R",
-    "yearlyDiscountPercent": 33,
+    # yearlyDiscountPercent is not set here — PricingPage.save() derives it from the
+    # highlighted plan's monthly vs. yearly price (see DEFAULT_PLAN_CARDS below).
     "comparisonNote": (
         "Starter includes up to 5 workflows plus all data manipulation, visualization, and ML nodes. "
         "Pro adds unlimited workflows, Miscellaneous nodes (Python, Rest API, Fuzzy Join, Save Code, Scheduler), "
         "and the AI assistant for creating nodes. Enterprise includes both plus deployment and support controls."
     ),
+    "faqsTitle": "Frequently asked questions",
+    "bottomCtaTitle": "Ready to build a workflow?",
+    "bottomCtaText": (
+        "Open the node editor, connect Read → Transform → Chart → Export, "
+        "and ship results without writing boilerplate."
+    ),
+    # heroImage is intentionally omitted: it's a Wagtail Image FK, not a plain value,
+    # so there's no file to seed from a migration. Upload it once via the page chooser
+    # in Wagtail admin — the frontend falls back to its bundled illustration until then.
 }
 
 

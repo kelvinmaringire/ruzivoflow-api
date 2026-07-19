@@ -45,6 +45,24 @@ class PlanSeedTests(TestCase):
         self.assertEqual(page.pageTitle, "Pricing")
         self.assertGreaterEqual(len(page.plans), 3)
         self.assertGreaterEqual(len(page.faqs), 1)
+        self.assertEqual(page.faqsTitle, "Frequently asked questions")
+        self.assertEqual(page.bottomCtaTitle, "Ready to build a workflow?")
+
+    def test_yearly_discount_percent_is_derived_from_highlighted_plan(self):
+        page = PricingPage.objects.filter(slug="pricing").first()
+        pro_plan = next(
+            item.value for item in page.plans if item.value.get("id") == "pro"
+        )
+        expected = round(
+            (1 - pro_plan["price"]["yearly"] / pro_plan["price"]["monthly"]) * 100
+        )
+        self.assertEqual(page.yearlyDiscountPercent, expected)
+
+        # Manually setting it should be overwritten by the next save().
+        page.yearlyDiscountPercent = 999
+        page.save()
+        page.refresh_from_db()
+        self.assertEqual(page.yearlyDiscountPercent, expected)
 
 
 class EntitlementTests(TestCase):

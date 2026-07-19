@@ -35,7 +35,7 @@ INSTALLED_APPS = [
     "node_editor",
     "blog",
     "pricing",
-    
+
     "wagtail.contrib.forms",
     "wagtail.contrib.redirects",
     "wagtail.embeds",
@@ -48,7 +48,7 @@ INSTALLED_APPS = [
     "wagtail.admin",
     "wagtail",
     'wagtail.api.v2',
-    
+
     "modelcluster",
     "taggit",
     "django_filters",
@@ -58,22 +58,22 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    
+    "django.contrib.sites",
+
     "wagtail_modeladmin",
     "rest_framework",
     "rest_framework_simplejwt",
     "corsheaders",
+
+    "allauth",
+    "allauth.account",
+    "allauth.socialaccount",
+    "allauth.socialaccount.providers.google",
 ]
 
 ############### New Settings ################
-"""
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:9000",
-    "http://127.0.0.1:9000",
-    "https://databet.co.za",
-    "https://www.databet.co.za",
-]
-"""
+
+SITE_ID = 1
 
 CORS_ALLOW_ALL_ORIGINS = True
 
@@ -97,9 +97,53 @@ REST_FRAMEWORK = {
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(days=1),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
-    "SIGNING_KEY": os.getenv("DJANGO_SECRET_KEY"),  
+    "SIGNING_KEY": os.getenv("DJANGO_SECRET_KEY"),
 }
 
+
+############### Google social login (django-allauth) ################
+
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    "allauth.account.auth_backends.AuthenticationBackend",
+]
+
+# The SPA (Quasar) lives on a different origin in dev than the API. After
+# allauth finishes the Google OAuth dance server-side, the bridge view in
+# accounts/views.py redirects back here with a JWT pair so the SPA can log
+# itself in exactly like it does for username/password (see auth-store.js).
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:9000")
+
+# Redirects Google sign-ins that collide with an existing password account
+# back to the frontend with a clear message instead of allauth's own
+# generic "complete signup" form (see accounts/adapters.py).
+SOCIALACCOUNT_ADAPTER = "accounts.adapters.SocialAccountAdapter"
+
+# Provider app config lives in settings (not the DB "Social Application"
+# admin screen), so a fresh docker deploy works without a manual admin step.
+SOCIALACCOUNT_PROVIDERS = {
+    "google": {
+        "APPS": [
+            {
+                "client_id": os.getenv("Client_ID"),
+                "secret": os.getenv("Client_secret"),
+                "key": "",
+            },
+        ],
+        "SCOPE": ["profile", "email"],
+        "AUTH_PARAMS": {"access_type": "online"},
+        "OAUTH_PKCE_ENABLED": True,
+    }
+}
+
+# Skip allauth's intermediate "continue?" confirmation page so clicking
+# "Continue with Google" goes straight to Google's consent screen.
+SOCIALACCOUNT_LOGIN_ON_GET = True
+SOCIALACCOUNT_AUTO_SIGNUP = True
+# Google already verifies the email address; don't make allauth re-verify it.
+ACCOUNT_EMAIL_VERIFICATION = "none"
+
+############### End Google social login ################
 
 
 ############### End New Settings ################
@@ -112,6 +156,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "allauth.account.middleware.AccountMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "wagtail.contrib.redirects.middleware.RedirectMiddleware",

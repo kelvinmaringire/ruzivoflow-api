@@ -5,7 +5,6 @@ from django.views.static import serve
 import os  # Add this import
 
 from wagtail.admin import urls as wagtailadmin_urls
-from wagtail import urls as wagtail_urls
 from wagtail.documents import urls as wagtaildocs_urls
 
 from rest_framework_simplejwt.views import (
@@ -21,18 +20,22 @@ urlpatterns = [
     path('api/v2/', api_router.urls),
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
-    
+
+    # django-allauth: provides /accounts/google/login/ and
+    # /accounts/google/login/callback/ (Google OAuth redirect URIs).
+    path("accounts/", include("allauth.urls")),
+
     # Admin routes
     path("django-admin/", admin.site.urls),
     path("admin/", include(wagtailadmin_urls)),
     path("documents/", include(wagtaildocs_urls)),
     
     # Other app routes
-    path('accounts/', include('accounts.urls')),
-    path('content_api/', include('content_api.urls')),
-    path('node_editor/', include('node_editor.urls')),
-    path('blog/', include('blog.urls')),
-    path('pricing/', include('pricing.urls')),
+    path('api/accounts/', include('accounts.urls')),
+    path('api/content_api/', include('content_api.urls')),
+    path('api/node_editor/', include('node_editor.urls')),
+    path('api/blog/', include('blog.urls')),
+    path('api/pricing/', include('pricing.urls')),
     
     # Serve static assets from www/assets at /assets/
     path('assets/<path:path>', serve, {

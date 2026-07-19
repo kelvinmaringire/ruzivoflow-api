@@ -4,9 +4,10 @@ from django.db import models
 from wagtail.admin.panels import FieldPanel, MultiFieldPanel
 from wagtail.api import APIField
 from wagtail.fields import StreamField
+from wagtail.images.models import Image
 from wagtail.models import Page
 
-from .stream_serializers import FaqsField, PlanCardsField
+from .stream_serializers import FaqsField, HeroImageField, PlanCardsField
 from .streams import FaqBlock, PlanCardBlock
 
 
@@ -65,10 +66,33 @@ class PricingPage(Page):
     pageTitle = models.CharField(max_length=120, default="Pricing")
     pageTagline = models.CharField(max_length=200, blank=True, default="")
     pageSubtitle = models.TextField(blank=True, default="")
+    heroImage = models.ForeignKey(
+        Image,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Illustration shown beside the hero copy.",
+    )
     currency = models.CharField(max_length=8, default="ZAR")
     currencySymbol = models.CharField(max_length=8, default="R")
-    yearlyDiscountPercent = models.PositiveIntegerField(default=33)
+    yearlyDiscountPercent = models.PositiveIntegerField(
+        default=33,
+        help_text=(
+            "Auto-calculated on save from the highlighted plan's monthly vs. "
+            "yearly price — not directly editable."
+        ),
+    )
     comparisonNote = models.TextField(blank=True, default="")
+    faqsTitle = models.CharField(max_length=120, blank=True, default="Frequently asked questions")
+    bottomCtaTitle = models.CharField(max_length=120, blank=True, default="Ready to build a workflow?")
+    bottomCtaText = models.TextField(
+        blank=True,
+        default=(
+            "Open the node editor, connect Read → Transform → Chart → Export, "
+            "and ship results without writing boilerplate."
+        ),
+    )
 
     plans = StreamField(
         [("plan", PlanCardBlock())],
@@ -91,9 +115,10 @@ class PricingPage(Page):
                 FieldPanel("pageTitle"),
                 FieldPanel("pageTagline"),
                 FieldPanel("pageSubtitle"),
+                FieldPanel("heroImage"),
                 FieldPanel("currency"),
                 FieldPanel("currencySymbol"),
-                FieldPanel("yearlyDiscountPercent"),
+                FieldPanel("yearlyDiscountPercent", read_only=True),
                 FieldPanel("comparisonNote"),
             ],
             heading="Page chrome",
@@ -106,10 +131,16 @@ class PricingPage(Page):
             icon="group",
         ),
         MultiFieldPanel(
-            [FieldPanel("faqs")],
+            [FieldPanel("faqsTitle"), FieldPanel("faqs")],
             heading="FAQs",
             classname="collapsed",
             icon="help",
+        ),
+        MultiFieldPanel(
+            [FieldPanel("bottomCtaTitle"), FieldPanel("bottomCtaText")],
+            heading="Bottom CTA",
+            classname="collapsed",
+            icon="link",
         ),
     ]
 
@@ -117,13 +148,46 @@ class PricingPage(Page):
         APIField("pageTitle"),
         APIField("pageTagline"),
         APIField("pageSubtitle"),
+        APIField("heroImage", serializer=HeroImageField()),
         APIField("currency"),
         APIField("currencySymbol"),
         APIField("yearlyDiscountPercent"),
         APIField("comparisonNote"),
         APIField("plans", serializer=PlanCardsField()),
+        APIField("faqsTitle"),
         APIField("faqs", serializer=FaqsField()),
+        APIField("bottomCtaTitle"),
+        APIField("bottomCtaText"),
     ]
 
     class Meta:
         verbose_name = "Pricing page"
+
+    def _compute_yearly_discount_percent(self):
+        """Derive the yearly-billing discount from the highlighted plan's pricing."""
+        candidates = []
+        for item in self.plans or []:
+            block = getattr(item, "value", None)
+            if not isinstance(block, dict):
+                continue
+            price = block.get("price") or {}
+            monthly = price.get("monthly")
+            yearly = price.get("yearly")
+            if (
+                isinstance(monthly, (int, float)) and not isinstance(monthly, bool)
+                and monthly > 0
+                and isinstance(yearly, (int, float)) and not isinstance(yearly, bool)
+                and yearly >= 0
+            ):
+                candidates.append((bool(block.get("highlighted")), monthly, yearly))
+
+        if not candidates:
+            return self.yearlyDiscountPercent
+
+        candidates.sort(key=lambda c: not c[0])
+        _, monthly, yearly = candidates[0]
+        return round((1 - (yearly / monthly)) * 100)
+
+    def save(self, *args, **kwargs):
+        self.yearlyDiscountPercent = self._compute_yearly_discount_percent()
+        super().save(*args, **kwargs)

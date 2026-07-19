@@ -2,16 +2,6 @@ from os.path import basename, splitext
 from rest_framework.serializers import Field
 
 
-class ImageSerializedField(Field):
-    def to_representation(self, value):
-        request = self.context.get("request")
-        filename, _extension = splitext(value.file.name)
-        return {
-            "image": request.build_absolute_uri(value.file.url) if request else value.file.url,
-            "name": basename(filename),
-        }
-
-
 class HeroBlockField(Field):
     def to_representation(self, value):
         request = self.context.get("request")

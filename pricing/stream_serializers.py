@@ -68,6 +68,18 @@ class PlanCardsField(Field):
         return data
 
 
+class HeroImageField(Field):
+    def to_representation(self, image):
+        if not image:
+            return None
+        request = self.context.get("request")
+        url = image.file.url
+        return {
+            "image": request.build_absolute_uri(url) if request else url,
+            "name": image.title,
+        }
+
+
 class FaqsField(Field):
     def to_representation(self, value):
         data = []
