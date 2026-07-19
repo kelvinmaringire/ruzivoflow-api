@@ -10,7 +10,7 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Deploy on VPS (build & run via Docker Compose)
         uses: appleboy/ssh-action@v1.0.3
