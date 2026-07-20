@@ -31,35 +31,41 @@
     <priority>0.3</priority>
   </url>
   <url>
+    <loc>https://ruzivoflow.com/blog/post/the-missing-data-layer-for-ai-agents-why-clean-structured-information-matters</loc>
+    <lastmod>2026-07-19</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.6</priority>
+  </url>
+  <url>
     <loc>https://ruzivoflow.com/blog/post/the-reality-of-vibe-coding-speed-vs-ownership-in-the-age-of-ai-generated-software</loc>
-    <lastmod>2026-05-21</lastmod>
+    <lastmod>2026-07-19</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://ruzivoflow.com/blog/post/the-9-things-every-business-owner-ought-to-know-about-websites-in-2026-before-wasting-money-on-a-template</loc>
-    <lastmod>2026-05-07</lastmod>
+    <lastmod>2026-07-19</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
     <loc>https://ruzivoflow.com/blog/post/how-to-talk-to-ai-mastering-prompt-engineering-for-smarter-results</loc>
-    <lastmod>2026-05-04</lastmod>
+    <lastmod>2026-07-19</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>
   <url>
-    <loc>https://ruzivoflow.com/blog/category/data-analytics-ai</loc>
+    <loc>https://ruzivoflow.com/blog/category/ai-insights</loc>
     <changefreq>weekly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
-    <loc>https://ruzivoflow.com/blog/category/devops-cloud-computing</loc>
+    <loc>https://ruzivoflow.com/blog/category/data-insights</loc>
     <changefreq>weekly</changefreq>
     <priority>0.5</priority>
   </url>
   <url>
-    <loc>https://ruzivoflow.com/blog/category/software-development</loc>
+    <loc>https://ruzivoflow.com/blog/category/ruzivoflow</loc>
     <changefreq>weekly</changefreq>
     <priority>0.5</priority>
   </url>

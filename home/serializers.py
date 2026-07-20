@@ -44,3 +44,94 @@ class LegalBlockField(Field):
             })
 
         return data
+
+
+class AudiencesField(Field):
+    def to_representation(self, value):
+        data = []
+
+        for item in value:
+            block = item.value
+            data.append({
+                "icon": block.get("icon"),
+                "title": block.get("title"),
+                "description": block.get("description"),
+            })
+
+        return data
+
+
+class CapabilitiesField(Field):
+    def to_representation(self, value):
+        data = []
+
+        for item in value:
+            block = item.value
+            data.append({
+                "icon": block.get("icon"),
+                "title": block.get("title"),
+                "description": block.get("description"),
+            })
+
+        return data
+
+
+class HowItWorksField(Field):
+    def to_representation(self, value):
+        data = []
+
+        for item in value:
+            block = item.value
+            data.append({
+                "icon": block.get("icon"),
+                "title": block.get("title"),
+                "description": block.get("description"),
+            })
+
+        return data
+
+
+class PopularNodesField(Field):
+    def to_representation(self, value):
+        data = []
+
+        for item in value:
+            block = item.value
+            data.append({
+                "icon": block.get("icon"),
+                "title": block.get("title"),
+                "category": block.get("category"),
+            })
+
+        return data
+
+
+class ShowcaseField(Field):
+    def to_representation(self, value):
+        for item in value:
+            block = item.value
+            return {
+                "eyebrow": block.get("eyebrow") or "",
+                "title": block.get("title"),
+                "description": block.get("description"),
+                "bullets": list(block.get("bullets") or []),
+            }
+
+        return None
+
+
+class CtaField(Field):
+    def to_representation(self, value):
+        for item in value:
+            block = item.value
+            return {
+                "eyebrow": block.get("eyebrow") or "",
+                "title": block.get("title"),
+                "description": block.get("description"),
+                "primaryLabel": block.get("primaryLabel"),
+                "primaryHref": block.get("primaryHref"),
+                "secondaryLabel": block.get("secondaryLabel") or "",
+                "secondaryHref": block.get("secondaryHref") or "",
+            }
+
+        return None

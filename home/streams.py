@@ -48,3 +48,68 @@ class LegalBlock(blocks.StructBlock):
     class Meta:
         icon = "doc-full"
         label = "Legal"
+
+
+class AudienceBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=True, help_text="Material Symbols icon name, e.g. code.")
+    title = blocks.CharBlock(max_length=100, required=True)
+    description = blocks.TextBlock(required=True)
+
+    class Meta:
+        icon = "group"
+        label = "Audience"
+
+
+class CapabilityBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=True, help_text="Material Symbols icon name, e.g. cloud_download.")
+    title = blocks.CharBlock(max_length=100, required=True)
+    description = blocks.TextBlock(required=True)
+
+    class Meta:
+        icon = "cogs"
+        label = "Capability"
+
+
+class HowItWorksStepBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=True, help_text="Material Symbols icon name, e.g. file_upload.")
+    title = blocks.CharBlock(max_length=100, required=True)
+    description = blocks.TextBlock(required=True)
+
+    class Meta:
+        icon = "order"
+        label = "Step"
+
+
+class PopularNodeBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=True, help_text="Material Symbols icon name, e.g. description.")
+    title = blocks.CharBlock(max_length=100, required=True)
+    category = blocks.CharBlock(max_length=100, required=True)
+
+    class Meta:
+        icon = "thumbtack"
+        label = "Node"
+
+
+class ShowcaseBlock(blocks.StructBlock):
+    eyebrow = blocks.CharBlock(max_length=100, required=False)
+    title = blocks.CharBlock(max_length=150, required=True)
+    description = blocks.TextBlock(required=True)
+    bullets = blocks.ListBlock(blocks.CharBlock(max_length=200), default=[])
+
+    class Meta:
+        icon = "image"
+        label = "Showcase"
+
+
+class CtaBlock(blocks.StructBlock):
+    eyebrow = blocks.CharBlock(max_length=100, required=False)
+    title = blocks.CharBlock(max_length=150, required=True)
+    description = blocks.TextBlock(required=True)
+    primaryLabel = blocks.CharBlock(max_length=100, required=True)
+    primaryHref = blocks.CharBlock(required=True)
+    secondaryLabel = blocks.CharBlock(max_length=100, required=False)
+    secondaryHref = blocks.CharBlock(required=False)
+
+    class Meta:
+        icon = "link"
+        label = "CTA"
