@@ -33,3 +33,20 @@ def create_user_profile(sender, instance, created, **kwargs):
     from pricing.entitlements import get_default_plan
 
     ExtendedUser.objects.create(user=instance, plan=get_default_plan())
+
+
+@receiver(post_save, sender=ExtendedUser)
+def sync_subscription_plan(sender, instance, created, **kwargs):
+    """Keep pricing.Subscription.plan in step with manual admin edits to profile.plan.
+
+    activate_subscription() (pricing/services.py) is the payment-driven path and
+    writes both rows already; this covers the reverse direction for admin overrides.
+    """
+    if created or instance.plan is None:
+        return
+    from pricing.models import Subscription
+
+    Subscription.objects.update_or_create(
+        user=instance.user,
+        defaults={"plan": instance.plan},
+    )

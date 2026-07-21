@@ -85,7 +85,7 @@ class PostListSerializer(serializers.ModelSerializer):
         model = Post
         fields = [
             'id', 'title', 'slug', 'author', 'category', 'tags',
-            'featured_image_url', 'excerpt', 'status', 'views',
+            'featured_image_url', 'content', 'status', 'views',
             'created_at', 'updated_at', 'published_at'
         ]
 

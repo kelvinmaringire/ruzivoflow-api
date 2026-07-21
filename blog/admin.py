@@ -6,7 +6,7 @@ from .models import Post
 class PostAdmin(admin.ModelAdmin):
     list_display = ['title', 'get_author_full_name', 'category', 'status', 'views', 'created_at', 'published_at']
     list_filter = ['status', 'category', 'tags', 'created_at']
-    search_fields = ['title', 'content', 'excerpt', 'author__username', 'author__first_name', 'author__last_name']
+    search_fields = ['title', 'content', 'author__username', 'author__first_name', 'author__last_name']
     prepopulated_fields = {'slug': ('title',)}
     filter_horizontal = ['tags']
     readonly_fields = ['views', 'created_at', 'updated_at', 'published_at']
@@ -20,7 +20,10 @@ class PostAdmin(admin.ModelAdmin):
             'fields': ('title', 'slug', 'author', 'category', 'tags')
         }),
         ('Content', {
-            'fields': ('featured_image', 'excerpt', 'content')
+            'fields': ('featured_image', 'content')
+        }),
+        ('SEO', {
+            'fields': ('meta_description', 'meta_keywords')
         }),
         ('Status & Metadata', {
             'fields': ('status', 'views', 'created_at', 'updated_at', 'published_at')

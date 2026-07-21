@@ -5,7 +5,7 @@ from django.utils.text import slugify
 
 from wagtail.images.models import Image
 from wagtail.fields import RichTextField
-from wagtail.admin.panels import FieldPanel
+from wagtail.admin.panels import FieldPanel, MultiFieldPanel
 
 
 FULL_RICH_TEXT_FEATURES = [
@@ -109,8 +109,17 @@ class Post(models.Model):
         on_delete=models.SET_NULL,
         related_name="blog_posts",
     )
-    excerpt = RichTextField(max_length=500, blank=True, null=True, features=FULL_RICH_TEXT_FEATURES)
     content = RichTextField(features=FULL_RICH_TEXT_FEATURES)
+    meta_description = models.CharField(
+        max_length=160,
+        blank=True,
+        help_text="SEO meta description. Falls back to an excerpt of the content if left blank.",
+    )
+    meta_keywords = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Comma-separated SEO keywords. Falls back to the category/tags if left blank.",
+    )
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default='draft')
     views = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -153,7 +162,13 @@ class Post(models.Model):
         FieldPanel("category"),
         FieldPanel("tags"),
         FieldPanel("featured_image"),
-        FieldPanel("excerpt"),
         FieldPanel("content"),
+        MultiFieldPanel(
+            [
+                FieldPanel("meta_description"),
+                FieldPanel("meta_keywords"),
+            ],
+            heading="SEO",
+        ),
         FieldPanel("status"),
     ]

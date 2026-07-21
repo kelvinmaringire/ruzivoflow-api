@@ -1,8 +1,10 @@
+from django.contrib.auth.models import User
 from django.core.exceptions import ValidationError
 from django.db import models
 
 from wagtail.admin.panels import FieldPanel, MultiFieldPanel
 from wagtail.api import APIField
+from wagtail.contrib.settings.models import BaseGenericSetting, register_setting
 from wagtail.fields import StreamField
 from wagtail.images.models import Image
 from wagtail.models import Page
@@ -40,6 +42,19 @@ class Plan(models.Model):
         blank=True,
         help_text='Node catalog html_id values gated for this plan, e.g. ["python_code"].',
     )
+    currency = models.CharField(
+        max_length=3,
+        default="ZAR",
+        help_text="ISO 4217 currency code used when charging for this plan.",
+    )
+    price_monthly_cents = models.PositiveIntegerField(
+        default=0,
+        help_text="Price in minor units (cents) for monthly billing. 0 = free.",
+    )
+    price_yearly_cents = models.PositiveIntegerField(
+        default=0,
+        help_text="Price in minor units (cents) charged once per year. 0 = free.",
+    )
 
     class Meta:
         ordering = ["id"]
@@ -60,6 +75,9 @@ class Plan(models.Model):
         if self.is_default:
             Plan.objects.filter(is_default=True).exclude(pk=self.pk).update(is_default=False)
         super().save(*args, **kwargs)
+
+    def price_cents_for_cycle(self, cycle: str) -> int:
+        return self.price_yearly_cents if cycle == "yearly" else self.price_monthly_cents
 
 
 class PricingPage(Page):
@@ -191,3 +209,169 @@ class PricingPage(Page):
     def save(self, *args, **kwargs):
         self.yearlyDiscountPercent = self._compute_yearly_discount_percent()
         super().save(*args, **kwargs)
+
+
+class Subscription(models.Model):
+    """Current billing state for a user — one row per user, updated in place."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Active"
+        PAST_DUE = "past_due", "Past due"
+        EXPIRED = "expired", "Expired"
+
+    class Cycle(models.TextChoices):
+        MONTHLY = "monthly", "Monthly"
+        YEARLY = "yearly", "Yearly"
+
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="subscription")
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="subscriptions")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+    billing_cycle = models.CharField(max_length=8, choices=Cycle.choices, default=Cycle.MONTHLY)
+    gateway = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text='Gateway slug that funds the current period, e.g. "paystack". Blank for free plans.',
+    )
+    current_period_start = models.DateTimeField(null=True, blank=True)
+    current_period_end = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Null means the subscription never expires (e.g. free Starter).",
+    )
+    auto_renew = models.BooleanField(
+        default=False,
+        help_text="Only meaningful for automatic gateways (Paystack) — user opted in at checkout.",
+    )
+    gateway_customer_code = models.CharField(max_length=64, blank=True, default="")
+    gateway_authorization_code = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="Paystack authorization code reused for auto-renewal charges.",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.user} — {self.plan} ({self.status})"
+
+
+class PaymentTransaction(models.Model):
+    """Append-only payment ledger — also serves as the user's invoice history."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        AWAITING_VERIFICATION = "awaiting_verification", "Awaiting verification"
+        SUCCESS = "success", "Success"
+        FAILED = "failed", "Failed"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="payment_transactions")
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="+")
+    billing_cycle = models.CharField(max_length=8, choices=Subscription.Cycle.choices)
+    gateway = models.CharField(max_length=32, help_text='"paystack", "bank_transfer", or "cash".')
+    reference = models.CharField(max_length=100, unique=True)
+    amount_cents = models.PositiveIntegerField()
+    currency = models.CharField(max_length=3, default="ZAR")
+    status = models.CharField(max_length=24, choices=Status.choices, default=Status.PENDING)
+    auto_renew_opt_in = models.BooleanField(default=False)
+    raw_gateway_payload = models.JSONField(default=dict, blank=True)
+    proof_of_payment = models.FileField(
+        upload_to="pricing/proof_of_payment/%Y/%m/",
+        null=True,
+        blank=True,
+        help_text="Uploaded by the user for bank transfer / cash payments awaiting verification.",
+    )
+    verified_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="verified_transactions",
+    )
+    verified_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.reference} ({self.gateway}, {self.status})"
+
+
+class UsageRecord(models.Model):
+    """One row per LLM call, capturing token consumption for the Usage dashboard page."""
+
+    class Kind(models.TextChoices):
+        AI_ASSISTANT = "ai_assistant", "AI assistant"
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="usage_records")
+    workflow = models.ForeignKey(
+        "node_editor.Workflow",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    kind = models.CharField(max_length=32, choices=Kind.choices, default=Kind.AI_ASSISTANT)
+    prompt_tokens = models.PositiveIntegerField(default=0)
+    completion_tokens = models.PositiveIntegerField(default=0)
+    total_tokens = models.PositiveIntegerField(default=0)
+    model_name = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "created_at"])]
+
+    def __str__(self):
+        return f"{self.user} — {self.total_tokens} tokens ({self.kind})"
+
+
+@register_setting(icon="cog")
+class PaymentSettings(BaseGenericSetting):
+    """Site-wide, admin-togglable payment method configuration."""
+
+    class Meta:
+        verbose_name = "Payment settings"
+
+    paystack_enabled = models.BooleanField(default=True)
+    bank_transfer_enabled = models.BooleanField(default=True)
+    cash_enabled = models.BooleanField(
+        default=False,
+        help_text="Cash is manually validated for users without bank access — leave off unless needed.",
+    )
+
+    bank_name = models.CharField(max_length=100, default="Bank Zero")
+    bank_branch_code = models.CharField(max_length=20, default="435000")
+    bank_account_number = models.CharField(max_length=34, default="70052879388")
+    bank_account_reference_note = models.CharField(
+        max_length=255,
+        default="Use your account email or username as the payment reference.",
+    )
+    cash_instructions = models.TextField(
+        blank=True,
+        default="Contact support to arrange a cash payment.",
+    )
+
+    panels = [
+        MultiFieldPanel(
+            [
+                FieldPanel("paystack_enabled"),
+                FieldPanel("bank_transfer_enabled"),
+                FieldPanel("cash_enabled"),
+            ],
+            heading="Enabled payment methods",
+        ),
+        MultiFieldPanel(
+            [
+                FieldPanel("bank_name"),
+                FieldPanel("bank_branch_code"),
+                FieldPanel("bank_account_number"),
+                FieldPanel("bank_account_reference_note"),
+            ],
+            heading="Bank transfer details (South Africa)",
+        ),
+        FieldPanel("cash_instructions"),
+    ]

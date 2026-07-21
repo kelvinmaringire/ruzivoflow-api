@@ -343,6 +343,20 @@ class WorkflowAssistant(APIView):
         except AssistantGeminiError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
+        usage = result.pop("_usage", None)
+        if usage and usage.get("total_tokens"):
+            from pricing.models import UsageRecord
+
+            UsageRecord.objects.create(
+                user=request.user,
+                workflow=workflow,
+                kind=UsageRecord.Kind.AI_ASSISTANT,
+                prompt_tokens=usage.get("prompt_tokens", 0),
+                completion_tokens=usage.get("completion_tokens", 0),
+                total_tokens=usage.get("total_tokens", 0),
+                model_name=usage.get("model_name", ""),
+            )
+
         try:
             ai_node_item_id = persist_ai_assistant_run(
                 workflow,

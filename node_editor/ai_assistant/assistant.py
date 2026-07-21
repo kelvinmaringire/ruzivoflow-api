@@ -290,7 +290,9 @@ def _extract_json(text: str) -> Dict[str, Any]:
     return data
 
 
-def _call_gemini(system: str, user_prompt: str) -> Dict[str, Any]:
+def _call_gemini(
+    system: str, user_prompt: str, *, usage_sink: Optional[List[Dict[str, Any]]] = None
+) -> Dict[str, Any]:
     api_key = os.getenv("GEMINI_API_KEY")
     if not api_key:
         raise AssistantGeminiError("GEMINI_API_KEY is not configured on the server.")
@@ -316,6 +318,17 @@ def _call_gemini(system: str, user_prompt: str) -> Dict[str, Any]:
     except Exception as exc:
         logger.exception("Gemini API call failed")
         raise AssistantGeminiError(f"Gemini API error: {exc}") from exc
+
+    if usage_sink is not None:
+        usage = getattr(response, "usage_metadata", None)
+        if usage is not None:
+            usage_sink.append(
+                {
+                    "prompt_tokens": getattr(usage, "prompt_token_count", 0) or 0,
+                    "completion_tokens": getattr(usage, "candidates_token_count", 0) or 0,
+                    "total_tokens": getattr(usage, "total_token_count", 0) or 0,
+                }
+            )
 
     text = getattr(response, "text", None) or ""
     if not text and response.candidates:
@@ -735,7 +748,8 @@ def run_assistant(
 
     context = build_context(workflow, user, document_ids=document_ids)
     system = build_prompt(context)
-    gemini_out = _call_gemini(system, prompt)
+    usage_events: List[Dict[str, Any]] = []
+    gemini_out = _call_gemini(system, prompt, usage_sink=usage_events)
 
     # Give Gemini a chance to fix its own connection-rule violations before anything
     # is persisted, instead of just materializing a graph with silently-dropped
@@ -750,7 +764,14 @@ def run_assistant(
             attempts, MAX_CORRECTION_ATTEMPTS, workflow.id, invalid_edges,
         )
         correction_prompt = _build_correction_prompt(prompt, gemini_out, invalid_edges)
-        gemini_out = _call_gemini(system, correction_prompt)
+        gemini_out = _call_gemini(system, correction_prompt, usage_sink=usage_events)
         invalid_edges = find_invalid_edges(gemini_out, context["snapshot"])
 
-    return apply_result(workflow, gemini_out, context, prompt=prompt, correction_attempts=attempts)
+    result = apply_result(workflow, gemini_out, context, prompt=prompt, correction_attempts=attempts)
+    result["_usage"] = {
+        "prompt_tokens": sum(e["prompt_tokens"] for e in usage_events),
+        "completion_tokens": sum(e["completion_tokens"] for e in usage_events),
+        "total_tokens": sum(e["total_tokens"] for e in usage_events),
+        "model_name": GEMINI_MODEL,
+    }
+    return result

@@ -35,7 +35,6 @@ class PostListCreateTestCase(APITestCase):
         self.post_data = {
             'title': 'Test Post Title',
             'content': '<p>This is test content</p>',
-            'excerpt': '<p>Test excerpt</p>',
             'category': self.category.id,
             'tags': [self.tag.id],
             'status': 'draft'
@@ -147,7 +146,6 @@ class PostDetailTestCase(APITestCase):
             author=self.user,
             category=self.category,
             content='<p>Original content</p>',
-            excerpt='<p>Original excerpt</p>',
             status='draft'
         )
 

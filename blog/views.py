@@ -54,7 +54,7 @@ class PostListCreate(generics.ListCreateAPIView):
     permission_classes = [IsAuthenticatedOrReadOnly]
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ['status', 'category', 'tags', 'author']
-    search_fields = ['title', 'content', 'excerpt']
+    search_fields = ['title', 'content']
     ordering_fields = ['created_at', 'updated_at', 'published_at', 'views']
     ordering = ['-created_at']
 

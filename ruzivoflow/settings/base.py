@@ -9,6 +9,7 @@ Single settings module used for both local development and production
 import os
 from datetime import timedelta
 
+from celery.schedules import crontab
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -40,6 +41,7 @@ INSTALLED_APPS = [
 
     "wagtail.contrib.forms",
     "wagtail.contrib.redirects",
+    "wagtail.contrib.settings",
     "wagtail.embeds",
     "wagtail.sites",
     "wagtail.users",
@@ -289,7 +291,21 @@ CELERY_BEAT_SCHEDULE = {
         "task": "node_editor.scheduler.tasks.dispatch_due_schedules",
         "schedule": 60.0,
     },
+    "pricing-attempt-paystack-renewals": {
+        "task": "pricing.tasks.attempt_paystack_renewals",
+        "schedule": crontab(minute=0),
+    },
+    "pricing-downgrade-expired-subscriptions": {
+        "task": "pricing.tasks.downgrade_expired_subscriptions",
+        "schedule": crontab(minute=30),
+    },
 }
+
+# Paystack (see pricing/gateways/paystack.py). Keys are stored lowercase in .env
+# alongside this project's other mixed-case env vars (Client_ID, Client_secret) —
+# kept as-is rather than renamed to avoid churn against a working .env.
+PAYSTACK_SECRET_KEY = os.getenv("paystack_secret_key")
+PAYSTACK_PUBLIC_KEY = os.getenv("paystack_public_key")
 # https://docs.djangoproject.com/en/5.2/ref/settings/#databases
 
 DATABASES = {

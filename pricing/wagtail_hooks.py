@@ -14,6 +14,9 @@ class PlanAdmin(ModelAdmin):
         "is_default",
         "max_workflows",
         "ai_assistant_enabled",
+        "currency",
+        "price_monthly_cents",
+        "price_yearly_cents",
     )
     search_fields = ("name", "slug")
     ordering = ("id",)
