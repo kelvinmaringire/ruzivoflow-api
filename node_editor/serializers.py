@@ -65,6 +65,7 @@ class NodeItemSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         from pricing.entitlements import assert_node_allowed
+        from node_editor.utils.node_schemas import default_form_data
 
         request = self.context.get('request')
         user = getattr(request, 'user', None) if request else None
@@ -74,6 +75,16 @@ class NodeItemSerializer(serializers.ModelSerializer):
         node = validated_data.get('node')
         original_id = validated_data.get('original_id') or getattr(node, 'html_id', None)
         assert_node_allowed(user, original_id)
+
+        # New nodes land with formData={} from the canvas drop; fill in the
+        # schema's known defaults so a node isn't blank until someone opens
+        # its panel. Anything the client actually sent (including required
+        # fields, which have no schema default) always wins.
+        if original_id:
+            validated_data['formData'] = {
+                **default_form_data(original_id),
+                **(validated_data.get('formData') or {}),
+            }
         return super().create(validated_data)
 
 

@@ -17,6 +17,8 @@ from django.db import transaction
 from wagtail.documents.models import Document
 
 from node_editor.models import Connection, Node, NodeItem, Workflow
+from node_editor.utils.node_schemas import default_form_data
+from node_editor.utils.node_schemas import field_schema as node_field_shape
 from node_editor.utils.node_templates import resolve_node_template
 
 from .connection_rules import evaluate_connection
@@ -167,7 +169,28 @@ def preview_document(doc: Document, *, max_rows: int = PREVIEW_ROWS) -> Dict[str
     return meta
 
 
+def _required_field_names(schema: Dict[str, List]) -> set:
+    names = set(schema.get("required", []))
+    for group in schema.get("required_one_of", []):
+        names.update(group)
+    return names
+
+
 def build_node_catalog(user=None) -> List[Dict[str, Any]]:
+    """
+    Catalog handed to the Planner: node types to pick from, plus (for nodes
+    with a NODE_FIELD_SCHEMA entry) a required_fields hint so it knows which
+    fields on a step are worth filling in, and required_field_shapes — each
+    of those fields' own JSON-schema property (type/items/enum/stepOptions)
+    pulled from node_schemas.py. That shape is what lets the Planner build a
+    correctly-structured aggregation_rules entry or flip the right
+    cleaning_pipeline step to enabled, without handing it every other,
+    already-defaulted field on the node (the old single-shot catalog's
+    mistake). Builder (plan_to_spec + materialize_graph) fills everything
+    else from node_schemas.default_form_data() and flags anything still
+    missing afterwards via missing_required_fields() — none of this is the
+    source of truth for validation, only a hint.
+    """
     from pricing.entitlements import node_disabled_for_user
 
     catalog: List[Dict[str, Any]] = []
@@ -183,6 +206,13 @@ def build_node_catalog(user=None) -> List[Dict[str, Any]]:
         schema = NODE_FIELD_SCHEMA.get(node.html_id)
         if schema:
             entry["required_fields"] = schema
+            shapes = {}
+            for field in _required_field_names(schema):
+                shape = node_field_shape(node.html_id, field)
+                if shape:
+                    shapes[field] = shape
+            if shapes:
+                entry["required_field_shapes"] = shapes
         catalog.append(entry)
     return catalog
 
@@ -532,7 +562,7 @@ def _build_correction_prompt(
         "Your previous JSON response proposed connections that violate the connection "
         "rules and cannot be created:\n"
         f"{errors}\n\n"
-        "Return a corrected, COMPLETE JSON graph (same schema as before) that fixes "
+        "Return a corrected, COMPLETE JSON response (same schema as before) that fixes "
         "these specific connections — remove the invalid wire, or restructure so each "
         "target's inputs respect the rules (e.g. chain single-input nodes sequentially "
         "instead of fanning multiple sources into one). Keep every other node and edge "
@@ -540,6 +570,82 @@ def _build_correction_prompt(
         "Your previous response:\n"
         f"{json.dumps(prior_spec, indent=2)}"
     )
+
+
+_PLAN_LAYOUT_COLS = 4
+_PLAN_LAYOUT_X_GAP = 240
+_PLAN_LAYOUT_Y_GAP = 160
+
+
+def _default_step_positions(count: int) -> List[Dict[str, int]]:
+    """Rough grid layout for a freshly-planned batch of steps — the Planner never
+    proposes pixel coordinates (that's an instantiation detail, not a planning
+    one), so Builder lays them out itself. materialize_graph's own
+    _fit_positions_to_canvas() rescales/clamps this into the visible canvas
+    afterwards, so this only needs to keep steps visually distinct and roughly
+    in reading order, not already in-bounds."""
+    return [
+        {
+            "left": CANVAS_PADDING + (i % _PLAN_LAYOUT_COLS) * _PLAN_LAYOUT_X_GAP,
+            "top": CANVAS_PADDING + (i // _PLAN_LAYOUT_COLS) * _PLAN_LAYOUT_Y_GAP,
+        }
+        for i in range(count)
+    ]
+
+
+def plan_to_spec(plan: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Builder: turn the Planner's Workflow Plan (an ordered list of steps —
+    {ref, node_html_id, purpose, from, form_data}) into the {"nodes": [...],
+    "edges": [...]} shape materialize_graph/find_invalid_edges already
+    consume. Pure structural translation: no node-type validation and no
+    connection-rule checks here (find_invalid_edges right after this call is
+    the Validator for that).
+
+    form_data is passed through as-is, untouched — materialize_graph layers
+    node_schemas.default_form_data() underneath whatever a step provides, so
+    a step only ever needs to specify values it's actually confident about
+    (typically the required fields a schema default can't supply, like real
+    column names): everything else is filled in deterministically. A step
+    with no form_data at all still gets a fully-defaulted node; it just may
+    be flagged incomplete afterwards if a required field was never set.
+    """
+    raw_steps = plan.get("steps") or []
+    if not isinstance(raw_steps, list):
+        raw_steps = []
+
+    nodes: List[Dict[str, Any]] = []
+    edges: List[Dict[str, str]] = []
+    positions = _default_step_positions(len(raw_steps))
+
+    for i, step in enumerate(raw_steps):
+        if not isinstance(step, dict):
+            continue
+        ref = str(_pick(step, "ref", "id", default="")).strip()
+        node_html_id = str(_pick(step, "node_html_id", "type", default="")).strip()
+        if not ref or not node_html_id:
+            continue
+
+        form_data = step.get("form_data")
+        if not isinstance(form_data, dict):
+            form_data = {}
+
+        nodes.append({
+            "ref": ref,
+            "node_html_id": node_html_id,
+            "position": positions[i],
+            "form_data": form_data,
+        })
+
+        sources = step.get("from") or []
+        if not isinstance(sources, list):
+            sources = [sources]
+        for source_ref in sources:
+            source_ref = str(source_ref).strip()
+            if source_ref:
+                edges.append({"from": source_ref, "to": ref})
+
+    return {"nodes": nodes, "edges": edges}
 
 
 def materialize_graph(
@@ -591,7 +697,13 @@ def materialize_graph(
             if ref:
                 ref_to_html[ref] = html_id
 
-            form_data = dict(_pick(gnode, "form_data", "formData", default={}) or {})
+            # Start from the schema's known defaults, then layer Gemini's output on
+            # top — Gemini only has to specify the fields it actually cares about
+            # (usually just the required ones) instead of the full argument set.
+            form_data = {
+                **default_form_data(node_html_id),
+                **(dict(_pick(gnode, "form_data", "formData", default={}) or {})),
+            }
             if node_html_id in EXT_TO_READER.values() and primary_file_id and "file_id" not in form_data:
                 form_data["file_id"] = primary_file_id
             elif (
@@ -677,34 +789,37 @@ def materialize_graph(
 
 def apply_result(
     workflow: Workflow,
-    gemini_out: Dict[str, Any],
+    spec: Dict[str, Any],
     context: Dict[str, Any],
     *,
     prompt: str,
     correction_attempts: int = 0,
 ) -> Dict[str, Any]:
+    """spec is Builder's output (plan_to_spec), carrying the Planner's message/
+    summary — never Gemini's raw response. Canvas stage: materialize it and
+    shape the API response."""
     node_items: List[NodeItem] = []
     connections: List[Connection] = []
     rejected_edges: List[Dict[str, str]] = []
     incomplete_nodes: List[Dict[str, Any]] = []
-    raw_nodes = gemini_out.get("nodes") or []
+    raw_nodes = spec.get("nodes") or []
     if isinstance(raw_nodes, list) and raw_nodes:
         node_items, connections, rejected_edges, incomplete_nodes = materialize_graph(
             workflow,
-            gemini_out,
+            spec,
             primary_file_id=context.get("primary_file_id"),
             default_reader=context.get("default_reader"),
         )
 
-    summary = str(gemini_out.get("summary") or "")
+    summary = str(spec.get("summary") or "")
     message = str(
-        gemini_out.get("message")
+        spec.get("message")
         or summary
         or (f"Created {len(node_items)} nodes for your workflow." if node_items else "No suggestions.")
     )
     if not summary and node_items:
         summary = f"Created {len(node_items)} nodes for your workflow."
-    # run_assistant already gave Gemini a chance to self-correct any connection-rule
+    # run_assistant already gave the Planner a chance to self-correct any connection-rule
     # violation before calling materialize_graph (see the correction loop there), so
     # by this point a rejection means the correction attempts didn't fully resolve it.
     # It's still never persisted (materialize_graph's own gate is the final backstop),
@@ -721,8 +836,8 @@ def apply_result(
             "document_ids": context.get("document_ids") or [],
         },
         "gemini": {
-            "nodes_planned": len(gemini_out.get("nodes") or []),
-            "edges_planned": len(gemini_out.get("edges") or []),
+            "nodes_planned": len(spec.get("nodes") or []),
+            "edges_planned": len(spec.get("edges") or []),
             "nodes_added": len(node_items),
             "edges_added": len(connections),
             "edges_rejected": rejected_edges,
@@ -741,6 +856,21 @@ def run_assistant(
     prompt: str,
     document_ids: List[int],
 ) -> Dict[str, Any]:
+    """
+    Planner -> Builder -> Validator -> Canvas.
+
+    Planner (Gemini, via build_prompt's template) only decides what the
+    workflow should do: a "Workflow Plan" — an ordered list of steps
+    ({ref, node_html_id, purpose, from}) with no argument values. Builder
+    (plan_to_spec + materialize_graph, both deterministic) turns that into
+    real NodeItem/Connection rows: catalog lookup, schema defaults
+    (node_schemas.default_form_data), required-field validation
+    (missing_required_fields), and connection-rule enforcement
+    (evaluate_connection) all happen here, never inside the Planner call.
+    Keeping argument values out of the Plan entirely is the point: Gemini
+    can't hallucinate a wrong column name or enum value for a field it was
+    never asked to fill in.
+    """
     prompt = validate_assistant_request(prompt=prompt)
 
     if workflow.user_id != user.id:
@@ -749,25 +879,33 @@ def run_assistant(
     context = build_context(workflow, user, document_ids=document_ids)
     system = build_prompt(context)
     usage_events: List[Dict[str, Any]] = []
-    gemini_out = _call_gemini(system, prompt, usage_sink=usage_events)
+    plan = _call_gemini(system, prompt, usage_sink=usage_events)
+    spec = plan_to_spec(plan)
 
-    # Give Gemini a chance to fix its own connection-rule violations before anything
-    # is persisted, instead of just materializing a graph with silently-dropped
-    # edges. Re-validated against the same rules materialize_graph enforces, so a
-    # spec that passes here is guaranteed to keep every edge it proposed.
+    # Give the Planner a chance to fix its own connection-rule violations before
+    # anything is persisted, instead of just materializing a graph with
+    # silently-dropped edges. Re-validated against the same rules
+    # materialize_graph enforces, so a plan that passes here is guaranteed to
+    # keep every edge it proposed.
     attempts = 0
-    invalid_edges = find_invalid_edges(gemini_out, context["snapshot"])
+    invalid_edges = find_invalid_edges(spec, context["snapshot"])
     while invalid_edges and attempts < MAX_CORRECTION_ATTEMPTS:
         attempts += 1
         logger.info(
             "AI assistant correction attempt %d/%d for workflow_id=%s: %s",
             attempts, MAX_CORRECTION_ATTEMPTS, workflow.id, invalid_edges,
         )
-        correction_prompt = _build_correction_prompt(prompt, gemini_out, invalid_edges)
-        gemini_out = _call_gemini(system, correction_prompt, usage_sink=usage_events)
-        invalid_edges = find_invalid_edges(gemini_out, context["snapshot"])
+        correction_prompt = _build_correction_prompt(prompt, plan, invalid_edges)
+        plan = _call_gemini(system, correction_prompt, usage_sink=usage_events)
+        spec = plan_to_spec(plan)
+        invalid_edges = find_invalid_edges(spec, context["snapshot"])
 
-    result = apply_result(workflow, gemini_out, context, prompt=prompt, correction_attempts=attempts)
+    # message/summary are the Planner's to write; everything else in spec came
+    # from Builder, not from Gemini directly.
+    spec["message"] = plan.get("message")
+    spec["summary"] = plan.get("summary")
+
+    result = apply_result(workflow, spec, context, prompt=prompt, correction_attempts=attempts)
     result["_usage"] = {
         "prompt_tokens": sum(e["prompt_tokens"] for e in usage_events),
         "completion_tokens": sum(e["completion_tokens"] for e in usage_events),
