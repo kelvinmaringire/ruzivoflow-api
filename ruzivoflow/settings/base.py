@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "wagtail_modeladmin",
     "rest_framework",
     "rest_framework_simplejwt",
+    "drf_spectacular",
     "corsheaders",
 
     "allauth",
@@ -105,7 +106,17 @@ REST_FRAMEWORK = {
 
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework_simplejwt.authentication.JWTAuthentication',
-    )
+    ),
+    'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'Ruzivoflow API',
+    'DESCRIPTION': 'Node-editor workflow engine, accounts, billing and content API.',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+    'SCHEMA_PATH_PREFIX': '/api/',
+    'PREPROCESSING_HOOKS': ['ruzivoflow.schema_hooks.exclude_wagtail_admin_paths'],
 }
 
 SIMPLE_JWT = {

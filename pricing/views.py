@@ -4,6 +4,7 @@ import json
 import logging
 
 from django.conf import settings
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -14,7 +15,17 @@ from . import services
 from .entitlements import get_default_plan, me_payload
 from .gateways import PaymentGatewayError
 from .models import PaymentTransaction, Plan, Subscription
-from .serializers import PaymentTransactionSerializer, PlanSerializer, SubscriptionSerializer
+from .serializers import (
+    CheckoutInitializeRequestSerializer,
+    CheckoutInitializeResponseSerializer,
+    ManualPaymentProofRequestSerializer,
+    PaymentMethodListResponseSerializer,
+    PaymentTransactionSerializer,
+    PlanSerializer,
+    PricingMeSerializer,
+    SubscriptionSerializer,
+    UsageSummarySerializer,
+)
 from .usage import usage_summary_payload
 
 logger = logging.getLogger(__name__)
@@ -33,6 +44,7 @@ class PricingMeView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=PricingMeSerializer)
     def get(self, request):
         return Response(me_payload(request.user))
 
@@ -42,6 +54,7 @@ class PaymentMethodListView(APIView):
 
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=PaymentMethodListResponseSerializer)
     def get(self, request):
         return Response(services.payment_methods_payload())
 
@@ -51,6 +64,10 @@ class CheckoutInitializeView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=CheckoutInitializeRequestSerializer,
+        responses={201: CheckoutInitializeResponseSerializer},
+    )
     def post(self, request):
         plan_slug = request.data.get("plan_slug")
         billing_cycle = request.data.get("billing_cycle", "monthly")
@@ -106,6 +123,7 @@ class PaystackVerifyView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=PaymentTransactionSerializer)
     def get(self, request, reference):
         owned = PaymentTransaction.objects.filter(reference=reference, user=request.user).exists()
         if not owned:
@@ -131,6 +149,7 @@ class PaystackWebhookView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
+    @extend_schema(request=None, responses={200: None})
     def post(self, request):
         secret = settings.PAYSTACK_SECRET_KEY
         signature = request.headers.get("x-paystack-signature", "")
@@ -166,6 +185,10 @@ class ManualPaymentSubmitView(APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser, FormParser]
 
+    @extend_schema(
+        request=ManualPaymentProofRequestSerializer,
+        responses=PaymentTransactionSerializer,
+    )
     def post(self, request, reference):
         try:
             txn = PaymentTransaction.objects.get(reference=reference, user=request.user)
@@ -199,6 +222,7 @@ class SubscriptionStatusView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=SubscriptionSerializer)
     def get(self, request):
         subscription, _created = Subscription.objects.select_related("plan").get_or_create(
             user=request.user,
@@ -222,5 +246,6 @@ class UsageSummaryView(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=UsageSummarySerializer)
     def get(self, request):
         return Response(usage_summary_payload(request.user))

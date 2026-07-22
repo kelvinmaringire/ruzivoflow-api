@@ -2,10 +2,12 @@ import os
 
 from django.conf import settings
 from django.http import FileResponse, Http404
+from django.views.decorators.cache import never_cache
 
 WWW_ROOT = os.path.join(settings.BASE_DIR, 'www')
 
 
+@never_cache
 def serve_spa(request, path=''):
     """
     Serve the Vue SPA build. Static files that were copied into www/ (e.g.
@@ -13,6 +15,11 @@ def serve_spa(request, path=''):
     ruzivoflow-web/scripts/generate-sitemap.js) are served as-is so search
     engines get real XML instead of the SPA shell; anything else falls
     back to index.html for client-side routing.
+
+    Nothing served here is content-hashed (index.html, sitemap.xml, robots.txt,
+    ...), so it's never-cache'd - a new deploy must be visible immediately
+    instead of waiting out a stale cached index.html. Contrast with /assets/,
+    which is hashed and cached for a year (see ruzivoflow/urls.py).
     """
     if path:
         candidate = os.path.realpath(os.path.join(WWW_ROOT, path))

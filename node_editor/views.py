@@ -4,6 +4,8 @@ from pathlib import Path
 from urllib import request as urllib_request
 
 from django.db import transaction
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -18,6 +20,18 @@ from .serializers import (
     NodeItemSerializer,
     ConnectionSerializer,
     WorkflowRunSerializer,
+    WorkflowRunDetailSerializer,
+    WorkflowBulkDeleteRequestSerializer,
+    WorkflowBulkDeleteResponseSerializer,
+    WorkflowRunStartRequestSerializer,
+    WorkflowRunStartResponseSerializer,
+    WorkflowRunPauseResponseSerializer,
+    WorkflowRunResumeRequestSerializer,
+    WorkflowRunResumeResponseSerializer,
+    WorkflowAssistantRequestSerializer,
+    PythonCodeGenerateRequestSerializer,
+    PythonCodeGenerateResponseSerializer,
+    DownloadFileRequestSerializer,
 )
 
 from .dispatcher import get_reader_function
@@ -106,6 +120,10 @@ class WorkflowBulkDelete(generics.GenericAPIView):
 
     queryset = Workflow.objects.all()
 
+    @extend_schema(
+        request=WorkflowBulkDeleteRequestSerializer,
+        responses=WorkflowBulkDeleteResponseSerializer,
+    )
     def post(self, request):
         """
         Accept either a raw JSON list of ids, or {"ids": [...]}.
@@ -224,6 +242,7 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
 
 
 class NodeItemDuplicate(APIView):
+    @extend_schema(request=None, responses=NodeItemSerializer)
     def post(self, request, pk):
         try:
             source = NodeItem.objects.get(pk=pk)
@@ -254,6 +273,7 @@ class ConnectionNodeDetail(generics.RetrieveUpdateDestroyAPIView):
 
 class DownloadFile(APIView):
 
+    @extend_schema(request=DownloadFileRequestSerializer, responses={204: None})
     def post(self, request):
         base_dir = Path(__file__).resolve().parent
         node_item = request.data
@@ -292,6 +312,7 @@ class WorkflowAssistant(APIView):
             return None
         return workflow
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, pk):
         from node_editor.ai_assistant import get_workflow_ai_assistant_state
 
@@ -309,6 +330,7 @@ class WorkflowAssistant(APIView):
             )
         return Response(payload, status=status.HTTP_200_OK)
 
+    @extend_schema(request=WorkflowAssistantRequestSerializer, responses=OpenApiTypes.OBJECT)
     def post(self, request, pk):
         from node_editor.ai_assistant import (
             AssistantGeminiError,
@@ -394,6 +416,7 @@ class WorkflowAssistant(APIView):
         )
         return Response(payload, status=http_status)
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def delete(self, request, pk):
         from node_editor.ai_assistant import clear_workflow_ai_assistant
 
@@ -420,6 +443,10 @@ class PythonCodeGenerate(APIView):
 
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=PythonCodeGenerateRequestSerializer,
+        responses=PythonCodeGenerateResponseSerializer,
+    )
     def post(self, request, pk):
         from node_editor.utils.miscellaneous.python_code.ai import (
             PythonCodeAiError,
@@ -480,6 +507,7 @@ class WorkflowScheduler(APIView):
             return None
         return workflow
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, pk):
         from node_editor.scheduler import get_workflow_scheduler_state
 
@@ -497,6 +525,7 @@ class WorkflowScheduler(APIView):
             )
         return Response(payload, status=status.HTTP_200_OK)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request, pk):
         from node_editor.scheduler import upsert_workflow_schedule
 
@@ -516,6 +545,7 @@ class WorkflowScheduler(APIView):
             )
         return Response(payload, status=status.HTTP_200_OK)
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def delete(self, request, pk):
         from node_editor.scheduler import clear_workflow_schedule
 
@@ -556,6 +586,7 @@ class WorkflowSaveCode(APIView):
             return None
         return workflow
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, pk):
         from node_editor.save_code import get_workflow_save_code_state
 
@@ -573,6 +604,7 @@ class WorkflowSaveCode(APIView):
             )
         return Response(payload, status=status.HTTP_200_OK)
 
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
     def post(self, request, pk):
         from node_editor.save_code import export_workflow_code
 
@@ -593,6 +625,7 @@ class WorkflowSaveCode(APIView):
 
         return Response(payload, status=status.HTTP_200_OK)
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def delete(self, request, pk):
         from node_editor.save_code import clear_workflow_save_code
 
@@ -617,6 +650,10 @@ class WorkflowRunStart(APIView):
     Body (optional): {"start_node_html_id": "...", "on_failure": "stop"|"continue"}
     """
 
+    @extend_schema(
+        request=WorkflowRunStartRequestSerializer,
+        responses={202: WorkflowRunStartResponseSerializer},
+    )
     def post(self, request, pk):
         workflow = get_workflow(pk)
 
@@ -653,6 +690,7 @@ class WorkflowRunStart(APIView):
 class WorkflowRunList(APIView):
     """GET /node_editor/<workflow_id>/runs/"""
 
+    @extend_schema(responses=WorkflowRunSerializer(many=True))
     def get(self, request, pk):
         get_workflow(pk)
         runs = WorkflowRun.objects.filter(workflow_id=pk).order_by("-created")[:50]
@@ -665,6 +703,7 @@ class WorkflowRunList(APIView):
 class WorkflowRunDetail(APIView):
     """GET /node_editor/runs/<run_id>/ — poll fallback when WebSocket disconnects."""
 
+    @extend_schema(responses=WorkflowRunDetailSerializer)
     def get(self, request, run_id):
         workflow_run = get_workflow_run(run_id, select_related="workflow")
         data = WorkflowRunSerializer(
@@ -677,6 +716,7 @@ class WorkflowRunDetail(APIView):
 class WorkflowRunPause(APIView):
     """POST /node_editor/runs/<run_id>/pause/"""
 
+    @extend_schema(request=None, responses=WorkflowRunPauseResponseSerializer)
     def post(self, request, run_id):
         workflow_run = get_workflow_run(run_id)
         ensure_run_not_terminal(workflow_run)
@@ -701,6 +741,10 @@ class WorkflowRunPause(APIView):
 class WorkflowRunResume(APIView):
     """POST /node_editor/runs/<run_id>/resume/"""
 
+    @extend_schema(
+        request=WorkflowRunResumeRequestSerializer,
+        responses={202: WorkflowRunResumeResponseSerializer},
+    )
     def post(self, request, run_id):
         workflow_run = get_workflow_run(run_id)
         ensure_run_paused(workflow_run)

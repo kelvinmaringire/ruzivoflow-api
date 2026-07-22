@@ -17,14 +17,14 @@ class NodeSerializer(serializers.ModelSerializer):
         model = Node
         fields = '__all__'
 
-    def get_icon_url(self, obj):
+    def get_icon_url(self, obj) -> str | None:
         if obj.icon:
             request = self.context.get('request')
             icon_url = obj.icon.file.url
             return request.build_absolute_uri(icon_url)
         return None
 
-    def get_disabled(self, obj):
+    def get_disabled(self, obj) -> bool:
         from pricing.entitlements import node_disabled_for_user
 
         request = self.context.get('request')
@@ -56,7 +56,7 @@ class NodeItemSerializer(serializers.ModelSerializer):
         fields = '__all__'
         # extra_kwargs = {'node_value': {'write_only': True}}
 
-    def get_icon_url(self, obj):
+    def get_icon_url(self, obj) -> str | None:
         if obj.icon:
             request = self.context.get('request')
             icon_url = obj.icon.file.url
@@ -114,3 +114,76 @@ class WorkflowRunSerializer(serializers.ModelSerializer):
             "created",
         ]
         read_only_fields = fields
+
+
+# --- Response/request-only serializers below: the views they document build
+# plain dict payloads by hand (not via a ModelSerializer instance), so these
+# exist purely to give drf-spectacular an accurate schema. ---
+
+
+class WorkflowRunDetailSerializer(WorkflowRunSerializer):
+    """WorkflowRunSerializer plus the poll-fallback WebSocket URL."""
+
+    ws_url = serializers.CharField(read_only=True)
+
+    class Meta(WorkflowRunSerializer.Meta):
+        fields = WorkflowRunSerializer.Meta.fields + ["ws_url"]
+        read_only_fields = fields
+
+
+class WorkflowBulkDeleteRequestSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField())
+
+
+class WorkflowBulkDeleteResponseSerializer(serializers.Serializer):
+    deleted = serializers.ListField(child=serializers.IntegerField())
+
+
+class WorkflowRunStartRequestSerializer(serializers.Serializer):
+    start_node_html_id = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    on_failure = serializers.ChoiceField(choices=["stop", "continue"], required=False, default="stop")
+
+
+class WorkflowRunStartResponseSerializer(serializers.Serializer):
+    run_id = serializers.IntegerField()
+    workflow_id = serializers.IntegerField()
+    status = serializers.CharField()
+    ws_url = serializers.CharField()
+
+
+class WorkflowRunPauseResponseSerializer(serializers.Serializer):
+    run_id = serializers.IntegerField()
+    status = serializers.CharField()
+    pause_requested = serializers.BooleanField(required=False)
+    message = serializers.CharField()
+
+
+class WorkflowRunResumeRequestSerializer(serializers.Serializer):
+    on_failure = serializers.ChoiceField(choices=["stop", "continue"], required=False, default="stop")
+
+
+class WorkflowRunResumeResponseSerializer(serializers.Serializer):
+    run_id = serializers.IntegerField()
+    workflow_id = serializers.IntegerField()
+    status = serializers.CharField()
+    current_node_html_id = serializers.CharField(allow_null=True, required=False)
+    ws_url = serializers.CharField()
+    message = serializers.CharField()
+
+
+class WorkflowAssistantRequestSerializer(serializers.Serializer):
+    prompt = serializers.CharField(required=False, allow_blank=True)
+    document_ids = serializers.ListField(child=serializers.IntegerField(), required=False)
+
+
+class PythonCodeGenerateRequestSerializer(serializers.Serializer):
+    prompt = serializers.CharField(required=False, allow_blank=True)
+    context = serializers.DictField(required=False)
+
+
+class PythonCodeGenerateResponseSerializer(serializers.Serializer):
+    code = serializers.CharField()
+
+
+class DownloadFileRequestSerializer(serializers.Serializer):
+    filename = serializers.CharField()
