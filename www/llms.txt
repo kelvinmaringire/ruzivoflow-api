@@ -1,0 +1,31 @@
+# Ruzivoflow
+
+> Ruzivoflow is a visual, drag-and-drop node editor for data workflows. Connect data sources,
+> clean and transform datasets, run analytics and machine learning, and export results -
+> without writing boilerplate code.
+
+## Features
+
+- Data ingestion - pull data from CSV, Excel, JSON, APIs, and databases
+- Data cleaning - remove duplicates, handle missing values, standardize formats
+- Data transformation - reshape, merge, and aggregate datasets with drag-and-drop nodes
+- Visualization - turn data into bar charts, heatmaps, scatter plots, and more
+- Machine learning - train, evaluate, and deploy models without leaving the canvas
+- API integration - connect to REST APIs to fetch or push data in real time
+- Python extensions - drop into Python code nodes for full control
+
+## Who it's for
+
+Developers, data analysts, businesses automating repetitive tasks, AI builders, researchers,
+and students learning data workflows hands-on.
+
+## Pages
+
+- [Home](https://ruzivoflow.com/): product overview and live demo
+- [Pricing](https://ruzivoflow.com/pricing): Starter (free), Pro, and Enterprise plans
+- [Documentation](https://ruzivoflow.com/documentation): getting started, user guide, AI assistant, node reference
+- [Blog](https://ruzivoflow.com/blog): articles on data workflows, automation, and AI
+
+## Contact
+
+- Email: ruzivoflow@gmail.com
