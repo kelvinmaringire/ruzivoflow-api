@@ -9,6 +9,9 @@ from wagtail.admin.panels import FieldPanel, MultiFieldPanel
 
 
 FULL_RICH_TEXT_FEATURES = [
+    "h1",
+    "h2",
+    "h3",
     "h4",
     "h5",
     "h6",
@@ -108,7 +111,7 @@ class Post(models.Model):
     )
     content = RichTextField(features=FULL_RICH_TEXT_FEATURES)
     meta_description = models.CharField(
-        max_length=160,
+        max_length=200,
         blank=True,
         help_text="SEO meta description. Falls back to an excerpt of the content if left blank.",
     )
