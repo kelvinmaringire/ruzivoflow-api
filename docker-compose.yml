@@ -33,6 +33,8 @@ services:
   db:
     image: postgis/postgis:17-3.5  # PostgreSQL 17 with PostGIS 3.5
     container_name: ruzivoflow_db
+    ports:
+    - "5432:5432"
     # Persistent volume to keep DB data even if container is removed
     volumes:
       - ruzivoflow_db:/var/lib/postgresql/data
