@@ -32,6 +32,7 @@ from .serializers import (
     PythonCodeGenerateRequestSerializer,
     PythonCodeGenerateResponseSerializer,
     DownloadFileRequestSerializer,
+    ReadSqlListTablesRequestSerializer,
 )
 
 from .dispatcher import get_reader_function
@@ -483,6 +484,55 @@ class PythonCodeGenerate(APIView):
 
         return Response({"code": code}, status=status.HTTP_200_OK)
 
+
+class ReadSqlListTables(APIView):
+    """
+    POST /node_editor/node_item/<node_item_id>/read_sql/tables/
+    Body: { db_type, host, port, database, username, password }
+
+    Lists tables (with columns/types where available) for the Read SQL node
+    panel's table picker — a lightweight probe against the connection
+    details currently in the panel, independent of the node's saved
+    formData/response_data and of running any query.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        request=ReadSqlListTablesRequestSerializer,
+        responses=OpenApiTypes.OBJECT,
+    )
+    def post(self, request, pk):
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from node_editor.utils.data.read_sql import list_tables
+
+        node_item = NodeItem.objects.select_related("workflow").filter(pk=pk).first()
+        if node_item is None:
+            return Response({"detail": "Node item not found."}, status=status.HTTP_404_NOT_FOUND)
+        if node_item.workflow.user_id != request.user.id:
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        if node_item.original_id != "read_sql":
+            return Response(
+                {"detail": "Table listing is only available for Read SQL nodes."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from pricing.entitlements import assert_node_allowed
+
+        assert_node_allowed(request.user, "read_sql")
+
+        try:
+            payload = list_tables(request.data)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except SQLAlchemyError as exc:
+            return Response({"detail": f"Connection failed: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as exc:
+            logger.exception("Read SQL list_tables failed node_item_id=%s", pk)
+            return Response({"detail": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class WorkflowScheduler(APIView):

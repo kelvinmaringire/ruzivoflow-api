@@ -24,6 +24,7 @@ from .views import (
     WorkflowScheduler,
     WorkflowSaveCode,
     PythonCodeGenerate,
+    ReadSqlListTables,
 )
 
 
@@ -40,6 +41,7 @@ urlpatterns = [
     path('node_item/form_data/<int:pk>/', NodeItemUpdateFormData.as_view()),
     path('node_item/<int:pk>/duplicate/', NodeItemDuplicate.as_view()),
     path('node_item/<int:pk>/generate_python/', PythonCodeGenerate.as_view()),
+    path('node_item/<int:pk>/read_sql/tables/', ReadSqlListTables.as_view()),
     path('connection/', ConnectionListCreate.as_view()),
     path('connection/<int:pk>/', ConnectionNodeDetail.as_view()),
     path('download_file/', DownloadFile.as_view()),

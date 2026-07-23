@@ -18,6 +18,10 @@ def requirements_for_types(node_types: Sequence[str]) -> List[str]:
         req.add("pyarrow>=12.0.0")
     if {"rest_api", "get_api"} & types:
         req.add("requests>=2.31.0")
+    if "read_sql" in types:
+        req.add("sqlalchemy>=2.0.0")
+        req.add("psycopg2-binary>=2.9.0")
+        req.add("pymysql>=1.1.0")
     if types & {
         "bar_chart", "line_chart", "scatter_plot", "pie_chart", "heatmap",
         "time_series", "box_plot", "treemap", "feature_rank", "evaluation", "clustering",
@@ -39,6 +43,9 @@ def _collect_imports(plan: List[Dict[str, Any]]) -> List[str]:
     lines = ["import numpy as np", "import pandas as pd"]
     if "rest_api" in types:
         lines.append("import requests")
+    if "read_sql" in types:
+        lines.append("from sqlalchemy import create_engine")
+        lines.append("from sqlalchemy.engine import URL")
     return lines
 
 

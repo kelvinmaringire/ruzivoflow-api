@@ -40,6 +40,15 @@ def create_pricing_page(apps, schema_editor):
     # on migration-state models. This migration creates the PricingPage schema with
     # every current field in a single CreateModel, so the live model's INSERT always
     # matches the columns that exist at this point — no field-ordering hazard.
+    #
+    # HomePage itself needs the same guarantee, which is why this migration
+    # depends on home's latest schema migration below (not just 0013): the
+    # live HomePage model reflects every field the app has today, and
+    # add_child()'s internal page-save path (Page.get_default_locale() ->
+    # parent.specific_class.objects.defer().get(...) — a no-arg .defer()
+    # defers nothing) always re-fetches a fully-loaded HomePage instance.
+    # There's no query-shaping on our end that avoids that; the DB schema
+    # has to already match the live model by the time this runs.
     from home.models import HomePage
     from pricing.defaults import DEFAULT_FAQS, DEFAULT_PLAN_CARDS, DEFAULT_PRICING_PAGE
     from pricing.models import PricingPage
@@ -107,7 +116,9 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        ("home", "0013_homepage_legal_streamfield"),
+        # Must be home's latest schema migration, not just 0013 — see the
+        # comment in create_pricing_page() above for why.
+        ("home", "0014_homepage_audiences_homepage_capabilities_and_more"),
         ("wagtailcore", "0095_groupsitepermission"),
         ("wagtailimages", "0027_image_description"),
     ]

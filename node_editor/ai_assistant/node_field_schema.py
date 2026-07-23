@@ -50,6 +50,10 @@ NODE_FIELD_SCHEMA: Dict[str, Dict[str, List]] = {
     # handler raises "No API response data found. Run the API request first."
     # on the very next (e.g. scheduled) run.
     "get_api": {"required": ["url", "execute_request"]},
+    "read_sql": {
+        "required": ["db_type", "host", "database", "username"],
+        "required_one_of": [["query", "table"]],
+    },
 
     "flatten": {"required": ["nested_columns"]},
     "filter": {"required_one_of": [["filter_pipeline", "filter_column"]]},

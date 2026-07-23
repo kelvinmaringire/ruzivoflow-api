@@ -113,6 +113,42 @@ def emit_step(
             f"filepath = {_py(path)}",
             "df = pd.read_json(filepath)",
         ]
+    elif ntype == "read_sql":
+        db_type = pick(params, "db_type", default="postgresql")
+        drivername = {"postgresql": "postgresql+psycopg2", "mysql": "mysql+pymysql"}.get(
+            db_type, "postgresql+psycopg2"
+        )
+        default_port = {"postgresql": 5432, "mysql": 3306}.get(db_type, 5432)
+        host = pick(params, "host", default="localhost")
+        port = pick(params, "port", default=default_port)
+        database = pick(params, "database", default="")
+        username = pick(params, "username", default="")
+        query = pick(params, "query", default="")
+        table = pick(params, "table", default="")
+        # password is already redacted to "${ENV:password}" by ir.py's redact()
+        # before params reach this emitter, same as every other secret-like field.
+        password = pick(params, "password", default="")
+        lines += [
+            f"host = {_py(host)}",
+            f"port = {_py(port)}",
+            f"database = {_py(database)}",
+            f"username = {_py(username)}",
+            f"password = {_py(password)}  # fill in your password",
+            "engine = create_engine(",
+            "    URL.create(",
+            f"        drivername={_py(drivername)},",
+            "        username=username,",
+            "        password=password,",
+            "        host=host,",
+            "        port=port,",
+            "        database=database,",
+            "    )",
+            ")",
+        ]
+        if query:
+            lines.append(f"df = pd.read_sql({_py(query)}, con=engine)")
+        else:
+            lines.append(f"df = pd.read_sql_table({_py(table or 'table_name')}, con=engine)")
     elif ntype == "get_api":
         response = pick(params, "response", default={}) or {}
         data = response.get("data") if isinstance(response, dict) else None

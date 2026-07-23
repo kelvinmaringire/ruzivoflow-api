@@ -34,6 +34,27 @@ def loopback_rewrite_host() -> str:
     return (os.getenv("HTTP_LOOPBACK_REWRITE_HOST") or "web").strip()
 
 
+def rewrite_loopback_host(host: str) -> str:
+    """
+    Rewrite a bare hostname if it's loopback-only, else return it unchanged.
+
+    Same replacement rule as rewrite_loopback_url, for callers that hold a
+    host (e.g. a database connection) rather than a full URL.
+    """
+    if not host or not isinstance(host, str):
+        return host
+
+    normalized = host.strip()
+    if normalized.lower() not in _LOOPBACK_HOSTS:
+        return normalized
+
+    replacement = loopback_rewrite_host()
+    if not replacement or replacement.lower() == normalized.lower():
+        return normalized
+
+    return replacement
+
+
 def rewrite_loopback_url(url: str) -> str:
     """
     Rewrite localhost / 127.0.0.1 so container outbound calls reach the API.

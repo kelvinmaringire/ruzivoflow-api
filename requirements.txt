@@ -46,6 +46,7 @@ plotly==6.7.0
 psycopg2==2.9.10
 pyarrow==23.0.1
 PyJWT==2.10.1
+PyMySQL==1.1.1
 python-dateutil==2.9.0.post0
 python-dotenv==1.1.1
 pytz==2025.2
@@ -60,6 +61,7 @@ scipy==1.17.1
 scikit-learn==1.9.0
 setuptools==80.9.0
 six==1.17.0
+SQLAlchemy==2.0.43
 sqlparse==0.5.3
 telepath==0.3.1
 typing_extensions==4.15.0

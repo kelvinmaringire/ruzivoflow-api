@@ -187,3 +187,12 @@ class PythonCodeGenerateResponseSerializer(serializers.Serializer):
 
 class DownloadFileRequestSerializer(serializers.Serializer):
     filename = serializers.CharField()
+
+
+class ReadSqlListTablesRequestSerializer(serializers.Serializer):
+    db_type = serializers.ChoiceField(choices=["postgresql", "mysql"])
+    host = serializers.CharField()
+    port = serializers.IntegerField(required=False, allow_null=True)
+    database = serializers.CharField()
+    username = serializers.CharField()
+    password = serializers.CharField(required=False, allow_blank=True)

@@ -4,6 +4,7 @@
     "Read Excel": { "category": "data", "inputs": [], "outputs": ["table"] },
     "Read JSON": { "category": "data", "inputs": [], "outputs": ["table"] },
     "Get API": { "category": "data", "inputs": [], "outputs": ["table"] },
+    "Read SQL": { "category": "data", "inputs": [], "outputs": ["table"] },
 
     "Inspect": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
     "Flatten": { "category": "data", "inputs": ["table"], "outputs": ["table"] },

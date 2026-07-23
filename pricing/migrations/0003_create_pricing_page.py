@@ -38,7 +38,13 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("pricing", "0002_seed_plans"),
-        ("home", "0013_homepage_legal_streamfield"),
+        # Must be home's latest schema migration, not just 0013 — HomePage.
+        # objects.first() below, and Wagtail's internal add_child() page-save
+        # path, both eagerly select every field on the live HomePage model
+        # (e.g. audiences/capabilities, added by home.0014+), so the DB
+        # schema needs to already match it by the time this runs. See
+        # 0001_squashed_0005_add_hero_faqs_cta_fields.py for the same fix.
+        ("home", "0014_homepage_audiences_homepage_capabilities_and_more"),
         ("wagtailcore", "0095_groupsitepermission"),
     ]
 

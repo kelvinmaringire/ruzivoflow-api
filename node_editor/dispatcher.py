@@ -10,6 +10,7 @@ from node_editor.scheduler import scheduler_noop
 from node_editor.ai_assistant import ai_assistant_noop
 from node_editor.utils.miscellaneous.condition_router import condition_router
 from node_editor.utils.data.get_api import get_api
+from node_editor.utils.data.read_sql import read_sql
 from node_editor.utils.data.filter import filter_dataframe
 from node_editor.utils.data.cleaning import cleaning
 from node_editor.utils.data.aggregation import aggregation
@@ -42,6 +43,7 @@ READER_FUNCTIONS = {
     "python_code": python_code,
     "get_api": get_api,
     "api": get_api,
+    "read_sql": read_sql,
     "filter": filter_dataframe,
     "cleaning": cleaning,
     "aggregation": aggregation,

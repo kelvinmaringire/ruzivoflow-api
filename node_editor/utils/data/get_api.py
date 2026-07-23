@@ -37,7 +37,13 @@ def persist_node_parquet(node_item, df):
     df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
     parquet_buffer.seek(0)
 
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
+    # Collection is a treebeard tree node (path/depth/numchild) — plain
+    # .objects.get_or_create() bypasses add_child() and leaves those columns
+    # unset, which fails a NOT NULL constraint the very first time this runs
+    # against a database with no pre-existing "Parquet" collection.
+    collection = Collection.objects.filter(name="Parquet").first()
+    if collection is None:
+        collection = Collection.get_first_root_node().add_child(name="Parquet")
     parquet_filename = f"{node_item.html_id}.parquet"
 
     existing_doc = Document.objects.filter(

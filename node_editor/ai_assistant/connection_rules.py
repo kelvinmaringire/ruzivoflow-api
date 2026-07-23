@@ -34,6 +34,7 @@ NODE_NAME_ALIASES: Dict[str, str] = {
     "get_api": "Get API",
     "API": "Get API",
     "api": "Get API",
+    "read_sql": "Read SQL",
     "inspect": "Inspect",
     "data_profile": "Inspect",
     "flatten": "Flatten",

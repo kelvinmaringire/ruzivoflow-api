@@ -190,6 +190,68 @@
       }
     },
     {
+      "id": "read_sql",
+      "name": "Read SQL",
+      "version": 1,
+      "category": "Data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "db_type": {
+            "type": "string",
+            "enum": [
+              "postgresql",
+              "mysql"
+            ],
+            "default": "postgresql",
+            "description": "The database dialect to connect with."
+          },
+          "host": {
+            "type": "string",
+            "description": "Server address — a bare hostname/IP (localhost, 192.168.1.100), a \"host:port\" pair, or a full URL (e.g. https://ruzivoflow.com/). A port embedded here takes priority over the separate port field."
+          },
+          "port": {
+            "type": "integer",
+            "default": null,
+            "description": "Falls back to the dialect default (5432 for PostgreSQL, 3306 for MySQL) when omitted; auto-filled with that default in the UI when db_type changes."
+          },
+          "database": {
+            "type": "string",
+            "description": "Database/schema name."
+          },
+          "username": {
+            "type": "string",
+            "description": "Database user."
+          },
+          "password": {
+            "type": "string",
+            "default": "",
+            "description": "Database user's password, stored as plain text on the node (same as this app's other credential fields)."
+          },
+          "table": {
+            "type": "string",
+            "default": "",
+            "description": "A table to read in full, as an alternative to writing a query — set this instead of query. Ignored when query is also set."
+          },
+          "query": {
+            "type": "string",
+            "default": "",
+            "description": "SQL query to run (e.g. \"SELECT * FROM customers\") — as an alternative to table. Takes priority over table when both are set."
+          }
+        },
+        "required": [
+          "db_type",
+          "host",
+          "database",
+          "username"
+        ]
+      }
+    },
+    {
       "id": "inspect",
       "name": "Inspect",
       "version": 1,
