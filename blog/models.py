@@ -9,9 +9,6 @@ from wagtail.admin.panels import FieldPanel, MultiFieldPanel
 
 
 FULL_RICH_TEXT_FEATURES = [
-    "h1",
-    "h2",
-    "h3",
     "h4",
     "h5",
     "h6",
