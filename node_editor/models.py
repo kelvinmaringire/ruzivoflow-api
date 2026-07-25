@@ -131,6 +131,14 @@ class Connection(models.Model):
     sourceId = models.CharField(max_length=30)
     targetId = models.CharField(max_length=30)
 
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['workflow', 'sourceId', 'targetId'],
+                name='unique_connection_per_workflow',
+            ),
+        ]
+
     def __str__(self):
         return f'{self.sourceId} -> {self.targetId}'
 

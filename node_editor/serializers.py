@@ -94,6 +94,43 @@ class ConnectionSerializer(serializers.ModelSerializer):
         model = Connection
         fields = '__all__'
 
+    def validate(self, attrs):
+        """
+        The interactive drag-connect endpoint used to have no server-side
+        checks at all (only the frontend's client-side rejectInvalidConnection
+        gated it) — a race between a duplicate CONNECTION event and its own
+        in-flight POST could get two identical rows past that client-side
+        check, and Connection had no DB constraint to catch it either, so a
+        node like Merge (max 2 inputs) could silently end up with 3+ incoming
+        connections and its own "too many wires" UI would show instead of the
+        real join/preview panel. Mirrors the same evaluate_connection() rules
+        materialize_graph() already enforces for AI-assistant-proposed edges.
+        """
+        from .ai_assistant.connection_rules import evaluate_connection
+
+        workflow = attrs.get('workflow') or getattr(self.instance, 'workflow', None)
+        source_id = attrs.get('sourceId', getattr(self.instance, 'sourceId', None))
+        target_id = attrs.get('targetId', getattr(self.instance, 'targetId', None))
+        if workflow is None or not source_id or not target_id:
+            return attrs
+
+        node_types = dict(
+            NodeItem.objects.filter(workflow=workflow).values_list('html_id', 'original_id')
+        )
+        existing_source_ids = (
+            Connection.objects.filter(workflow=workflow, targetId=target_id)
+            .exclude(pk=getattr(self.instance, 'pk', None))
+            .values_list('sourceId', flat=True)
+        )
+        allowed, reason = evaluate_connection(
+            node_types.get(source_id),
+            node_types.get(target_id),
+            (node_types.get(sid) for sid in existing_source_ids),
+        )
+        if not allowed:
+            raise serializers.ValidationError(reason or 'This connection is not allowed.')
+        return attrs
+
 
 class WorkflowRunSerializer(serializers.ModelSerializer):
     workflow_id = serializers.IntegerField(source="workflow.id", read_only=True)
