@@ -40,13 +40,40 @@ def requirements_for_types(node_types: Sequence[str]) -> List[str]:
 
 def _collect_imports(plan: List[Dict[str, Any]]) -> List[str]:
     types = {step["type"] for step in plan}
-    lines = ["import numpy as np", "import pandas as pd"]
-    if "rest_api" in types:
+    # Embedded helper blocks (cleaning.py, aggregation.py) carry bare typing
+    # annotations (List[str], Dict[str, ...]) with no local "from typing
+    # import ..." — this future-import makes every annotation a lazy string
+    # instead of evaluating names that would otherwise be undefined here.
+    lines = ["from __future__ import annotations", "", "import numpy as np", "import pandas as pd"]
+    if "read_json" in types:
+        lines.append("import json")
+    if {"rest_api", "get_api"} & types:
         lines.append("import requests")
     if "read_sql" in types:
         lines.append("from sqlalchemy import create_engine")
         lines.append("from sqlalchemy.engine import URL")
+    if {"filter", "cleaning", "schema_editor", "fuzzy_join"} & types:
+        lines.append("import re")
+    if "schema_editor" in types:
+        lines.append("import ast")
+    if "fuzzy_join" in types:
+        lines.append("import unicodedata")
+        lines.append("from collections import defaultdict")
+        lines.append("from rapidfuzz import fuzz, process, utils")
+    if "split_data" in types:
+        lines.append("from sklearn.model_selection import train_test_split")
     return lines
+
+
+def _collect_helper_blocks(plan: List[Dict[str, Any]]) -> List[str]:
+    """Embedded verbatim-source blocks (see embedded_helpers.py), one per node
+    type that needs them, in first-appearance order, deduplicated."""
+    from node_editor.save_code.embedded_helpers import helper_blocks_for_types
+
+    types_in_order = [step["type"] for step in plan]
+    blocks = helper_blocks_for_types(types_in_order)
+    ordered_types = [t for t in dict.fromkeys(types_in_order) if t in blocks]
+    return [blocks[t] for t in ordered_types]
 
 
 def build_generated_python(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = None) -> str:
@@ -56,6 +83,10 @@ def build_generated_python(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any
     lines: List[str] = []
     lines.extend(_collect_imports(plan))
     lines.append("")
+
+    for block in _collect_helper_blocks(plan):
+        lines.append(block)
+        lines.append("")
 
     for step in plan:
         step_lines = list(step["lines"])

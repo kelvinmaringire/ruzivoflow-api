@@ -77,6 +77,18 @@ def _parse_column_list(raw) -> List[str]:
     return [str(c).strip() for c in raw if str(c).strip()]
 
 
+def _explicit_feature_columns(form_data: dict) -> Optional[List[str]]:
+    """None means "not specified — auto-detect from the data". An empty list
+    is treated the same way: the frontend only ever sends feature_columns
+    when the user picked specific columns (never an empty override), so a
+    stray `[]` (e.g. a schema-driven default filled in for an AI-created
+    node) must not be read as "select zero features"."""
+    explicit = _pick(form_data, "feature_columns", "featureColumns")
+    if not isinstance(explicit, list) or not explicit:
+        return None
+    return explicit
+
+
 def _id_column(form_data: dict) -> Optional[str]:
     raw = _pick(form_data, "id_column", "idColumn")
     if raw and str(raw).strip():
@@ -209,9 +221,7 @@ def _ml_config_from_form(
 
     passthrough = _passthrough_columns(form_data)
     ignored = _ignored_columns(form_data)
-    explicit = _pick(form_data, "feature_columns", "featureColumns")
-    if explicit is not None and not isinstance(explicit, list):
-        explicit = None
+    explicit = _explicit_feature_columns(form_data)
 
     resolved_target = (target or "").strip()
     candidates = (
@@ -318,9 +328,10 @@ def execute_feature_schema(
     passthrough = _passthrough_columns(form_data)
     ignored = _ignored_columns(form_data)
 
-    explicit = _pick(form_data, "feature_columns", "featureColumns")
-    if explicit is not None and not isinstance(explicit, list):
+    raw_explicit = _pick(form_data, "feature_columns", "featureColumns")
+    if raw_explicit is not None and not isinstance(raw_explicit, list):
         raise ValueError("feature_columns must be a list of column names.")
+    explicit = _explicit_feature_columns(form_data)
 
     feature_cols = _schema_feature_columns(df, target, passthrough, ignored, explicit)
     if not feature_cols:

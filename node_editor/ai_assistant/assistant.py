@@ -740,6 +740,32 @@ def materialize_graph(
                     "missing": missing,
                 })
 
+        # condition_router steps set their OWN true_branch/false_branch using the
+        # Planner's step refs (e.g. "n2"), not the generated html_id — a ref is
+        # only resolvable once every step in this batch has been created, since a
+        # router is typically listed before the steps it points to. Remap those
+        # refs to the real html_id now that ref_to_html is complete, so the stored
+        # values match the Connection rows created below (condition_router.py's
+        # run-time check compares true_branch/false_branch against exactly those
+        # direct downstream connections, and the node panel's dropdown shows
+        # whatever html_id is stored here).
+        for node_item in created_items:
+            if node_item.original_id != "condition_router":
+                continue
+            form_data = node_item.formData or {}
+            changed = False
+            for branch_key in ("true_branch", "false_branch"):
+                branch_refs = form_data.get(branch_key)
+                if not isinstance(branch_refs, list):
+                    continue
+                remapped = [ref_to_html.get(str(r).strip(), r) for r in branch_refs]
+                if remapped != branch_refs:
+                    form_data[branch_key] = remapped
+                    changed = True
+            if changed:
+                node_item.formData = form_data
+                node_item.save(update_fields=["formData"])
+
         existing_html_ids = set(
             NodeItem.objects.filter(workflow=workflow).values_list("html_id", flat=True)
         )

@@ -32,6 +32,14 @@ Rules:
 13. condition_router needs its downstream wiring set twice: once as normal, via the "from" of whichever step(s) it feeds, and again explicitly in its OWN form_data as true_branch/false_branch — a list of the exact ref(s) of the step(s) that should run on each branch (at least one of the two must be non-empty). Both must agree with each other.
 14. When improving an existing workflow: explain in "message" (markdown allowed). Add steps with new refs (n_new_1, etc.). Do not remove existing nodes — only suggest additions unless replacement is critical (then explain in message).
 15. Return valid JSON only — no markdown fences.
+16. Supervised machine learning requests MUST use this exact node order and chain — the run engine only allows connections shaped this way, so anything else fails at run time:
+    split_data → feature_select → preprocess → train → evaluation
+    - feature_select's form_data.target_column and train's form_data.target_column (same value) are the column being predicted. Work it out from the user's stated goal matched against real column names in the document preview (e.g. "predict which customers will churn" → a column like "churned"); only use a name the user gives you directly or one that clearly exists in the preview — never invent one. If nothing in the prompt or preview points to a plausible target, ask in "message" instead of guessing.
+    - train's form_data.task_type is "classification" when the target is a label/category (binary or a small set of discrete values) or "regression" when it's a continuous numeric quantity — infer this from the target column's values in the preview, or from the user's own wording ("predict the price" → regression; "predict whether/which..." → classification).
+    - split_data, preprocess, and evaluation inherit the target automatically from feature_select — do not set target_column again on those steps.
+    - If the request also involves scoring new/unseen data (a second document is attached, or the user describes new data to run the model on), add a predict step with exactly two "from" entries: the evaluation step's ref, and the ref of a separate reader step for that new data (that reader gets its own "from": []). Evaluation always feeds predict directly; nothing else may sit between them.
+    - If the user wants to know which features matter most (feature importance), add a feature_rank step with "from": [the evaluation step's ref] — feature_rank reads the trained model from evaluation, never from predict.
+    - Steps requested after predict (saving results, charting predictions, etc.) have no fixed order beyond feeding from predict.
 
 Catalog nodes:
 {catalog_json}

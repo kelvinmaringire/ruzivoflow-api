@@ -58,14 +58,19 @@ class SaveCodeCompilerTests(unittest.TestCase):
         code = build_generated_python(ir, emit_plan(ir))
         self.assertIn("import numpy as np", code)
         self.assertIn("import pandas as pd", code)
+        self.assertIn("import json", code)
         self.assertIn('filepath = "fuzzy_join_test_01_teams_primary.json"', code)
-        self.assertIn("df = pd.read_json(filepath)", code)
+        # read_json.py builds the DataFrame from json.load(...), not
+        # pd.read_json() (which auto-converts date-like/numeric-looking
+        # strings and can silently diverge from the real node's output).
+        self.assertIn("json_data = json.load(f)", code)
+        self.assertIn("df = pd.DataFrame(json_data)", code)
         self.assertIn("print(df.head())", code)
         self.assertNotIn("GRAPH_NODES", code)
         self.assertNotIn("PARAMETERS", code)
         self.assertNotIn("rf_read_json", code)
         self.assertNotIn("standalone runtime", code.lower())
-        self.assertLess(len(code), 800)
+        self.assertLess(len(code), 900)
 
         nb = build_notebook(ir, emit_plan(ir))
         self.assertEqual(len([c for c in nb["cells"] if c["cell_type"] == "code"]), 1)
@@ -90,7 +95,11 @@ class SaveCodeCompilerTests(unittest.TestCase):
         }
         code = build_generated_python(ir, emit_plan(ir))
         self.assertIn("df = pd.read_csv(filepath)", code)
-        self.assertIn('df = df.loc[(df["x"] == 1)].copy()', code)
+        # filter.py's apply_filter_pipeline (embedded verbatim) replaces the
+        # old hand-rolled df.loc[...] == comparison, which didn't match the
+        # real node's dtype-aware equals/compare semantics.
+        self.assertIn("def apply_filter_pipeline(", code)
+        self.assertIn("df = apply_filter_pipeline(df, filter_conditions)", code)
         self.assertNotIn("rf_filter", code)
 
     def test_requirements_include_plotly_and_lgbm(self):
