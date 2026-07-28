@@ -630,9 +630,12 @@ def plan_to_spec(plan: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(form_data, dict):
             form_data = {}
 
+        name = str(_pick(step, "name", default="")).strip()
+
         nodes.append({
             "ref": ref,
             "node_html_id": node_html_id,
+            "name": name,
             "position": positions[i],
             "form_data": form_data,
         })
@@ -719,7 +722,7 @@ def materialize_graph(
                 node=template,
                 original_name=template.name,
                 original_id=template.html_id[:20],
-                name=str(_pick(gnode, "name", default=template.name))[:20],
+                name=(str(_pick(gnode, "name", default="")).strip() or template.name)[:15],
                 html_id=html_id,
                 icon=template.icon,
                 type=template.type,

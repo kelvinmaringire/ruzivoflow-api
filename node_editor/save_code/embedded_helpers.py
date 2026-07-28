@@ -22,7 +22,20 @@ from __future__ import annotations
 import ast
 import importlib
 import inspect
-from typing import Dict, List, Sequence, Tuple
+import io
+import tokenize
+from typing import Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
+
+# Names a node's OWN emitted lines call (see emitters.py) — the export's
+# entry points into an embedded block. Unlike the block-internal helpers
+# below they can never be renamed away, because the call sites live in
+# emitters.py's f-strings, not in any block we rewrite here.
+_ENTRY_POINTS = frozenset({
+    "apply_filter_pipeline", "parse_filter_conditions", "run_aggregation",
+    "merge_pair", "run_fuzzy_join", "evaluate_condition", "resolve_column_value",
+    "run_split_data", "_run_pipeline", "execute_schema_editor",
+    "resolve_compiled_ops",
+})
 
 # node type -> ordered (module_path, name) pairs to embed, in dependency order.
 _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
@@ -42,34 +55,6 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.data.filter", "parse_filter_conditions"),
         ("node_editor.utils.data.filter", "apply_filter_pipeline"),
     ],
-    "cleaning": [
-        ("node_editor.utils.data.cleaning", "_coerce_bool"),
-        ("node_editor.utils.data.cleaning", "_step_is_enabled"),
-        ("node_editor.utils.data.cleaning", "_normalize_case_mode"),
-        ("node_editor.utils.data.cleaning", "_column_name_list"),
-        ("node_editor.utils.data.cleaning", "_string_like_columns"),
-        ("node_editor.utils.data.cleaning", "_text_clean_target_columns"),
-        ("node_editor.utils.data.cleaning", "_numeric_columns"),
-        ("node_editor.utils.data.cleaning", "_to_snake_case"),
-        ("node_editor.utils.data.cleaning", "_step_duplicates"),
-        ("node_editor.utils.data.cleaning", "_step_missing_values"),
-        ("node_editor.utils.data.cleaning", "_clean_text_series"),
-        ("node_editor.utils.data.cleaning", "_step_text_clean"),
-        ("node_editor.utils.data.cleaning", "_step_column_names"),
-        ("node_editor.utils.data.cleaning", "_iqr_mask"),
-        ("node_editor.utils.data.cleaning", "_step_outliers"),
-        ("node_editor.utils.data.cleaning", "_split_mapping_from"),
-        ("node_editor.utils.data.cleaning", "_coerce_mapped_to"),
-        ("node_editor.utils.data.cleaning", "_value_mapping_from_raw"),
-        ("node_editor.utils.data.cleaning", "_value_mapping_to_raw"),
-        ("node_editor.utils.data.cleaning", "_step_value_mapping"),
-        ("node_editor.utils.data.cleaning", "_validation_rule_kind"),
-        ("node_editor.utils.data.cleaning", "_rule_mask_invalid"),
-        ("node_editor.utils.data.cleaning", "_validation_rules_list"),
-        ("node_editor.utils.data.cleaning", "_validation_invalid_action"),
-        ("node_editor.utils.data.cleaning", "_step_validation"),
-        ("node_editor.utils.data.cleaning", "_run_pipeline"),
-    ],
     "aggregation": [
         ("node_editor.utils.data.aggregation", "_TIME_FREQ"),
         ("node_editor.utils.data.aggregation", "_OP_CANON"),
@@ -86,48 +71,6 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.data.aggregation", "_build_named_aggs"),
         ("node_editor.utils.data.aggregation", "_run_groupby_agg"),
         ("node_editor.utils.data.aggregation", "_post_process"),
-    ],
-    "schema_editor": [
-        ("node_editor.utils.data.schema_editor", "SCHEMA_VERSION"),
-        ("node_editor.utils.data.schema_editor", "EXECUTION_ORDER"),
-        ("node_editor.utils.data.schema_editor", "UI_STEP_TO_OP"),
-        ("node_editor.utils.data.schema_editor", "UI_DTYPE_ALIASES"),
-        ("node_editor.utils.data.schema_editor", "UnsupportedSchemaVersion"),
-        ("node_editor.utils.data.schema_editor", "SchemaOpError"),
-        ("node_editor.utils.data.schema_editor", "_coerce_bool"),
-        ("node_editor.utils.data.schema_editor", "_step_is_enabled"),
-        ("node_editor.utils.data.schema_editor", "_map_ui_dtype"),
-        ("node_editor.utils.data.schema_editor", "_strict"),
-        ("node_editor.utils.data.schema_editor", "_normalize_op"),
-        ("node_editor.utils.data.schema_editor", "_compile_ui_step"),
-        ("node_editor.utils.data.schema_editor", "compile_schema_pipeline"),
-        ("node_editor.utils.data.schema_editor", "resolve_compiled_ops"),
-        ("node_editor.utils.data.schema_editor", "_require_columns"),
-        ("node_editor.utils.data.schema_editor", "_apply_rename"),
-        ("node_editor.utils.data.schema_editor", "_apply_drop"),
-        ("node_editor.utils.data.schema_editor", "_apply_duplicate"),
-        ("node_editor.utils.data.schema_editor", "_parse_bool_series"),
-        ("node_editor.utils.data.schema_editor", "_cast_series"),
-        ("node_editor.utils.data.schema_editor", "_apply_cast"),
-        ("node_editor.utils.data.schema_editor", "_apply_reorder"),
-        ("node_editor.utils.data.schema_editor", "_apply_sort"),
-        ("node_editor.utils.data.schema_editor", "_apply_rank"),
-        ("node_editor.utils.data.schema_editor", "_UNSAFE_CALCULATE_EXPR"),
-        ("node_editor.utils.data.schema_editor", "_ALLOWED_CALCULATE_BINOPS"),
-        ("node_editor.utils.data.schema_editor", "_ALLOWED_CALCULATE_UNARYOPS"),
-        ("node_editor.utils.data.schema_editor", "_validate_calculate_ast"),
-        ("node_editor.utils.data.schema_editor", "_parse_calculate_expression"),
-        ("node_editor.utils.data.schema_editor", "_expression_has_string_literal"),
-        ("node_editor.utils.data.schema_editor", "_series_for_concat"),
-        ("node_editor.utils.data.schema_editor", "_numeric_operand"),
-        ("node_editor.utils.data.schema_editor", "_apply_numeric_binop"),
-        ("node_editor.utils.data.schema_editor", "_eval_calculate_ast"),
-        ("node_editor.utils.data.schema_editor", "_eval_calculate_expression"),
-        ("node_editor.utils.data.schema_editor", "_apply_calculate"),
-        ("node_editor.utils.data.schema_editor", "_OP_HANDLERS"),
-        ("node_editor.utils.data.schema_editor", "apply_schema_op"),
-        ("node_editor.utils.data.schema_editor", "_order_ops"),
-        ("node_editor.utils.data.schema_editor", "execute_schema_editor"),
     ],
     "merge": [
         ("node_editor.utils.data.merge", "_JOIN_TYPES"),
@@ -187,6 +130,84 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.machine_learning.split_data", "_detect_task_type"),
         ("node_editor.utils.machine_learning.split_data", "_stratify_class_check"),
     ],
+}
+
+# node type -> modular spec, for dispatcher-style nodes (cleaning/schema_editor)
+# whose real implementation is a fixed entry point plus a handful of
+# independent per-step handlers. A single cleaning node using only
+# "duplicates" has no business dragging in the text-clean/outlier/
+# value-mapping/validation machinery it never calls — "core" is always
+# embedded, "steps" are embedded only for the step names actually active on
+# this plan's node(s) (see emitters.py's _step_helper_key/_step_helper_selector).
+_MODULAR_SPECS: Dict[str, dict] = {
+    "cleaning": {
+        "module": "node_editor.utils.data.cleaning",
+        "core": ["_coerce_bool", "_step_is_enabled", "_run_pipeline"],
+        "steps": {
+            "duplicates": ["_step_duplicates"],
+            "missing_values": ["_step_missing_values"],
+            "text_clean": [
+                "_normalize_case_mode", "_column_name_list", "_string_like_columns",
+                "_text_clean_target_columns", "_clean_text_series", "_step_text_clean",
+            ],
+            "column_names": ["_to_snake_case", "_step_column_names"],
+            "outliers": ["_numeric_columns", "_iqr_mask", "_step_outliers"],
+            "value_mapping": [
+                "_string_like_columns", "_split_mapping_from", "_coerce_mapped_to",
+                "_value_mapping_from_raw", "_value_mapping_to_raw", "_step_value_mapping",
+            ],
+            "validation": [
+                "_validation_rule_kind", "_rule_mask_invalid", "_validation_rules_list",
+                "_validation_invalid_action", "_step_validation",
+            ],
+        },
+    },
+    "schema_editor": {
+        "module": "node_editor.utils.data.schema_editor",
+        "core": [
+            # compile_schema_pipeline / _compile_ui_step (the UI-shaped
+            # schema_pipeline -> compiled-op compiler) are not here: whenever
+            # the emitter can resolve ops at export time it bakes the result
+            # into "compiled", and resolve_compiled_ops returns on that
+            # branch without ever reaching the compiler. See "fallback_only"
+            # for the case where it can't.
+            "SCHEMA_VERSION", "UnsupportedSchemaVersion", "SchemaOpError",
+            "_coerce_bool", "_strict", "_normalize_op",
+            "resolve_compiled_ops", "_require_columns", "apply_schema_op",
+            "EXECUTION_ORDER", "_order_ops", "execute_schema_editor",
+        ],
+        # Keys double as both the step map and the real _OP_HANDLERS keys —
+        # order here is EXECUTION_ORDER's, purely for readable, stable output.
+        # _normalize_op's own "cast" branch (always embedded, in core) calls
+        # _map_ui_dtype too, but only when handed an op with op["op"]=="cast"
+        # — which only happens when "cast" is actually among this node's
+        # resolved ops — so it's a "cast"-step dependency, not core, despite
+        # being reachable from a core function.
+        "steps": {
+            "rename": ["_apply_rename"],
+            "drop": ["_apply_drop"],
+            "duplicate": ["_apply_duplicate"],
+            "cast": ["UI_DTYPE_ALIASES", "_map_ui_dtype", "_parse_bool_series", "_cast_series", "_apply_cast"],
+            "reorder": ["_apply_reorder"],
+            "sort": ["_apply_sort"],
+            "rank": ["_apply_rank"],
+            "calculate": [
+                "_UNSAFE_CALCULATE_EXPR", "_ALLOWED_CALCULATE_BINOPS", "_ALLOWED_CALCULATE_UNARYOPS",
+                "_validate_calculate_ast", "_parse_calculate_expression", "_expression_has_string_literal",
+                "_series_for_concat", "_numeric_operand", "_apply_numeric_binop",
+                "_eval_calculate_ast", "_eval_calculate_expression", "_apply_calculate",
+            ],
+        },
+        # Embedded only for a selector of None — the emitter couldn't resolve
+        # this node's ops at export time (unparseable, or an empty pipeline),
+        # so it passes the raw config through and resolve_compiled_ops has to
+        # run the real UI-step compiler at runtime to fail, or succeed,
+        # exactly the way the live node does.
+        "fallback_only": ["UI_STEP_TO_OP", "UI_DTYPE_ALIASES", "_map_ui_dtype",
+                          "_step_is_enabled", "_compile_ui_step", "compile_schema_pipeline"],
+        "handler_dict_name": "_OP_HANDLERS",
+        "handler_fn_prefix": "_apply_",
+    },
 }
 
 # Hand-written glue that mirrors a real function's control flow when the
@@ -414,21 +435,193 @@ def _get_toplevel_source(module, name: str) -> str:
     raise ValueError(f"{name!r} not found at module top level of {module.__name__}")
 
 
-def helper_block(ntype: str) -> str:
-    """Render the embedded source block for one node type (empty if none registered)."""
+def _toplevel_name(source: str) -> str:
+    """The single top-level name a rendered source part defines."""
+    node = ast.parse(source).body[0]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        return node.name
+    if isinstance(node, ast.Assign):
+        return node.targets[0].id
+    if isinstance(node, ast.AnnAssign):
+        return node.target.id
+    raise ValueError(f"Cannot determine the name defined by: {source[:60]!r}")
+
+
+def _modular_helper_parts(
+    ntype: str, selector: Optional[FrozenSet[str]]
+) -> List[Tuple[str, str]]:
+    spec = _MODULAR_SPECS[ntype]
+    mod = importlib.import_module(spec["module"])
+    all_steps: List[str] = list(spec["steps"].keys())
+    active_steps = all_steps if selector is None else [s for s in all_steps if s in selector]
+
+    names: List[str] = list(spec["core"])
+    if selector is None:
+        for n in spec.get("fallback_only", ()):
+            if n not in names:
+                names.append(n)
+    for step in active_steps:
+        for n in spec["steps"][step]:
+            if n not in names:
+                names.append(n)
+
+    parts = [(n, _get_toplevel_source(mod, n)) for n in names]
+
+    handler_dict_name = spec.get("handler_dict_name")
+    if handler_dict_name and active_steps:
+        prefix = spec["handler_fn_prefix"]
+        entries = ", ".join(f'"{s}": {prefix}{s}' for s in active_steps)
+        parts.append((handler_dict_name, f"{handler_dict_name} = {{{entries}}}"))
+
+    return parts
+
+
+def _helper_parts(
+    ntype: str, selector: Optional[FrozenSet[str]] = None
+) -> List[Tuple[str, str]]:
+    """(defined name, exact source) for each top-level item of one block."""
+    if ntype in _MODULAR_SPECS:
+        return _modular_helper_parts(ntype, selector)
     items = _SOURCE_ITEMS.get(ntype)
     if not items:
-        return ""
-    parts: List[str] = []
-    for mod_path, name in items:
-        mod = importlib.import_module(mod_path)
-        parts.append(_get_toplevel_source(mod, name))
+        return []
+    parts = [
+        (name, _get_toplevel_source(importlib.import_module(mod_path), name))
+        for mod_path, name in items
+    ]
     extra = _EXTRA_SOURCE.get(ntype)
     if extra:
-        parts.append(extra)
-    return "\n\n\n".join(parts)
+        parts.append((_toplevel_name(extra), extra))
+    return parts
 
 
-def helper_blocks_for_types(types: Sequence[str]) -> Dict[str, str]:
-    """One rendered block per distinct node type in ``types`` that has a registry entry."""
-    return {t: helper_block(t) for t in dict.fromkeys(types) if t in _SOURCE_ITEMS}
+def _tokenwise_rename(source: str, renames: Mapping[str, str]) -> str:
+    """
+    Rename identifiers in `source`, rewriting NAME tokens only.
+
+    Deliberately not a regex over the text: a bare `\\b_pick\\b` would also
+    hit the word inside a docstring, a comment, or an error-message f-string,
+    and those are part of the verbatim source we're contracted to preserve.
+    Tokenizing also skips attribute access (`obj._pick`), which belongs to
+    the object, not to us. Everything not renamed stays byte-identical —
+    each edit is spliced back in at the token's own line/column.
+    """
+    if not renames:
+        return source
+    lines = source.splitlines(keepends=True)
+    edits: List[Tuple[int, int, int, str]] = []
+    after_dot = False
+    for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+        if tok.type == tokenize.NAME:
+            if not after_dot and tok.string in renames:
+                edits.append((tok.start[0], tok.start[1], tok.end[1], renames[tok.string]))
+            after_dot = False
+        elif tok.type == tokenize.OP:
+            after_dot = tok.string == "."
+        elif tok.type not in (
+            tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE,
+            tokenize.INDENT, tokenize.DEDENT,
+        ):
+            after_dot = False
+    for row, col_start, col_end, new in reversed(edits):
+        line = lines[row - 1]
+        lines[row - 1] = line[:col_start] + new + line[col_end:]
+    return "".join(lines)
+
+
+def _resolve_collisions(
+    parts_by_type: Dict[str, List[Tuple[str, str]]]
+) -> Dict[str, List[Tuple[str, str]]]:
+    """
+    Make blocks that share a module-level name safe to concatenate.
+
+    The real modules each own their namespace, so several of them define a
+    private helper of the same name — `_pick`, `_truthy`, `_coerce_bool`,
+    `_normalize_op`, `_try_parse_number`, `_OPERATOR_ALIASES`,
+    `_SUPPORTED_OPS`. Pasted into one script they land in one namespace and
+    the last definition wins, silently rebinding it for the earlier block
+    too. aggregation's `_normalize_op(raw: str)` vs schema_editor's
+    `_normalize_op(op: dict)` crashes outright; filter vs condition_router
+    quietly swaps the operator table and returns wrong rows.
+
+    Two outcomes:
+      - Same source in every block (`_pick`): keep the first, drop the rest.
+        One definition is what a hand-written script would have anyway.
+      - Differing source: qualify each with its own type, so
+        `_normalize_op` becomes `_aggregation_normalize_op` /
+        `_schema_editor_normalize_op` and each block calls its own.
+    """
+    owners: Dict[str, List[str]] = {}
+    sources: Dict[str, Dict[str, str]] = {}
+    for ntype, parts in parts_by_type.items():
+        for name, src in parts:
+            owners.setdefault(name, []).append(ntype)
+            sources.setdefault(name, {})[ntype] = src
+
+    drops: Dict[str, Set[str]] = {t: set() for t in parts_by_type}
+    renames: Dict[str, Dict[str, str]] = {t: {} for t in parts_by_type}
+    for name, types in owners.items():
+        if len(types) < 2:
+            continue
+        if len(set(sources[name].values())) == 1:
+            for t in types[1:]:
+                drops[t].add(name)
+            continue
+        if name in _ENTRY_POINTS:
+            # Renaming would strand the call site emitters.py writes. No
+            # current pair collides here; fail loudly rather than ship a
+            # script whose entry point resolves to another node's helper.
+            raise ValueError(
+                f"Entry point {name!r} is defined differently by "
+                f"{sorted(types)}; it cannot be disambiguated by renaming."
+            )
+        for t in types:
+            renames[t][name] = f"_{t}_{name.lstrip('_')}"
+
+    resolved: Dict[str, List[Tuple[str, str]]] = {}
+    for ntype, parts in parts_by_type.items():
+        kept = [(n, s) for n, s in parts if n not in drops[ntype]]
+        rename_map = renames[ntype]
+        resolved[ntype] = [
+            (rename_map.get(n, n), _tokenwise_rename(s, rename_map)) for n, s in kept
+        ]
+    return resolved
+
+
+def helper_block(ntype: str, selector: Optional[FrozenSet[str]] = None) -> str:
+    """
+    Render the embedded source block for one node type (empty if none
+    registered). For a modular type (cleaning, schema_editor), ``selector``
+    restricts embedding to that set of step/op names — None means "every
+    step this type supports" (used when a node's config couldn't be safely
+    narrowed, e.g. an unparseable pipeline — fall back to the full block).
+
+    Renders this type in isolation, so it does no cross-block collision
+    handling; go through helper_blocks_for_types when emitting more than one.
+    """
+    return "\n\n\n".join(src for _, src in _helper_parts(ntype, selector))
+
+
+def helper_blocks_for_types(
+    type_selectors: Mapping[str, Optional[FrozenSet[str]]]
+) -> Dict[str, str]:
+    """
+    One rendered block per distinct node type with a registry entry, already
+    de-collided against each other (see _resolve_collisions).
+
+    ``type_selectors`` maps each type to its selector (see helper_block) —
+    for a modular type, generate.py has already unioned every plan step's
+    active-step set across every node of that type, so the shared block
+    covers everything any of them actually calls, and nothing they don't.
+    Iteration order is the plan's first-appearance order, which decides
+    which block keeps a shared definition and which defer to it.
+    """
+    parts_by_type = {
+        t: _helper_parts(t, selector)
+        for t, selector in type_selectors.items()
+        if t in _SOURCE_ITEMS or t in _MODULAR_SPECS
+    }
+    return {
+        t: "\n\n\n".join(src for _, src in parts)
+        for t, parts in _resolve_collisions(parts_by_type).items()
+    }

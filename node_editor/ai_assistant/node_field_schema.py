@@ -40,6 +40,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List
 
+from node_editor.utils.data.aggregation import _is_pivot_mode as _agg_is_pivot_mode
+
 NODE_FIELD_SCHEMA: Dict[str, Dict[str, List]] = {
     "read_csv": {"required": ["file_id"]},
     "read_excel": {"required": ["file_id"]},
@@ -57,15 +59,18 @@ NODE_FIELD_SCHEMA: Dict[str, Dict[str, List]] = {
 
     "flatten": {"required": ["nested_columns"]},
     "filter": {"required_one_of": [["filter_pipeline", "filter_column"]]},
-    # The real rule (pivot_rows) OR (aggregation_rules AND (group_by OR
-    # time_bucket)) isn't expressible by this flat required/required_one_of
-    # shape — _aggregation_missing below is what actually enforces it. Listing
-    # group_by as "required" here only feeds build_node_catalog's Planner
-    # hint (and its required_field_shapes lookup) so group_by isn't left out
-    # the way it was when this only listed aggregation_rules/pivot_rows.
+    # The real rule — (pivot_mode AND pivot_rows AND pivot_values) OR
+    # (aggregation_rules AND (group_by OR time_bucket)) — isn't expressible by
+    # this flat required/required_one_of shape; _aggregation_missing below is
+    # what actually enforces it. The extra names here only feed
+    # build_node_catalog's Planner hint (and its required_field_shapes
+    # lookup). pivot_mode and pivot_values earn their place the same way
+    # group_by did: leaving them out is how the Planner came back with
+    # pivot_rows alone, on a node whose pivot_mode default is False — so the
+    # group-by branch ran and failed with "Add at least one aggregation rule".
     "aggregation": {
         "required_one_of": [["aggregation_rules", "pivot_rows"]],
-        "required": ["group_by"],
+        "required": ["group_by", "pivot_mode", "pivot_values"],
     },
 
     "merge": {"required_one_of": [["join_keys", "key_mappings", "left_on"]]},
@@ -128,9 +133,39 @@ def _has_time_bucket(form_data: Dict[str, Any]) -> bool:
     return bool(form_data.get("time_bucket_column")) and bool(form_data.get("time_bucket"))
 
 
+def _has_columns(value: Any) -> bool:
+    """True when a pivot_rows/pivot_values-shaped field names a real column."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, list):
+        return any(c is not None and str(c).strip() for c in value)
+    return False
+
+
 def _aggregation_missing(form_data: Dict[str, Any]) -> List[str]:
-    if form_data.get("pivot_rows"):
-        return []
+    # aggregate_dataframe picks its branch with _is_pivot_mode() — imported
+    # here rather than re-implemented, so "which branch will actually run"
+    # can't drift from what the handler does. Each branch is then checked
+    # against what that branch alone needs.
+    if _agg_is_pivot_mode(form_data):
+        missing: List[str] = []
+        if not _has_columns(form_data.get("pivot_rows")):
+            missing.append("pivot_rows (pivot mode needs at least one row key)")
+        if not _has_columns(form_data.get("pivot_values")):
+            missing.append("pivot_values (pivot mode needs at least one value column)")
+        return missing
+
+    # Group-by branch. Pivot fields filled in while pivot_mode is still off
+    # used to pass: a truthy pivot_rows was accepted as proof of a pivot
+    # config without ever checking the switch. The node was reported complete,
+    # then died at run time on "Add at least one aggregation rule (column +
+    # operation)" — because group-by is the branch that actually ran, and it
+    # ignores pivot_rows entirely.
+    if _has_columns(form_data.get("pivot_rows")) or _has_columns(form_data.get("pivot_values")):
+        return [
+            "pivot_mode: true — pivot_rows/pivot_values are set but pivot mode is "
+            "off, so the group-by branch runs instead and ignores them",
+        ]
     if not _has_rule_with_column(form_data.get("aggregation_rules")):
         return ["aggregation_rules or pivot_rows (need at least one real rule: column + operation)"]
     # Reported live: aggregation_rules alone isn't enough outside pivot mode —

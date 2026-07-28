@@ -29,25 +29,42 @@ def resolve_document_export_path(file_id: Any) -> Optional[str]:
     """
     Resolve an offline-friendly relative filename for reader nodes.
 
-    Prefer the uploaded Document's basename so exported scripts look for
-    `./myfile.json` next to the .py / .ipynb (not a Docker media absolute path).
+    Prefer the Document's title — the original, human-given filename the
+    user uploaded (e.g. "orders.json") — over the physical storage path,
+    which Django/Wagtail renames on a collision (e.g. "orders_i7milRD.json").
+    That storage suffix is meaningless once the file is re-placed next to
+    the exported .py/.ipynb, so it would only make the script harder to read
+    and immediately need editing anyway.
+
+    Wagtail's title field doesn't always keep the extension (a document
+    titled just "orders" is common), so the stored file's extension is
+    reattached when the title is missing one — pd.read_json()/read_csv()
+    open by path, and an extensionless "orders" would 404 against a real
+    "orders.json" sitting next to the script.
     """
     if file_id is None:
         return None
     try:
-        from pathlib import Path
         from wagtail.documents.models import Document
         doc = Document.objects.get(id=int(file_id))
     except Exception:
         return None
+
+    from pathlib import Path
+
+    stored_name = ""
     try:
-        name = Path(getattr(doc.file, "name", "") or "").name
-        if name:
-            return name
+        stored_name = Path(getattr(doc.file, "name", "") or "").name
     except Exception:
-        pass
+        stored_name = ""
+    stored_ext = Path(stored_name).suffix
+
     title = (getattr(doc, "title", None) or "").strip()
-    return title or None
+    if title:
+        if stored_ext and not title.lower().endswith(stored_ext.lower()):
+            title = f"{title}{stored_ext}"
+        return title
+    return stored_name or None
 
 
 def incoming_map(edges: Sequence[dict]) -> Dict[str, List[str]]:

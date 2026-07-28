@@ -3,6 +3,7 @@ from django.test import SimpleTestCase
 from node_editor.ai_assistant.node_field_schema import (
     missing_required_fields,
 )
+from node_editor.utils.node_schemas import default_form_data
 
 
 class MissingRequiredFieldsTestCase(SimpleTestCase):
@@ -50,7 +51,63 @@ class MissingRequiredFieldsTestCase(SimpleTestCase):
 
     def test_aggregation_pivot_mode_passes_without_aggregation_rules(self):
         self.assertEqual(
-            missing_required_fields("aggregation", {"pivot_rows": ["region"]}), []
+            missing_required_fields(
+                "aggregation",
+                {
+                    "pivot_mode": True,
+                    "pivot_rows": ["region"],
+                    "pivot_values": ["quantity"],
+                    "pivot_aggfunc": "sum",
+                },
+            ),
+            [],
+        )
+
+    def test_aggregation_mode_pivot_alias_passes(self):
+        # aggregate_dataframe honors aggregation_mode: "pivot" over pivot_mode,
+        # so the validator has to read the branch the same way.
+        self.assertEqual(
+            missing_required_fields(
+                "aggregation",
+                {
+                    "aggregation_mode": "pivot",
+                    "pivot_rows": ["region"],
+                    "pivot_values": ["quantity"],
+                },
+            ),
+            [],
+        )
+
+    # --- Reported live: an AI-generated "Pivot Sales" node stored
+    # pivot_rows: ["region"] on top of default_form_data's pivot_mode: False,
+    # with no pivot_values and no aggregation_rules. missing_required_fields
+    # treated a truthy pivot_rows as proof of a complete pivot config without
+    # checking the switch, so the node was reported ready and then failed the
+    # workflow run with "Add at least one aggregation rule (column +
+    # operation)" — raised by the group-by branch, which is what actually ran.
+
+    def test_aggregation_pivot_rows_without_pivot_mode_flagged(self):
+        self.assertTrue(
+            missing_required_fields(
+                "aggregation",
+                {**default_form_data("aggregation"), "pivot_rows": ["region"]},
+            )
+        )
+
+    def test_aggregation_pivot_mode_without_values_flagged(self):
+        self.assertTrue(
+            missing_required_fields(
+                "aggregation",
+                {"pivot_mode": True, "pivot_rows": ["region"]},
+            )
+        )
+
+    def test_aggregation_pivot_mode_without_rows_flagged(self):
+        self.assertTrue(
+            missing_required_fields(
+                "aggregation",
+                {"pivot_mode": True, "pivot_values": ["quantity"]},
+            )
         )
 
     # --- Reported live: an AI-generated aggregation node had valid

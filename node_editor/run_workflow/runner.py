@@ -343,6 +343,7 @@ def run_workflow(
         "status": workflow_run.status,
         "error_message": workflow_run.error_message,
         "node_count": len(logs),
+        "triggered_by": workflow_run.triggered_by,
     }
     if graph_document is not None:
         completion_payload["graph_document"] = graph_document

@@ -80,6 +80,7 @@ def run_workflow_task(
                 "workflow_id": workflow_id,
                 "status": "failed",
                 "error_message": str(exc),
+                "triggered_by": workflow_run.triggered_by,
             },
         )
 

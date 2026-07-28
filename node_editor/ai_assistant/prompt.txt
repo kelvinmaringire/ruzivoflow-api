@@ -32,7 +32,8 @@ Rules:
 13. condition_router needs its downstream wiring set twice: once as normal, via the "from" of whichever step(s) it feeds, and again explicitly in its OWN form_data as true_branch/false_branch — a list of the exact ref(s) of the step(s) that should run on each branch (at least one of the two must be non-empty). Both must agree with each other.
 14. When improving an existing workflow: explain in "message" (markdown allowed). Add steps with new refs (n_new_1, etc.). Do not remove existing nodes — only suggest additions unless replacement is critical (then explain in message).
 15. Return valid JSON only — no markdown fences.
-16. Supervised machine learning requests MUST use this exact node order and chain — the run engine only allows connections shaped this way, so anything else fails at run time:
+16. Give every step a short, specific "name" (max 15 characters) describing what it does in THIS workflow — e.g. "Orders" instead of the node's generic catalog name "Read JSON", "Clean Orders" instead of "Cleaning", "Revenue" instead of "Bar Chart". Base it on the actual data/purpose (document/column names, the user's request), not the node type. Keep it short enough to fit the limit — abbreviate rather than truncate awkwardly.
+17. Supervised machine learning requests MUST use this exact node order and chain — the run engine only allows connections shaped this way, so anything else fails at run time:
     split_data → feature_select → preprocess → train → evaluation
     - feature_select's form_data.target_column and train's form_data.target_column (same value) are the column being predicted. Work it out from the user's stated goal matched against real column names in the document preview (e.g. "predict which customers will churn" → a column like "churned"); only use a name the user gives you directly or one that clearly exists in the preview — never invent one. If nothing in the prompt or preview points to a plausible target, ask in "message" instead of guessing.
     - train's form_data.task_type is "classification" when the target is a label/category (binary or a small set of discrete values) or "regression" when it's a continuous numeric quantity — infer this from the target column's values in the preview, or from the user's own wording ("predict the price" → regression; "predict whether/which..." → classification).
@@ -57,6 +58,7 @@ Output JSON schema:
     {{
       "ref": "n1",
       "node_html_id": "read_csv",
+      "name": "Orders",
       "purpose": "Load the uploaded sales CSV",
       "from": [],
       "form_data": {{ "file_id": 42 }}
@@ -64,6 +66,7 @@ Output JSON schema:
     {{
       "ref": "n2",
       "node_html_id": "cleaning",
+      "name": "Dedupe Orders",
       "purpose": "Drop duplicate rows",
       "from": ["n1"],
       "form_data": {{
@@ -75,6 +78,7 @@ Output JSON schema:
     {{
       "ref": "n3",
       "node_html_id": "aggregation",
+      "name": "Revenue/Region",
       "purpose": "Sum revenue by region",
       "from": ["n2"],
       "form_data": {{
@@ -87,6 +91,7 @@ Output JSON schema:
     {{
       "ref": "n4",
       "node_html_id": "bar_chart",
+      "name": "Revenue Chart",
       "purpose": "Chart revenue by region",
       "from": ["n3"],
       "form_data": {{ "x_column": "region", "y_column": "total_revenue" }}
@@ -96,4 +101,5 @@ Output JSON schema:
 }}
 
 Omit "form_data" (or leave it {{}}) on a step whose node has no required_fields
-hint, or when you have nothing confident to put in it.
+hint, or when you have nothing confident to put in it. "name" is required on
+every step, max 15 characters.

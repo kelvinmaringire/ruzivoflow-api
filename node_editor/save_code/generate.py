@@ -3,10 +3,18 @@ Generate plain, readable Python / Jupyter from a workflow export IR.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Sequence
+import re
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from node_editor.save_code.constants import normalize_type
 from node_editor.save_code.emitters import emit_plan
+
+_PX_CHART_TYPES = {"bar_chart", "line_chart", "scatter_plot", "pie_chart", "time_series", "box_plot"}
+_GO_CHART_TYPES = {"heatmap", "treemap"}
+
+# typing names an embedded helper block may annotate with — imported only
+# when the rendered code actually mentions one (see _import_specs).
+_TYPING_NAMES = ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")
 
 
 def requirements_for_types(node_types: Sequence[str]) -> List[str]:
@@ -38,53 +46,159 @@ def requirements_for_types(node_types: Sequence[str]) -> List[str]:
     return sorted(req)
 
 
-def _collect_imports(plan: List[Dict[str, Any]]) -> List[str]:
-    types = {step["type"] for step in plan}
-    # Embedded helper blocks (cleaning.py, aggregation.py) carry bare typing
-    # annotations (List[str], Dict[str, ...]) with no local "from typing
-    # import ..." — this future-import makes every annotation a lazy string
-    # instead of evaluating names that would otherwise be undefined here.
-    lines = ["from __future__ import annotations", "", "import numpy as np", "import pandas as pd"]
-    if "read_json" in types:
-        lines.append("import json")
-    if {"rest_api", "get_api"} & types:
-        lines.append("import requests")
-    if "read_sql" in types:
-        lines.append("from sqlalchemy import create_engine")
-        lines.append("from sqlalchemy.engine import URL")
-    if {"filter", "cleaning", "schema_editor", "fuzzy_join"} & types:
-        lines.append("import re")
-    if "schema_editor" in types:
-        lines.append("import ast")
-    if "fuzzy_join" in types:
-        lines.append("import unicodedata")
-        lines.append("from collections import defaultdict")
-        lines.append("from rapidfuzz import fuzz, process, utils")
-    if "split_data" in types:
-        lines.append("from sklearn.model_selection import train_test_split")
-    return lines
+def _helper_block_specs(plan: List[Dict[str, Any]]) -> List[Tuple[int, str]]:
+    """
+    Embedded verbatim-source blocks (see embedded_helpers.py), one per
+    distinct helper key actually called by this plan, each paired with the
+    index of the EARLIEST plan step that calls it.
 
+    A block is emitted per-step (via step["helper_key"], set by
+    emit_plan/_step_helper_key), not per-type: a filter/cleaning node with
+    nothing configured, or a merge reducible to a plain df.merge() call,
+    sets helper_key to None and so contributes nothing here — the whole
+    point is not dragging in a block's ~150 lines of verbatim source (or
+    the imports only its internals need) for a node that never calls it.
 
-def _collect_helper_blocks(plan: List[Dict[str, Any]]) -> List[str]:
-    """Embedded verbatim-source blocks (see embedded_helpers.py), one per node
-    type that needs them, in first-appearance order, deduplicated."""
+    For a modular type (cleaning, schema_editor), each step also carries a
+    "helper_selector" — the specific step/op names IT uses. When the plan
+    has two nodes of the same modular type with different active steps
+    (e.g. one cleaning node just deduping, another just validating), the
+    selectors are unioned so the one shared block covers everything either
+    of them calls — a selector of None ("full block", used when a node's
+    config couldn't be safely narrowed) always wins the union. The block
+    then lands on the FIRST of those nodes, which is the earliest cell it
+    has to exist by for every caller to find it already defined.
+    """
     from node_editor.save_code.embedded_helpers import helper_blocks_for_types
 
-    types_in_order = [step["type"] for step in plan]
-    blocks = helper_blocks_for_types(types_in_order)
-    ordered_types = [t for t in dict.fromkeys(types_in_order) if t in blocks]
-    return [blocks[t] for t in ordered_types]
+    first_index: Dict[str, int] = {}
+    selectors: Dict[str, Optional[Any]] = {}
+    for i, step in enumerate(plan):
+        key = step.get("helper_key")
+        if not key:
+            continue
+        incoming = step.get("helper_selector")
+        if key not in selectors:
+            first_index[key] = i
+            selectors[key] = incoming
+        elif selectors[key] is not None and incoming is not None:
+            selectors[key] = selectors[key] | incoming
+        else:
+            selectors[key] = None
+
+    blocks = helper_blocks_for_types(selectors)
+    # first_index preserves first-appearance order (dicts are insertion-ordered).
+    return [(first_index[k], blocks[k]) for k in first_index if blocks.get(k)]
+
+
+def _import_specs(
+    plan: List[Dict[str, Any]],
+    block_specs: Sequence[Tuple[int, str]],
+) -> List[Tuple[int, str]]:
+    """
+    Every import actually needed by this specific plan and nothing else,
+    each paired with the index of the earliest plan step that needs it.
+
+    Two different gates are used deliberately:
+      - json/requests/sqlalchemy/plotly/sklearn are referenced directly by a
+        node's OWN emitted lines, so they're gated on that node TYPE being
+        present at all (step["type"]).
+      - typing/numpy/re/ast are referenced only from inside embedded helper
+        bodies, and WHICH of them a block needs depends on which slice of
+        that block got embedded. A schema_editor node that only sorts pulls
+        in neither `ast` (used solely by the "calculate" op's expression
+        parser) nor `re` (solely by "rank"/"calculate"), so gating on the
+        node type — or even on the helper key — imports modules the script
+        never touches. They're gated instead on the rendered text actually
+        referencing the module, which is exact by construction: these are
+        all module-qualified call sites (`np.`, `re.`, `ast.`) or bare
+        typing names used in annotations.
+
+    fuzzy_join's unicodedata/defaultdict/rapidfuzz stay keyed off its block
+    being present: that block is all-or-nothing, and `process`/`utils` are
+    too generic to match on text alone.
+    """
+    types: Dict[str, int] = {}
+    for i, step in enumerate(plan):
+        types.setdefault(step["type"], i)
+
+    # A module/name may be referenced by an embedded block or by a node's own
+    # emitted lines; the import has to land no later than the first of either.
+    scan: List[Tuple[int, str]] = list(block_specs)
+    scan += [(i, "\n".join(step["lines"])) for i, step in enumerate(plan)]
+
+    def first_type(*names: str) -> Optional[int]:
+        found = [types[n] for n in names if n in types]
+        return min(found) if found else None
+
+    def first_ref(pattern: str) -> Optional[int]:
+        rx = re.compile(pattern)
+        found = [i for i, text in scan if rx.search(text)]
+        return min(found) if found else None
+
+    specs: List[Tuple[int, str]] = [(0, "import pandas as pd")]
+
+    # Real "from typing import ..." rather than "from __future__ import
+    # annotations": the future-import is a compiler flag, not a namespace
+    # binding, and isn't guaranteed to carry over between separately
+    # executed notebook cells. A plain import always does.
+    typing_used = {n: first_ref(rf"\b{n}\b") for n in _TYPING_NAMES}
+    typing_used = {n: i for n, i in typing_used.items() if i is not None}
+    if typing_used:
+        names = ", ".join(n for n in _TYPING_NAMES if n in typing_used)
+        specs.append((min(typing_used.values()), f"from typing import {names}"))
+
+    for pattern, line in ((r"\bnp\.", "import numpy as np"),):
+        i = first_ref(pattern)
+        if i is not None:
+            specs.append((i, line))
+
+    i = first_type("read_json")
+    if i is not None:
+        specs.append((i, "import json"))
+    i = first_type("rest_api", "get_api")
+    if i is not None:
+        specs.append((i, "import requests"))
+    i = first_type("read_sql")
+    if i is not None:
+        specs.append((i, "from sqlalchemy import create_engine"))
+        specs.append((i, "from sqlalchemy.engine import URL"))
+    for pattern, line in ((r"\bre\.", "import re"), (r"\bast\.", "import ast")):
+        i = first_ref(pattern)
+        if i is not None:
+            specs.append((i, line))
+    i = first_ref(r"\bpreprocess_string\b")
+    if i is not None:
+        specs.append((i, "import unicodedata"))
+        specs.append((i, "from collections import defaultdict"))
+        specs.append((i, "from rapidfuzz import fuzz, process, utils"))
+    i = first_type("split_data")
+    if i is not None:
+        # Needed whether or not the full run_split_data helper is embedded —
+        # the no-stratification bypass calls train_test_split() directly.
+        specs.append((i, "from sklearn.model_selection import train_test_split"))
+    i = first_type(*_PX_CHART_TYPES)
+    if i is not None:
+        specs.append((i, "import plotly.express as px"))
+    i = first_type(*_GO_CHART_TYPES)
+    if i is not None:
+        specs.append((i, "import plotly.graph_objects as go"))
+    return specs
 
 
 def build_generated_python(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = None) -> str:
     if plan is None:
         plan = emit_plan(ir)
 
+    block_specs = _helper_block_specs(plan)
+
+    # A .py script reads top-down, so it keeps the conventional shape:
+    # every import at the top, then the helper definitions, then the body.
     lines: List[str] = []
-    lines.extend(_collect_imports(plan))
+    lines.extend(line for _, line in _import_specs(plan, block_specs))
     lines.append("")
 
-    for block in _collect_helper_blocks(plan):
+    for _, block in block_specs:
         lines.append(block)
         lines.append("")
 
@@ -96,37 +210,94 @@ def build_generated_python(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any
         lines.append("")
 
     if plan:
+        final_var = plan[-1].get("out_var", "df")
         lines.extend([
-            "print(df.head())",
+            f"print({final_var}.head())",
             "",
         ])
 
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _code_cell(lines: List[str]) -> Dict[str, Any]:
+    return {
+        "cell_type": "code",
+        "execution_count": None,
+        "metadata": {},
+        "outputs": [],
+        "source": [line + "\n" for line in lines] if lines else [],
+    }
+
+
 def build_notebook(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """
+    One cell per node_item (matching how the workflow itself is laid out) —
+    but no separate "setup" cells. Imports and embedded helper functions are
+    prepended to the cell of the node that needs them (there's nothing
+    useful to look at in an imports-only cell before any real code runs),
+    and the final dataframe preview is appended to the LAST node's own cell
+    as a bare `{var}.head()` expression — Jupyter renders a trailing
+    expression as a rich HTML table, which `print(...)` would just flatten
+    to plain text, so no separate print-only cell either.
+
+    Setup lands on the node that needs it, not all on cell 1: a schema-editor
+    node three cells down is the only thing calling execute_schema_editor,
+    so its ~150 lines of embedded source belong in ITS cell, next to the
+    call, rather than burying that cell-1 read_csv under machinery it has
+    nothing to do with. Cells still run top-down, so a definition placed on
+    the first node that calls it is always in scope for later ones too.
+
+    The one exception is a python_code node: whatever import statements the
+    user's own pasted code contains stay exactly where the user put them,
+    inline in that node's cell — we never rewrite user code.
+    """
     if plan is None:
         plan = emit_plan(ir)
 
-    script = build_generated_python(ir, plan)
+    cells: List[Dict[str, Any]] = [
+        {
+            "cell_type": "markdown",
+            "metadata": {},
+            "source": [
+                f"# {ir['workflow_name']}\n",
+                "Readable code export from Ruzivoflow.\n",
+            ],
+        },
+    ]
+
+    if not plan:
+        return _notebook_payload(ir, cells)
+
+    block_specs = _helper_block_specs(plan)
+    imports_by_cell: Dict[int, List[str]] = {}
+    for idx, line in _import_specs(plan, block_specs):
+        imports_by_cell.setdefault(idx, []).append(line)
+    blocks_by_cell: Dict[int, List[str]] = {}
+    for idx, block in block_specs:
+        blocks_by_cell.setdefault(idx, []).append(block)
+
+    last_index = len(plan) - 1
+    for idx, step in enumerate(plan):
+        setup_lines: List[str] = list(imports_by_cell.get(idx, []))
+        for block in blocks_by_cell.get(idx, []):
+            if setup_lines:
+                setup_lines.append("")
+                setup_lines.append("")
+            setup_lines.extend(block.split("\n"))
+
+        cell_lines = list(step["lines"])
+        if setup_lines:
+            cell_lines = setup_lines + [""] + cell_lines
+        if idx == last_index:
+            cell_lines = cell_lines + ["", f"{step.get('out_var', 'df')}.head()"]
+        cells.append(_code_cell(cell_lines))
+
+    return _notebook_payload(ir, cells)
+
+
+def _notebook_payload(ir: Dict[str, Any], cells: List[Dict[str, Any]]) -> Dict[str, Any]:
     return {
-        "cells": [
-            {
-                "cell_type": "markdown",
-                "metadata": {},
-                "source": [
-                    f"# {ir['workflow_name']}\n",
-                    "Readable code export from Ruzivoflow.\n",
-                ],
-            },
-            {
-                "cell_type": "code",
-                "execution_count": None,
-                "metadata": {},
-                "outputs": [],
-                "source": [line + "\n" for line in script.splitlines()],
-            },
-        ],
+        "cells": cells,
         "metadata": {
             "kernelspec": {
                 "display_name": "Python 3",
