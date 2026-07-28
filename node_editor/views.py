@@ -109,17 +109,26 @@ class NodeDetail(generics.RetrieveUpdateDestroyAPIView):
 class WorkflowListCreate(generics.ListCreateAPIView):
     queryset = Workflow.objects.all()
     serializer_class = WorkflowSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Workflow.objects.filter(user=self.request.user)
 
 
 class WorkflowDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Workflow.objects.all()
     serializer_class = WorkflowSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Workflow.objects.filter(user=self.request.user)
 
 
 class WorkflowBulkDelete(generics.GenericAPIView):
-    """Bulk-delete workflows. Same auth posture as WorkflowDetail (no extra permission)."""
+    """Bulk-delete workflows. Same auth posture as WorkflowDetail."""
 
     queryset = Workflow.objects.all()
+    permission_classes = [IsAuthenticated]
 
     @extend_schema(
         request=WorkflowBulkDeleteRequestSerializer,
@@ -150,12 +159,7 @@ class WorkflowBulkDelete(generics.GenericAPIView):
         if not cleaned_ids:
             return Response({"deleted": []}, status=status.HTTP_200_OK)
 
-        # Prefer the authenticated user when present; otherwise match WorkflowDetail
-        # and delete by id (frontend already scopes the list to the current user).
-        qs = Workflow.objects.filter(id__in=cleaned_ids)
-        if getattr(request.user, "is_authenticated", False):
-            qs = qs.filter(user=request.user)
-        workflows = list(qs)
+        workflows = list(Workflow.objects.filter(id__in=cleaned_ids, user=request.user))
         deleted_ids = [workflow.id for workflow in workflows]
 
         with transaction.atomic():
@@ -168,16 +172,28 @@ class WorkflowBulkDelete(generics.GenericAPIView):
 class NodeItemListCreate(generics.ListCreateAPIView):
     queryset = NodeItem.objects.all()
     serializer_class = NodeItemSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return NodeItem.objects.filter(workflow__user=self.request.user)
 
 
 class NodeItemDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = NodeItem.objects.all()
     serializer_class = NodeItemSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return NodeItem.objects.filter(workflow__user=self.request.user)
 
 
 class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
     queryset = NodeItem.objects.all()
     serializer_class = NodeItemSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return NodeItem.objects.filter(workflow__user=self.request.user)
 
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
@@ -186,8 +202,7 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
 
         from pricing.entitlements import assert_node_allowed
 
-        user = request.user if getattr(request.user, "is_authenticated", False) else instance.workflow.user
-        assert_node_allowed(user, instance.original_id)
+        assert_node_allowed(request.user, instance.original_id)
 
         # Safely access the formData from request
         form_data = request_data.get('formData', {}) or {}
@@ -243,17 +258,21 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
 
 
 class NodeItemDuplicate(APIView):
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(request=None, responses=NodeItemSerializer)
     def post(self, request, pk):
         try:
-            source = NodeItem.objects.get(pk=pk)
+            source = NodeItem.objects.select_related('workflow').get(pk=pk)
         except NodeItem.DoesNotExist:
+            return Response({'detail': 'Node item not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        if source.workflow.user_id != request.user.id:
             return Response({'detail': 'Node item not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         from pricing.entitlements import assert_node_allowed
 
-        user = request.user if getattr(request.user, 'is_authenticated', False) else source.workflow.user
-        assert_node_allowed(user, source.original_id)
+        assert_node_allowed(request.user, source.original_id)
 
         from node_editor.utils.node_item_duplicate import duplicate_node_item
 
@@ -265,11 +284,19 @@ class NodeItemDuplicate(APIView):
 class ConnectionListCreate(generics.ListCreateAPIView):
     queryset = Connection.objects.all()
     serializer_class = ConnectionSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Connection.objects.filter(workflow__user=self.request.user)
 
 
 class ConnectionNodeDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Connection.objects.all()
     serializer_class = ConnectionSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Connection.objects.filter(workflow__user=self.request.user)
 
 
 class DownloadFile(APIView):

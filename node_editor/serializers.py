@@ -37,14 +37,17 @@ class WorkflowSerializer(serializers.ModelSerializer):
     class Meta:
         model = Workflow
         fields = '__all__'
+        # Ownership always comes from the authenticated request, never a client-submitted
+        # value — otherwise any caller could assign a new workflow to another user's id.
+        read_only_fields = ['user']
 
     def create(self, validated_data):
         from pricing.entitlements import assert_can_create_workflow
 
         request = self.context.get('request')
         user = getattr(request, 'user', None) if request else None
-        owner = validated_data.get('user') or user
-        assert_can_create_workflow(owner)
+        validated_data['user'] = user
+        assert_can_create_workflow(user)
         return super().create(validated_data)
 
 
@@ -62,6 +65,16 @@ class NodeItemSerializer(serializers.ModelSerializer):
             icon_url = obj.icon.file.url
             return request.build_absolute_uri(icon_url)
         return None
+
+    def validate(self, attrs):
+        """A caller can only attach node items to a workflow they own — otherwise an
+        authenticated user could target another user's workflow id directly."""
+        workflow = attrs.get('workflow') or getattr(self.instance, 'workflow', None)
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if workflow is not None and user is not None and workflow.user_id != user.id:
+            raise serializers.ValidationError({'workflow': 'Workflow not found.'})
+        return attrs
 
     def create(self, validated_data):
         from pricing.entitlements import assert_node_allowed
@@ -113,6 +126,12 @@ class ConnectionSerializer(serializers.ModelSerializer):
         target_id = attrs.get('targetId', getattr(self.instance, 'targetId', None))
         if workflow is None or not source_id or not target_id:
             return attrs
+
+        # A caller can only wire connections within a workflow they own.
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if user is not None and workflow.user_id != user.id:
+            raise serializers.ValidationError({'workflow': 'Workflow not found.'})
 
         node_types = dict(
             NodeItem.objects.filter(workflow=workflow).values_list('html_id', 'original_id')
