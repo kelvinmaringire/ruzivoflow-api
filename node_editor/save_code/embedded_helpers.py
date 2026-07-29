@@ -121,6 +121,63 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.miscellaneous.condition_router", "resolve_column_value"),
         ("node_editor.utils.miscellaneous.condition_router", "evaluate_condition"),
     ],
+    # Everything clustering.py needs to fit clusters and score them. The three
+    # functions of its compute path that are NOT here — _find_upstream_ml_config,
+    # _resolve_feature_columns and execute_clustering — are the only ones that
+    # take a NodeItem, and they're re-expressed in _EXTRA_SOURCE below against a
+    # plain list of upstream feature names instead. (An annotation referencing
+    # NodeItem would also fail outright: the export has no `from __future__ import
+    # annotations`, so annotations are evaluated at def time.)
+    "clustering": [
+        ("node_editor.utils.machine_learning.clustering", "_ALGORITHMS"),
+        ("node_editor.utils.machine_learning.clustering", "_LINKAGE_TYPES"),
+        ("node_editor.utils.machine_learning.clustering", "_DBSCAN_METRICS"),
+        ("node_editor.utils.machine_learning.clustering", "_KMEANS_ALGORITHMS"),
+        ("node_editor.utils.machine_learning.clustering", "_DEFAULT_KMEANS_ALGORITHM"),
+        ("node_editor.utils.machine_learning.clustering", "_DEFAULT_RANDOM_STATE"),
+        ("node_editor.utils.machine_learning.clustering", "_DEFAULT_N_CLUSTERS"),
+        ("node_editor.utils.machine_learning.clustering", "_DEFAULT_CLUSTER_COLUMN"),
+        ("node_editor.utils.machine_learning.clustering", "_pick"),
+        ("node_editor.utils.machine_learning.clustering", "_truthy"),
+        ("node_editor.utils.machine_learning.clustering", "_json_safe"),
+        ("node_editor.utils.machine_learning.clustering", "_int_param"),
+        ("node_editor.utils.machine_learning.clustering", "_float_param"),
+        ("node_editor.utils.machine_learning.clustering", "_parse_column_list"),
+        ("node_editor.utils.machine_learning.clustering", "_normalize_algorithm"),
+        ("node_editor.utils.machine_learning.clustering", "_id_column"),
+        ("node_editor.utils.machine_learning.clustering", "_ignored_columns"),
+        ("node_editor.utils.machine_learning.clustering", "_passthrough_columns"),
+        ("node_editor.utils.machine_learning.clustering", "_numeric_feature_columns"),
+        ("node_editor.utils.machine_learning.clustering", "_feature_matrix"),
+        ("node_editor.utils.machine_learning.clustering", "_scale_matrix"),
+        ("node_editor.utils.machine_learning.clustering", "_normalize_kmeans_algorithm"),
+        ("node_editor.utils.machine_learning.clustering", "_build_clusterer"),
+        ("node_editor.utils.machine_learning.clustering", "_cluster_label_name"),
+        ("node_editor.utils.machine_learning.clustering", "_cluster_sizes"),
+        ("node_editor.utils.machine_learning.clustering", "_extract_cluster_centers"),
+        ("node_editor.utils.machine_learning.clustering", "_compute_cluster_metrics"),
+        ("node_editor.utils.machine_learning.clustering", "_cluster_config_from_form"),
+    ],
+    # train.py's fit path. Its NodeItem-bound functions —
+    # _find_upstream_ml_config, _resolve_target_column, _resolve_feature_columns
+    # and execute_train — are re-expressed in _EXTRA_SOURCE against a plain
+    # target name / feature list resolved at export time. The training-curve
+    # figure is left out for the same reason clustering's PCA scatter is: it's
+    # editor-canvas chrome, and the fitted model is what the pipeline carries.
+    "train": [
+        ("node_editor.utils.machine_learning.train", "_TASK_TYPES"),
+        ("node_editor.utils.machine_learning.train", "_DEFAULT_HYPERPARAMS"),
+        ("node_editor.utils.machine_learning.train", "_pick"),
+        ("node_editor.utils.machine_learning.train", "_truthy"),
+        ("node_editor.utils.machine_learning.train", "_json_safe"),
+        ("node_editor.utils.machine_learning.train", "_normalize_task_type"),
+        ("node_editor.utils.machine_learning.train", "_float_param"),
+        ("node_editor.utils.machine_learning.train", "_int_param"),
+        ("node_editor.utils.machine_learning.train", "_prepare_xy"),
+        ("node_editor.utils.machine_learning.train", "_hyperparameters"),
+        ("node_editor.utils.machine_learning.train", "_build_model"),
+        ("node_editor.utils.machine_learning.train", "_eval_history_summary"),
+    ],
     "split_data": [
         ("node_editor.utils.machine_learning.split_data", "_pick"),
         ("node_editor.utils.machine_learning.split_data", "_truthy"),
@@ -361,6 +418,190 @@ def run_aggregation(df, form_data):
     else:
         df_out = _run_groupby_agg(df_work, form_data)
     return _post_process(df_out, form_data)
+'''.strip("\n"),
+    "train": '''
+def _train_resolve_target_column(form_data, upstream_target=None):
+    """
+    Mirrors _resolve_target_column() in train.py. The original falls back to
+    walking parents for an ml_config target; that needs live NodeItem rows, so
+    the export resolves it at save time and passes it in.
+    """
+    target = _pick(form_data, "target_column", "targetColumn")
+    if target and str(target).strip():
+        return str(target).strip()
+    if upstream_target:
+        return str(upstream_target)
+    raise ValueError("target_column is required.")
+
+
+def _train_resolve_feature_columns(df, target, upstream_features=None):
+    """Mirrors _resolve_feature_columns() in train.py (see note above)."""
+    if upstream_features:
+        return [str(c) for c in upstream_features if str(c) in df.columns and str(c) != target]
+    return [
+        c
+        for c in df.columns
+        if c != target and pd.api.types.is_numeric_dtype(df[c])
+    ]
+
+
+def run_train(
+    train_df,
+    form_data,
+    upstream_target=None,
+    upstream_features=None,
+    valid_df=None,
+):
+    """
+    Mirrors execute_train() in train.py, minus the model/parquet persistence
+    and the training-curve figure. The fitted model is returned as a plain
+    object for the downstream predict / evaluate / feature-rank steps to use,
+    which is what the Wagtail Document round-trip existed to achieve.
+
+    Returns (fitted model, train_config, training_metrics).
+    """
+    task_type = _normalize_task_type(_pick(form_data, "task_type", "taskType"))
+    if not task_type:
+        raise ValueError('task_type must be "classification" or "regression".')
+
+    target = _train_resolve_target_column(form_data, upstream_target)
+    feature_cols = _train_resolve_feature_columns(train_df, target, upstream_features)
+    X_train, y_train = _prepare_xy(train_df, target, feature_cols, task_type)
+    params = _hyperparameters(form_data, task_type)
+    model = _build_model(task_type, params)
+
+    use_early_stopping = _truthy(_pick(form_data, "use_early_stopping", "useEarlyStopping"))
+    early_stopping_rounds = _int_param(
+        form_data,
+        "early_stopping_rounds",
+        "earlyStoppingRounds",
+        default=_DEFAULT_HYPERPARAMS["early_stopping_rounds"],
+    )
+
+    eval_set = [(X_train, y_train)]
+    eval_names = ["train"]
+    callbacks = []
+
+    if use_early_stopping and valid_df is not None:
+        X_valid, y_valid = _prepare_xy(valid_df, target, feature_cols, task_type)
+        eval_set.append((X_valid, y_valid))
+        eval_names.append("valid")
+        callbacks.append(lgb.early_stopping(early_stopping_rounds, verbose=False))
+
+    fit_kwargs = {
+        "eval_set": eval_set,
+        "eval_names": eval_names,
+    }
+    if callbacks:
+        fit_kwargs["callbacks"] = callbacks
+
+    model.fit(X_train, y_train, **fit_kwargs)
+
+    training_metrics = _eval_history_summary(model)
+
+    train_config = {
+        "task_type": task_type,
+        "target_column": target,
+        "feature_names": feature_cols,
+        "hyperparameters": params,
+        "use_early_stopping": use_early_stopping and valid_df is not None,
+        "early_stopping_rounds": early_stopping_rounds if use_early_stopping else None,
+        "status": "complete",
+        "library": "lightgbm",
+        "lightgbm_version": lgb.__version__,
+    }
+    return model, train_config, training_metrics
+'''.strip("\n"),
+    "clustering": '''
+def _resolve_feature_columns(df, form_data, upstream_features=None):
+    """
+    Mirrors _resolve_feature_columns() in clustering.py. The original derives
+    `upstream` by walking this node's parents for an ml_config with
+    selected_features (a Preprocess/Feature-select node upstream); that walk
+    needs live NodeItem rows, so the export resolves it once at save time and
+    passes the resulting column list in as upstream_features.
+    """
+    passthrough = _passthrough_columns(form_data)
+    ignored = _ignored_columns(form_data)
+
+    explicit_raw = _pick(form_data, "feature_columns", "featureColumns")
+    explicit = None
+    if explicit_raw is not None:
+        if not isinstance(explicit_raw, list):
+            raise ValueError("feature_columns must be a list of column names.")
+        explicit = explicit_raw
+
+    feature_cols = _numeric_feature_columns(
+        df,
+        explicit=explicit,
+        passthrough=passthrough,
+        ignored=ignored,
+        upstream_features=upstream_features,
+    )
+    if not feature_cols:
+        raise ValueError(
+            "No numeric feature columns found. Set feature_columns or connect Preprocess upstream."
+        )
+    return feature_cols, passthrough, ignored
+
+
+def run_clustering(df, form_data, upstream_features=None):
+    """
+    Mirrors execute_clustering() in clustering.py, minus parquet I/O and the
+    PCA preview figure (the live node renders that for the editor canvas; the
+    labelled dataframe is what the pipeline actually carries forward — add a
+    Scatter Plot node downstream if you want the picture).
+
+    Returns (labelled dataframe, cluster_config, cluster_metrics).
+    """
+    if df.empty:
+        raise ValueError("Cannot cluster an empty dataset.")
+
+    algorithm = _normalize_algorithm(_pick(form_data, "algorithm", default="kmeans"))
+    cluster_label_column = _cluster_label_name(form_data)
+    if cluster_label_column in df.columns:
+        raise ValueError(
+            f'Output column "{cluster_label_column}" already exists. '
+            "Choose a different cluster_label_column."
+        )
+
+    feature_cols, passthrough, ignored = _resolve_feature_columns(
+        df, form_data, upstream_features
+    )
+    if len(df) < 2:
+        raise ValueError("Need at least 2 rows for clustering.")
+
+    scale_features = _truthy(_pick(form_data, "scale_features", "scaleFeatures", default=True))
+    X, scaler = _scale_matrix(_feature_matrix(df, feature_cols), scale=scale_features)
+
+    clusterer = _build_clusterer(form_data, algorithm)
+    labels = np.asarray(clusterer.fit_predict(X), dtype=int)
+
+    cluster_metrics = _compute_cluster_metrics(
+        X,
+        labels,
+        algorithm=algorithm,
+        inertia=getattr(clusterer, "inertia_", None),
+    )
+    cluster_centers = _extract_cluster_centers(clusterer, feature_cols, scaler)
+    if cluster_centers is not None:
+        cluster_metrics["cluster_centers"] = cluster_centers
+
+    out_df = df.copy()
+    out_df[cluster_label_column] = labels
+
+    cluster_config = _cluster_config_from_form(
+        form_data,
+        algorithm=algorithm,
+        feature_columns=feature_cols,
+        cluster_label_column=cluster_label_column,
+        scale_features=scale_features,
+        status="complete",
+    )
+    cluster_config["passthrough_columns"] = passthrough
+    cluster_config["ignored_columns"] = ignored
+
+    return out_df, cluster_config, cluster_metrics
 '''.strip("\n"),
     "split_data": '''
 def run_split_data(df, form_data):

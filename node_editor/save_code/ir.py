@@ -93,6 +93,7 @@ def enrich_params_for_node(
     node_id: str,
     incoming: List[str],
     html_by_pk: Dict[int, str],
+    upstream_features: Optional[Sequence[str]] = None,
 ) -> dict:
     cleaned = dict(params)
     ntype = normalize_type(node_type)
@@ -170,6 +171,15 @@ def enrich_params_for_node(
         elif incoming:
             cleaned["_data_html_id"] = incoming[0]
 
+    if ntype == "clustering" and upstream_features:
+        # clustering.py picks its feature columns by walking this node's
+        # parents for an ml_config carrying selected_features (set by a
+        # Preprocess / Feature-select node upstream). That walk needs live
+        # NodeItem rows, so it's resolved once here and baked into the export;
+        # without it the generated script would silently fall back to "every
+        # numeric column" and cluster on a different feature set than the node.
+        cleaned["_upstream_features"] = list(upstream_features)
+
     cleaned["_node_id"] = node_id
     cleaned["_incoming"] = list(incoming)
     return cleaned
@@ -189,12 +199,19 @@ def extract_parameters(workflow, graph: Dict[str, Any]) -> Dict[str, Any]:
             skip_keys.add("response")
         # formData is already JSON-serializable (JSONField).
         cleaned = {k: v for k, v in form_data.items() if k not in skip_keys}
+        upstream_features = None
+        if ntype == "clustering":
+            from node_editor.utils.machine_learning.clustering import (
+                _find_upstream_ml_config,
+            )
+            upstream_features = _find_upstream_ml_config(n).get("selected_features")
         cleaned = enrich_params_for_node(
             cleaned,
             node_type=n.original_id,
             node_id=n.html_id,
             incoming=incoming.get(n.html_id, []),
             html_by_pk=html_by_pk,
+            upstream_features=upstream_features,
         )
         params[n.html_id] = redact(cleaned)
     return params

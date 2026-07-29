@@ -6,11 +6,13 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from node_editor.save_code.constants import normalize_type
+from node_editor.save_code.constants import (
+    CHART_TYPES,
+    GO_CHART_TYPES as _GO_CHART_TYPES,
+    PX_CHART_TYPES as _PX_CHART_TYPES,
+    normalize_type,
+)
 from node_editor.save_code.emitters import emit_plan
-
-_PX_CHART_TYPES = {"bar_chart", "line_chart", "scatter_plot", "pie_chart", "time_series", "box_plot"}
-_GO_CHART_TYPES = {"heatmap", "treemap"}
 
 # typing names an embedded helper block may annotate with — imported only
 # when the rendered code actually mentions one (see _import_specs).
@@ -172,6 +174,21 @@ def _import_specs(
         specs.append((i, "import unicodedata"))
         specs.append((i, "from collections import defaultdict"))
         specs.append((i, "from rapidfuzz import fuzz, process, utils"))
+    i = first_ref(r"\brun_clustering\b")
+    if i is not None:
+        # The clustering block is all-or-nothing, so it's keyed off its entry
+        # point rather than scanned name by name. `import sklearn` is for the
+        # sklearn.__version__ that _cluster_config_from_form records, and
+        # `math` for the NaN/inf checks in _json_safe.
+        specs.append((i, "import math"))
+        specs.append((i, "import sklearn"))
+        specs.append((i, "from sklearn.cluster import AgglomerativeClustering, Birch, DBSCAN, KMeans"))
+        specs.append((i, "from sklearn.metrics import ("))
+        specs.append((i, "    calinski_harabasz_score,"))
+        specs.append((i, "    davies_bouldin_score,"))
+        specs.append((i, "    silhouette_score,"))
+        specs.append((i, ")"))
+        specs.append((i, "from sklearn.preprocessing import StandardScaler"))
     i = first_type("split_data")
     if i is not None:
         # Needed whether or not the full run_split_data helper is embedded —
@@ -184,6 +201,19 @@ def _import_specs(
     if i is not None:
         specs.append((i, "import plotly.graph_objects as go"))
     return specs
+
+
+def _ends_on_a_chart(plan: List[Dict[str, Any]]) -> bool:
+    """
+    True when the last step is a chart node, whose emitted lines already
+    close with `{stem}_fig.show()`.
+
+    A chart doesn't transform anything — its out_var is the input frame
+    passed straight through — so the usual trailing preview would re-print
+    the previous node's dataframe *after* the figure, as if the chart were
+    an intermediate step. The figure is the output; the export ends there.
+    """
+    return bool(plan) and plan[-1]["type"] in CHART_TYPES
 
 
 def build_generated_python(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = None) -> str:
@@ -209,7 +239,7 @@ def build_generated_python(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any
         lines.extend(step_lines)
         lines.append("")
 
-    if plan:
+    if plan and not _ends_on_a_chart(plan):
         final_var = plan[-1].get("out_var", "df")
         lines.extend([
             f"print({final_var}.head())",
@@ -238,7 +268,9 @@ def build_notebook(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = No
     and the final dataframe preview is appended to the LAST node's own cell
     as a bare `{var}.head()` expression — Jupyter renders a trailing
     expression as a rich HTML table, which `print(...)` would just flatten
-    to plain text, so no separate print-only cell either.
+    to plain text, so no separate print-only cell either. A chart-final
+    workflow gets no preview at all: the figure IS the output (see
+    _ends_on_a_chart).
 
     Setup lands on the node that needs it, not all on cell 1: a schema-editor
     node three cells down is the only thing calling execute_schema_editor,
@@ -277,6 +309,7 @@ def build_notebook(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = No
         blocks_by_cell.setdefault(idx, []).append(block)
 
     last_index = len(plan) - 1
+    ends_on_chart = _ends_on_a_chart(plan)
     for idx, step in enumerate(plan):
         setup_lines: List[str] = list(imports_by_cell.get(idx, []))
         for block in blocks_by_cell.get(idx, []):
@@ -288,7 +321,7 @@ def build_notebook(ir: Dict[str, Any], plan: Optional[List[Dict[str, Any]]] = No
         cell_lines = list(step["lines"])
         if setup_lines:
             cell_lines = setup_lines + [""] + cell_lines
-        if idx == last_index:
+        if idx == last_index and not ends_on_chart:
             cell_lines = cell_lines + ["", f"{step.get('out_var', 'df')}.head()"]
         cells.append(_code_cell(cell_lines))
 

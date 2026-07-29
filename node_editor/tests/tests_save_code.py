@@ -1,7 +1,7 @@
 """Unit tests for Save Code readable compiler."""
 import unittest
 
-from node_editor.save_code.constants import normalize_type
+from node_editor.save_code.constants import CHART_TYPES, normalize_type
 from node_editor.save_code.emitters import emit_plan, emit_step
 from node_editor.save_code.form_utils import pick, truthy
 from node_editor.save_code.generate import (
@@ -190,8 +190,97 @@ class SaveCodeCompilerTests(unittest.TestCase):
         bar_cell_src = "".join(code_cells[2]["source"])
         self.assertIn("import plotly.express as px", bar_cell_src)
         self.assertIn("px.bar(", bar_cell_src)
-        self.assertIn("bar_1_df.head()", bar_cell_src)
+        # Chart last: the figure is the output, so no trailing preview.
+        self.assertTrue(bar_cell_src.rstrip().endswith("bar_1_fig.show()"))
+        self.assertNotIn(".head()", bar_cell_src)
         self.assertNotIn("print(", bar_cell_src)
+
+    def test_chart_final_export_ends_on_the_figure(self):
+        # A chart node doesn't transform anything — its out_var is the input
+        # frame passed straight through — so a trailing {var}.head() re-printed
+        # the PREVIOUS node's dataframe after the figure, as if the chart were
+        # an intermediate step rather than the output.
+        chart_params = {
+            "bar_chart": {"x_column": "a", "y_column": "b"},
+            "line_chart": {"x_column": "a", "y_column": "b"},
+            "scatter_plot": {"x_column": "a", "y_column": "b"},
+            "pie_chart": {"labels_column": "a", "values_column": "b"},
+            "time_series": {"x_column": "a", "y_column": "b"},
+            "box_plot": {"x_column": "a", "y_column": "b"},
+            "heatmap": {"x_column": "a", "y_column": "b", "z_column": "c"},
+            "treemap": {"labels_column": "a", "parents_column": "b"},
+        }
+        self.assertEqual(set(chart_params), set(CHART_TYPES))
+        for ntype, params in chart_params.items():
+            with self.subTest(ntype):
+                ir = self._single_node_ir(ntype, "Chart", params)
+                plan = emit_plan(ir)
+                code = build_generated_python(ir, plan)
+                self.assertTrue(code.rstrip().endswith("chart_fig.show()"), code[-200:])
+                self.assertNotIn(".head()", code)
+                cells = [c for c in build_notebook(ir, plan)["cells"] if c["cell_type"] == "code"]
+                last = "".join(cells[-1]["source"]).rstrip()
+                self.assertTrue(last.endswith("chart_fig.show()"), last[-200:])
+
+    def test_charts_keep_their_template_background_for_notebooks(self):
+        # Reported live: exported charts had near-invisible axis labels in
+        # Jupyter. The live node forces paper/plot_bgcolor transparent so the
+        # figure blends into the editor canvas, which paints its own dark
+        # background. A notebook has no canvas, so the page shows through and
+        # plotly_dark's #f2f5fa font lands on white — 1.09:1 contrast.
+        # Leaving each template's own background in place gives the figure
+        # its own contrast in either notebook theme.
+        for theme in ("plotly_dark", "plotly_white", "simple_white", "none"):
+            with self.subTest(theme):
+                ir = self._single_node_ir("bar_chart", "Chart", {
+                    "x_column": "region", "y_column": "signups", "theme": theme,
+                })
+                code = build_generated_python(ir, emit_plan(ir))
+                self.assertNotIn("paper_bgcolor", code)
+                self.assertNotIn("plot_bgcolor", code)
+                self.assertNotIn("rgba(0,0,0,0)", code)
+                self.assertIn("autosize=True", code)
+                if theme == "none":
+                    self.assertNotIn("template=", code)
+                else:
+                    self.assertIn(f'template="{theme}"', code)
+
+    def test_non_chart_final_export_still_previews(self):
+        # The preview is only dropped for a chart-final plan; everything else
+        # still ends on its dataframe.
+        ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [{"column": "region", "operator": "eq", "value": "EU"}],
+        })
+        plan = emit_plan(ir)
+        self.assertTrue(build_generated_python(ir, plan).rstrip().endswith("print(filter_df.head())"))
+        cells = [c for c in build_notebook(ir, plan)["cells"] if c["cell_type"] == "code"]
+        self.assertTrue("".join(cells[-1]["source"]).rstrip().endswith("filter_df.head()"))
+
+    def test_mid_plan_chart_does_not_suppress_the_final_preview(self):
+        # Only the LAST step decides — a chart in the middle still leaves the
+        # real final node's preview in place.
+        ir = {
+            "workflow_id": 44,
+            "workflow_name": "chart-in-the-middle",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_csv", "name": "CSV", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "bar_chart", "name": "Chart", "node_id": 2, "node_type": "viz", "position": {"x": 1, "y": 0}},
+                    {"id": "c", "type": "filter", "name": "Filter", "node_id": 3, "node_type": "data", "position": {"x": 2, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
+            },
+            "order": ["a", "b", "c"],
+            "parameters": {
+                "a": {"filepath": "one.csv"},
+                "b": {"x_column": "a", "y_column": "b"},
+                "c": {"filter_pipeline": [{"column": "region", "operator": "eq", "value": "EU"}]},
+            },
+            "incoming": {"b": ["a"], "c": ["b"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("chart_fig.show()", code)
+        self.assertTrue(code.rstrip().endswith("print(filter_df.head())"))
 
     def _merge_ir(self, merge_params):
         return {
@@ -575,6 +664,244 @@ class SaveCodeCompilerTests(unittest.TestCase):
         code = build_generated_python(ir, emit_plan(ir))
         self.assertIn("def run_split_data(", code)
         self.assertIn("split_train_df, split_test_df = run_split_data(csv_df,", code)
+
+    def test_clustering_exports_real_code_not_a_placeholder(self):
+        # Reported live: a K-Means node exported as
+        #   "# clustering: exported as a placeholder"
+        #   k_means_cluster_df = customer_segmen_df.copy()
+        # execute_clustering is pure apart from the upstream ml_config lookup,
+        # so there was nothing to stop it being embedded for real.
+        ir = self._single_node_ir("clustering", "K-Means Cluster", {
+            "algorithm": "kmeans", "n_clusters": 3, "random_state": 42,
+            "feature_columns": ["spend", "visits"], "cluster_label_column": "cluster",
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        self.assertNotIn("k_means_cluster_df = csv_df.copy()", code)
+        self.assertIn("def run_clustering(", code)
+        self.assertIn("def _build_clusterer(", code)
+        self.assertIn("def _compute_cluster_metrics(", code)
+        self.assertIn("run_clustering(", code)
+        # sklearn estimators the embedded _build_clusterer instantiates.
+        self.assertIn("from sklearn.cluster import AgglomerativeClustering, Birch, DBSCAN, KMeans", code)
+        self.assertIn("from sklearn.preprocessing import StandardScaler", code)
+        compile(code, "<generated>", "exec")
+
+    def test_clustering_bakes_upstream_features_from_the_ir(self):
+        # clustering.py resolves its feature list by walking parents for an
+        # ml_config; that needs NodeItem rows, so ir.py resolves it at export
+        # time. Without the baked list the script would silently fall back to
+        # "every numeric column" and cluster on a different feature set.
+        ir = self._single_node_ir("clustering", "Cluster", {
+            "algorithm": "kmeans", "n_clusters": 2,
+            "_upstream_features": ["spend", "visits"],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("cluster_upstream_features = ['spend', 'visits']", code)
+        self.assertIn("upstream_features=cluster_upstream_features", code)
+        # The synthetic param itself must not leak into the form_data literal.
+        self.assertNotIn("_upstream_features':", code)
+
+    def test_clustering_helper_block_runs_without_django(self):
+        # The three compute-path functions taking a NodeItem are re-expressed
+        # in _EXTRA_SOURCE. Executing the block against exactly the namespace
+        # the export builds — no Django, no Wagtail — is what proves it: an
+        # `Optional[NodeItem]` annotation would raise NameError right here,
+        # since the export has no future-annotations import and so evaluates
+        # annotations at def time.
+        import math
+        import sys
+        import typing
+
+        import numpy as np
+        import pandas as pd
+        import sklearn
+        from sklearn.cluster import AgglomerativeClustering, Birch, DBSCAN, KMeans
+        from sklearn.metrics import (
+            calinski_harabasz_score,
+            davies_bouldin_score,
+            silhouette_score,
+        )
+        from sklearn.preprocessing import StandardScaler
+
+        from node_editor.save_code.embedded_helpers import helper_block
+
+        block = helper_block("clustering")
+        ns = {
+            "math": math, "np": np, "pd": pd, "sklearn": sklearn,
+            "AgglomerativeClustering": AgglomerativeClustering, "Birch": Birch,
+            "DBSCAN": DBSCAN, "KMeans": KMeans, "StandardScaler": StandardScaler,
+            "calinski_harabasz_score": calinski_harabasz_score,
+            "davies_bouldin_score": davies_bouldin_score,
+            "silhouette_score": silhouette_score,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(block, "<block>", "exec"), ns)
+        self.assertIn("run_clustering", ns)
+
+        # And it actually clusters, with no django/wagtail import pulled in by
+        # the block itself.
+        before = {m for m in sys.modules if m.startswith(("django", "wagtail"))}
+        df = pd.DataFrame({
+            "id": list("abcdef"),
+            "x": [0.0, 0.1, 0.2, 9.0, 9.1, 9.2],
+            "y": [0.0, 0.1, 0.2, 9.0, 9.1, 9.2],
+        })
+        out, config, metrics = ns["run_clustering"](
+            df, {"algorithm": "kmeans", "n_clusters": 2, "random_state": 0, "id_column": "id"},
+        )
+        self.assertEqual(metrics["n_clusters"], 2)
+        self.assertEqual(sorted(metrics["cluster_sizes"].values()), [3, 3])
+        self.assertEqual(config["feature_columns"], ["x", "y"])
+        self.assertEqual(config["passthrough_columns"], ["id"])
+        self.assertIn("cluster", out.columns)
+        self.assertEqual(len(out), 6)
+        self.assertEqual({m for m in sys.modules if m.startswith(("django", "wagtail"))}, before)
+
+    def test_clustering_form_data_drops_other_algorithms_settings(self):
+        # The node panel writes every field on every save, so a kmeans node
+        # arrives carrying eps / linkage / threshold / min_samples /
+        # branching_factor / distance_threshold — settings its algorithm's
+        # branch never reads — plus `theme`, which no code path reads at all.
+        params = {
+            "algorithm": "kmeans", "n_clusters": 3, "random_state": 42, "max_iter": 300,
+            "kmeans_algorithm": "lloyd", "scale_features": True,
+            "feature_columns": ["a", "b"], "cluster_label_column": "segment",
+            "id_column": None, "exclude_columns": [],
+            # Other algorithms' settings, plus a chart-only field.
+            "eps": 0.5, "metric": "euclidean", "linkage": "ward", "threshold": 0.5,
+            "min_samples": 5, "branching_factor": 50, "distance_threshold": None,
+            "theme": "plotly_dark",
+        }
+        code = build_generated_python(
+            self._single_node_ir("clustering", "Cluster", params), None,
+        )
+        for gone in ("'eps'", "'metric'", "'linkage'", "'threshold'", "'min_samples'",
+                     "'branching_factor'", "'distance_threshold'", "'theme'"):
+            self.assertNotIn(f"{gone}:", code)
+        for kept in ("'algorithm'", "'n_clusters'", "'random_state'", "'max_iter'",
+                     "'kmeans_algorithm'", "'scale_features'", "'feature_columns'",
+                     "'cluster_label_column'"):
+            self.assertIn(f"{kept}:", code)
+
+    def test_clustering_key_tables_match_the_real_module(self):
+        # Guards the tables above against clustering.py growing a new param:
+        # re-derives, from the real module's AST, every form_data key each
+        # algorithm's branch of _build_clusterer / _cluster_config_from_form
+        # reads, and every key the shared helpers read.
+        import ast
+        import inspect
+
+        from node_editor.utils.machine_learning import clustering as mod
+        from node_editor.save_code.emitters import (
+            _CLUSTERING_ALGO_KEYS,
+            _CLUSTERING_COMMON_KEYS,
+        )
+
+        tree = ast.parse(inspect.getsource(mod))
+        funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+        def keys_read(node):
+            """form_data keys pulled out by _pick/_int_param/_float_param/.get."""
+            found = set()
+            for c in ast.walk(node):
+                if not isinstance(c, ast.Call):
+                    continue
+                is_pick = (
+                    isinstance(c.func, ast.Name)
+                    and c.func.id in ("_pick", "_int_param", "_float_param")
+                    and c.args and isinstance(c.args[0], ast.Name)
+                    and c.args[0].id == "form_data"
+                )
+                if is_pick:
+                    found.update(
+                        a.value for a in c.args[1:]
+                        if isinstance(a, ast.Constant) and isinstance(a.value, str)
+                    )
+                elif (
+                    isinstance(c.func, ast.Attribute) and c.func.attr == "get"
+                    and isinstance(c.func.value, ast.Name)
+                    and c.func.value.id == "form_data"
+                    and c.args and isinstance(c.args[0], ast.Constant)
+                ):
+                    found.add(c.args[0].value)
+            return found
+
+        # Keys read outside the two algorithm-dispatching functions.
+        shared = set()
+        for name in ("_id_column", "_ignored_columns", "_resolve_feature_columns",
+                     "_cluster_label_name", "execute_clustering"):
+            shared |= keys_read(funcs[name])
+        self.assertEqual(
+            shared, set(_CLUSTERING_COMMON_KEYS),
+            "_CLUSTERING_COMMON_KEYS is out of sync with clustering.py",
+        )
+
+        # Every algorithm-specific key must be claimed by exactly the branches
+        # that read it — i.e. the union of the per-algorithm tables has to be
+        # exactly what the two dispatching functions read.
+        dispatch = keys_read(funcs["_build_clusterer"]) | keys_read(funcs["_cluster_config_from_form"])
+        union = set().union(*_CLUSTERING_ALGO_KEYS.values())
+        self.assertEqual(
+            dispatch - shared, union - shared,
+            "_CLUSTERING_ALGO_KEYS is out of sync with clustering.py",
+        )
+
+    def test_clustering_trimmed_form_data_matches_the_live_node(self):
+        # Trimming is only safe if the node produces the same result from the
+        # trimmed config as from the full one. Run the real execute_clustering
+        # both ways and require identical labels, config and metrics.
+        import pandas as pd
+
+        from node_editor.save_code.emitters import _clustering_form_data
+        from node_editor.utils.machine_learning.clustering import execute_clustering
+
+        df = pd.DataFrame({
+            "id": list("abcdef"),
+            "a": [0.0, 0.1, 0.2, 9.0, 9.1, 9.2],
+            "b": [0.0, 0.1, 0.2, 9.0, 9.1, 9.2],
+        })
+        full_by_algo = {
+            "kmeans": {"algorithm": "kmeans", "n_clusters": 2, "random_state": 0},
+            "dbscan": {"algorithm": "dbscan", "eps": 0.5, "min_samples": 2},
+            "agglomerative": {"algorithm": "agglomerative", "n_clusters": 2, "linkage": "ward"},
+            "birch": {"algorithm": "birch", "threshold": 0.5, "n_clusters": 2},
+        }
+        noise = {
+            "eps": 0.5, "metric": "euclidean", "linkage": "ward", "threshold": 0.5,
+            "min_samples": 5, "branching_factor": 50, "distance_threshold": None,
+            "n_clusters": 2, "random_state": 0, "max_iter": 300,
+            "kmeans_algorithm": "lloyd", "theme": "plotly_dark",
+        }
+        for algo, own in full_by_algo.items():
+            with self.subTest(algo):
+                full = {**noise, **own, "id_column": "id", "scale_features": True}
+                trimmed = _clustering_form_data(full)
+                self.assertLess(len(trimmed), len(full))
+                a = execute_clustering(df.copy(), dict(full), None)
+                b = execute_clustering(df.copy(), dict(trimmed), None)
+                self.assertEqual(
+                    a["output_df"]["cluster"].tolist(), b["output_df"]["cluster"].tolist()
+                )
+                self.assertEqual(a["cluster_config"], b["cluster_config"])
+                self.assertEqual(a["cluster_metrics"], b["cluster_metrics"])
+
+    def test_clustering_unknown_algorithm_keeps_full_form_data(self):
+        # An algorithm the node would reject can't be narrowed, so everything
+        # is passed through and the export raises the identical error.
+        from node_editor.save_code.emitters import _clustering_form_data
+        full = {"algorithm": "kmedoids", "eps": 0.5, "linkage": "ward", "theme": "x"}
+        self.assertEqual(_clustering_form_data(full), full)
+
+    def test_other_ml_nodes_remain_placeholders(self):
+        # Only clustering was promoted; the rest still need a local
+        # sklearn/lightgbm setup and say so rather than pretending.
+        for ntype in ("preprocess", "train", "predict", "evaluation", "feature_rank"):
+            with self.subTest(ntype):
+                ir = self._single_node_ir(ntype, "Step", {})
+                code = build_generated_python(ir, emit_plan(ir))
+                self.assertIn("exported as a placeholder", code)
 
     def test_unsupported_node_type_is_dropped_not_placeholdered(self):
         # An "AI Assistant" utility node (or any node type emit_step doesn't

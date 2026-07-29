@@ -25,6 +25,13 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = '__all__'
         extra_kwargs = {'password': {'write_only': True}}
+        # Privilege fields are never client-settable — registration and self-service
+        # profile edits are the only writers of this serializer, and neither should
+        # be able to grant themselves staff/superuser access or edit auth metadata.
+        read_only_fields = [
+            'is_staff', 'is_superuser', 'is_active',
+            'groups', 'user_permissions', 'date_joined', 'last_login',
+        ]
 
     def create(self, validated_data):
         password = validated_data.pop('password', None)
@@ -51,6 +58,10 @@ class ExtendedUserSerializer(serializers.ModelSerializer):
     class Meta:
         model = ExtendedUser
         fields = '__all__'
+        # `user` must always be the authenticated caller (server-set in the view), and
+        # `plan` is only ever meant to change via the payment/entitlements flow —
+        # never a directly client-writable field on the generic profile form.
+        read_only_fields = ['user', 'plan']
 
     def get_image_url(self, obj):
         if obj.pic:

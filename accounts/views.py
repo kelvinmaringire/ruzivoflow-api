@@ -24,23 +24,53 @@ from .serializers import (
 
 
 class UserListCreate(generics.ListCreateAPIView):
+    """POST (registration) stays open to anyone; GET (list) is how the SPA looks up
+    its own profile by id, so it's authenticated and scoped to the caller only —
+    never the full user table."""
+
     queryset = User.objects.all()
     serializer_class = UserSerializer
+
+    def get_permissions(self):
+        if self.request.method == 'POST':
+            return [permissions.AllowAny()]
+        return [permissions.IsAuthenticated()]
+
+    def get_queryset(self):
+        user = self.request.user
+        if not getattr(user, 'is_authenticated', False):
+            return User.objects.none()
+        return User.objects.filter(pk=user.id)
 
 
 class UserUpdate(generics.RetrieveUpdateAPIView):
     queryset = User.objects.all()
     serializer_class = UserSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return User.objects.filter(pk=self.request.user.id)
 
 
 class ExtendedUserListCreate(generics.ListCreateAPIView):
     queryset = ExtendedUser.objects.all()
     serializer_class = ExtendedUserSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return ExtendedUser.objects.filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
 
 
 class ExtendedUserUpdate(generics.RetrieveUpdateAPIView):
     queryset = ExtendedUser.objects.all()
     serializer_class = ExtendedUserSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        return ExtendedUser.objects.filter(user=self.request.user)
 
 
 class ChangePasswordView(APIView):

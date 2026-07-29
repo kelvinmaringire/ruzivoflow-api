@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
-from node_editor.save_code.constants import SKIP_TYPES, normalize_type
+from node_editor.save_code.constants import CHART_TYPES, SKIP_TYPES, normalize_type
 from node_editor.save_code.form_utils import pick, truthy
 from node_editor.utils.data.aggregation import _is_pivot_mode as _agg_is_pivot_mode
 from node_editor.utils.data.aggregation import _normalize_op as _agg_normalize_op
@@ -17,6 +17,7 @@ from node_editor.utils.data.read_sql import _parse_host
 from node_editor.utils.data.schema_editor import resolve_compiled_ops as _resolve_schema_ops
 from node_editor.utils.machine_learning.split_data import _normalize_test_size as _split_normalize_test_size
 from node_editor.utils.machine_learning.split_data import _normalize_train_size as _split_normalize_train_size
+from node_editor.utils.machine_learning.clustering import _normalize_algorithm as _clustering_normalize_algorithm
 
 
 def _py(value: Any) -> str:
@@ -389,6 +390,57 @@ def _simple_split_data_spec(params: dict) -> Optional[Dict[str, Any]]:
     return kwargs
 
 
+# form_data keys the clustering block reads no matter which algorithm runs
+# (_id_column, _ignored_columns, _resolve_feature_columns, _cluster_label_name,
+# run_clustering), then the keys only one algorithm's branch of
+# _build_clusterer / _cluster_config_from_form ever looks at. The node panel
+# writes every field on every save, so a kmeans node arrives carrying eps,
+# linkage, threshold and the rest — emitting those into the script states
+# settings that provably cannot affect its output.
+# tests_save_code re-derives both tables from clustering.py's AST, so they
+# cannot drift from what the code actually reads.
+_CLUSTERING_COMMON_KEYS = frozenset({
+    "algorithm",
+    "cluster_label_column", "clusterLabelColumn",
+    "feature_columns", "featureColumns",
+    "id_column", "idColumn",
+    "exclude_columns", "excludeColumns", "ignored_columns", "ignoredColumns",
+    "scale_features", "scaleFeatures",
+})
+_CLUSTERING_ALGO_KEYS = {
+    "kmeans": frozenset({
+        "n_clusters", "nClusters", "random_state", "randomState",
+        "max_iter", "maxIter", "kmeans_algorithm", "kmeansAlgorithm",
+    }),
+    "dbscan": frozenset({"eps", "min_samples", "minSamples", "metric"}),
+    "agglomerative": frozenset({
+        "linkage", "distance_threshold", "distanceThreshold", "n_clusters", "nClusters",
+    }),
+    "birch": frozenset({
+        "threshold", "branching_factor", "branchingFactor", "n_clusters", "nClusters",
+    }),
+}
+
+
+def _clustering_form_data(params: dict) -> dict:
+    """
+    This node's config, minus the settings its algorithm can't read.
+
+    Resolved with clustering.py's own _normalize_algorithm, so "which branch
+    runs" is decided exactly as the node decides it — including its aliases
+    (k-means, hierarchical, agg) and the kmeans default for a missing value.
+    An algorithm the node would reject falls back to passing everything
+    through, so the export still raises the identical error.
+    """
+    raw = {k: v for k, v in params.items() if not str(k).startswith("_")}
+    try:
+        algorithm = _clustering_normalize_algorithm(raw.get("algorithm"))
+    except Exception:
+        return raw
+    keep = _CLUSTERING_COMMON_KEYS | _CLUSTERING_ALGO_KEYS[algorithm]
+    return {k: v for k, v in raw.items() if k in keep}
+
+
 def _step_helper_key(ntype: str, params: dict) -> Tuple[Optional[str], Optional[FrozenSet[str]]]:
     """
     Which embedded_helpers.py block (if any) this step's own emitted lines
@@ -419,7 +471,7 @@ def _step_helper_key(ntype: str, params: dict) -> Tuple[Optional[str], Optional[
         return (None, None) if _simple_aggregation_spec(params) is not None else ("aggregation", None)
     if ntype == "split_data":
         return (None, None) if _simple_split_data_spec(params) is not None else ("split_data", None)
-    if ntype in {"fuzzy_join", "condition_router"}:
+    if ntype in {"fuzzy_join", "condition_router", "clustering"}:
         return ntype, None
     return None, None
 
@@ -746,10 +798,7 @@ def emit_step(
             f"print('condition_router ->', 'true' if {STEM}_router_condition_met else 'false', "
             f"'branch (value =', {STEM}_router_value, ')')",
         ]
-    elif ntype in {
-        "bar_chart", "line_chart", "scatter_plot", "pie_chart",
-        "heatmap", "time_series", "box_plot", "treemap",
-    }:
+    elif ntype in CHART_TYPES:
         # Chart nodes don't transform data — they only render a figure — so
         # the main fidelity gap versus the live node is visual: theme,
         # dropna, and chart-specific styling knobs the previous export
@@ -762,10 +811,22 @@ def emit_step(
         theme = pick(params, "theme", "plotly_theme", "plotlyTheme", default="plotly_dark")
         if not isinstance(theme, str) or theme not in valid_themes:
             theme = "plotly_dark"
-        layout_common = (
-            "autosize=True, paper_bgcolor='rgba(0,0,0,0)', "
-            "plot_bgcolor='rgba(0,0,0,0)'"
-        )
+        # The live node forces paper_bgcolor/plot_bgcolor to rgba(0,0,0,0) so
+        # the figure blends into the editor canvas, which paints its own dark
+        # background behind it. A notebook has no such canvas: transparent
+        # just lets the page show through, so on Jupyter's default white
+        # background plotly_dark's near-white font (#f2f5fa) draws light-grey
+        # axis labels on white — legible in the app, invisible once exported.
+        #
+        # Not overriding the backgrounds is the fix. Every template ships a
+        # matching background/font pair (plotly_dark: #111111 + #f2f5fa; the
+        # light ones: white + #2a3f5f), so the figure carries its own
+        # contrast and reads correctly whether the notebook is in light or
+        # dark mode — and it fixes tick labels, title, legend and gridlines
+        # together, not just the axis titles. This is the export's one
+        # deliberate visual divergence from the live node: transparency is
+        # host-integration for the canvas, not part of the chart itself.
+        layout_common = "autosize=True"
 
         def _apply_layout(title_literal: str) -> List[str]:
             kwargs = f"title={title_literal}, {layout_common}"
@@ -972,7 +1033,28 @@ def emit_step(
                 f"{STEM}_train_df, {STEM}_test_df = run_split_data({IN}, {STEM}_split_form_data)",
                 f"{OUT} = {STEM}_train_df",
             ]
-    elif ntype in {"preprocess", "train", "predict", "evaluation", "feature_rank", "clustering"}:
+    elif ntype == "clustering":
+        # run_clustering (embedded helper block) mirrors execute_clustering:
+        # same algorithm normalization and validation, same feature-column
+        # resolution, same scaling, the same sklearn estimator built from the
+        # same params, and the same quality metrics.
+        cluster_params = _clustering_form_data(params)
+        # The live node finds its feature list by walking parents for an
+        # ml_config (a Preprocess/Feature-select node upstream). That needs
+        # NodeItem rows, so ir.py resolves it at export time into
+        # _upstream_features and it's baked in here.
+        upstream = params.get("_upstream_features") or None
+        lines += [
+            f"{STEM}_clustering_form_data = {_py(cluster_params)}",
+            f"{STEM}_upstream_features = {_py(upstream)}",
+            f"{OUT}, {STEM}_cluster_config, {STEM}_cluster_metrics = run_clustering(",
+            f"    {IN}, {STEM}_clustering_form_data, upstream_features={STEM}_upstream_features,",
+            ")",
+            f"print('clusters:', {STEM}_cluster_metrics['n_clusters'], "
+            f"'| sizes:', {STEM}_cluster_metrics['cluster_sizes'], "
+            f"'| silhouette:', {STEM}_cluster_metrics['silhouette_score'])",
+        ]
+    elif ntype in {"preprocess", "train", "predict", "evaluation", "feature_rank"}:
         lines += [
             f"# {ntype}: exported as a placeholder — refine using your local sklearn/lightgbm setup",
             f"{OUT} = {IN}.copy()",

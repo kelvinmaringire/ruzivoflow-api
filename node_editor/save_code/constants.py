@@ -17,6 +17,18 @@ SKIP_TYPES = frozenset({
     "ai_assistant", "aiAssistant",
 })
 
+# Nodes that render a figure instead of transforming data. Their emitted
+# lines pass the frame straight through and end in `{stem}_fig.show()`.
+# Split by the plotly module each one needs (generate.py gates the import on
+# it); PX_CHART_TYPES | GO_CHART_TYPES is the full set, which emitters.py
+# dispatches on and generate.py uses to decide a chart-final export ends on
+# the chart rather than a redundant `.head()` of the unchanged input.
+PX_CHART_TYPES = frozenset({
+    "bar_chart", "line_chart", "scatter_plot", "pie_chart", "time_series", "box_plot",
+})
+GO_CHART_TYPES = frozenset({"heatmap", "treemap"})
+CHART_TYPES = PX_CHART_TYPES | GO_CHART_TYPES
+
 TYPE_ALIASES = {
     "api": "get_api",
     "join": "merge",

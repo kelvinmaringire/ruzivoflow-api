@@ -64,6 +64,16 @@ def get_workflow_run(run_id, *, select_related=None):
     return workflow_run
 
 
+def ensure_workflow_owner(request, workflow):
+    if workflow.user_id != request.user.id:
+        raise NotFound("Workflow not found.")
+
+
+def ensure_workflow_run_owner(request, workflow_run):
+    if workflow_run.workflow.user_id != request.user.id:
+        raise NotFound("Workflow run not found.")
+
+
 def ensure_run_not_terminal(workflow_run):
     if workflow_run.status in _TERMINAL_RUN_STATUSES:
         raise ValidationError(
@@ -727,12 +737,15 @@ class WorkflowRunStart(APIView):
     Body (optional): {"start_node_html_id": "...", "on_failure": "stop"|"continue"}
     """
 
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(
         request=WorkflowRunStartRequestSerializer,
         responses={202: WorkflowRunStartResponseSerializer},
     )
     def post(self, request, pk):
         workflow = get_workflow(pk)
+        ensure_workflow_owner(request, workflow)
 
         start_node_html_id = (request.data.get("start_node_html_id") or "").strip() or None
         on_failure = parse_on_failure(request.data.get("on_failure"))
@@ -767,9 +780,12 @@ class WorkflowRunStart(APIView):
 class WorkflowRunList(APIView):
     """GET /node_editor/<workflow_id>/runs/"""
 
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(responses=WorkflowRunSerializer(many=True))
     def get(self, request, pk):
-        get_workflow(pk)
+        workflow = get_workflow(pk)
+        ensure_workflow_owner(request, workflow)
         runs = WorkflowRun.objects.filter(workflow_id=pk).order_by("-created")[:50]
         serializer = WorkflowRunSerializer(
             runs, many=True, context=_request_context(request)
@@ -780,9 +796,12 @@ class WorkflowRunList(APIView):
 class WorkflowRunDetail(APIView):
     """GET /node_editor/runs/<run_id>/ — poll fallback when WebSocket disconnects."""
 
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(responses=WorkflowRunDetailSerializer)
     def get(self, request, run_id):
         workflow_run = get_workflow_run(run_id, select_related="workflow")
+        ensure_workflow_run_owner(request, workflow_run)
         data = WorkflowRunSerializer(
             workflow_run, context=_request_context(request)
         ).data
@@ -793,9 +812,12 @@ class WorkflowRunDetail(APIView):
 class WorkflowRunPause(APIView):
     """POST /node_editor/runs/<run_id>/pause/"""
 
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(request=None, responses=WorkflowRunPauseResponseSerializer)
     def post(self, request, run_id):
-        workflow_run = get_workflow_run(run_id)
+        workflow_run = get_workflow_run(run_id, select_related="workflow")
+        ensure_workflow_run_owner(request, workflow_run)
         ensure_run_not_terminal(workflow_run)
         if workflow_run.status == "paused":
             return Response(
@@ -818,12 +840,15 @@ class WorkflowRunPause(APIView):
 class WorkflowRunResume(APIView):
     """POST /node_editor/runs/<run_id>/resume/"""
 
+    permission_classes = [IsAuthenticated]
+
     @extend_schema(
         request=WorkflowRunResumeRequestSerializer,
         responses={202: WorkflowRunResumeResponseSerializer},
     )
     def post(self, request, run_id):
-        workflow_run = get_workflow_run(run_id)
+        workflow_run = get_workflow_run(run_id, select_related="workflow")
+        ensure_workflow_run_owner(request, workflow_run)
         ensure_run_paused(workflow_run)
 
         on_failure = parse_on_failure(request.data.get("on_failure"))
