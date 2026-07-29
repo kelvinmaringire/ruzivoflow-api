@@ -8,7 +8,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.exceptions import NotFound, ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -96,24 +96,32 @@ def parse_on_failure(value):
     return on_failure
 
 
+# The node catalog is the same for every user and backs the public Documentation
+# page (/documentation#node-reference/...), so reads stay open to anonymous
+# visitors. Writes still require a session — the catalog is maintained through
+# Wagtail admin (see wagtail_hooks.py), never by the web client.
 class NodeCategoryListCreate(generics.ListCreateAPIView):
     queryset = NodeCategory.objects.all()
     serializer_class = NodeCategorySerializer
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
 
 class NodeCategoryDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = NodeCategory.objects.all()
     serializer_class = NodeCategorySerializer
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
 
 class NodeListCreate(generics.ListCreateAPIView):
     queryset = Node.objects.all()
     serializer_class = NodeSerializer
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
 
 class NodeDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Node.objects.all()
     serializer_class = NodeSerializer
+    permission_classes = [IsAuthenticatedOrReadOnly]
 
 
 class WorkflowListCreate(generics.ListCreateAPIView):
