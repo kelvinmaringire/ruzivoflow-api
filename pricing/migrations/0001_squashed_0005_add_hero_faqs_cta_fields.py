@@ -34,51 +34,12 @@ def unseed_plans(apps, schema_editor):
     Plan.objects.filter(slug__in=["starter", "pro"]).delete()
 
 
-def create_pricing_page(apps, schema_editor):
-    # Uses the live model classes (not the historical apps.get_model shim) because
-    # Wagtail's tree insertion (add_child) and revision publishing aren't available
-    # on migration-state models. This migration creates the PricingPage schema with
-    # every current field in a single CreateModel, so the live model's INSERT always
-    # matches the columns that exist at this point — no field-ordering hazard.
-    #
-    # HomePage itself needs the same guarantee, which is why this migration
-    # depends on home's latest schema migration below (not just 0013): the
-    # live HomePage model reflects every field the app has today, and
-    # add_child()'s internal page-save path (Page.get_default_locale() ->
-    # parent.specific_class.objects.defer().get(...) — a no-arg .defer()
-    # defers nothing) always re-fetches a fully-loaded HomePage instance.
-    # There's no query-shaping on our end that avoids that; the DB schema
-    # has to already match the live model by the time this runs.
-    from home.models import HomePage
-    from pricing.defaults import DEFAULT_FAQS, DEFAULT_PLAN_CARDS, DEFAULT_PRICING_PAGE
-    from pricing.models import PricingPage
-
-    if PricingPage.objects.filter(slug="pricing").exists():
-        return
-
-    home = HomePage.objects.first()
-    if home is None:
-        return
-
-    page = PricingPage(
-        title="Pricing",
-        draft_title="Pricing",
-        slug="pricing",
-        live=True,
-        **DEFAULT_PRICING_PAGE,
-        plans=DEFAULT_PLAN_CARDS,
-        faqs=DEFAULT_FAQS,
-    )
-    home.add_child(instance=page)
-    revision = page.save_revision()
-    revision.publish()
-
-
-def remove_pricing_page(apps, schema_editor):
-    from pricing.models import PricingPage
-
-    for page in PricingPage.objects.filter(slug="pricing"):
-        page.delete()
+# create_pricing_page/remove_pricing_page used to live here. They build the page
+# with the live model classes (Wagtail's add_child and revision publishing aren't
+# available on migration-state models), so their INSERT always names every column
+# PricingPage has today — which fails on a fresh database if any column is added
+# by a later migration. They now run from pricing's latest schema migration
+# instead, where the table is guaranteed complete. Both are idempotent.
 
 
 def add_scheduler_to_starter(apps, schema_editor):
@@ -116,9 +77,7 @@ class Migration(migrations.Migration):
     initial = True
 
     dependencies = [
-        # Must be home's latest schema migration, not just 0013 — see the
-        # comment in create_pricing_page() above for why.
-        ("home", "0014_homepage_audiences_homepage_capabilities_and_more"),
+        ("home", "0013_homepage_legal_streamfield"),
         ("wagtailcore", "0095_groupsitepermission"),
         ("wagtailimages", "0027_image_description"),
     ]
@@ -163,6 +122,5 @@ class Migration(migrations.Migration):
             bases=("wagtailcore.page",),
         ),
         migrations.RunPython(seed_plans, unseed_plans),
-        migrations.RunPython(create_pricing_page, remove_pricing_page),
         migrations.RunPython(add_scheduler_to_starter, remove_scheduler_from_starter),
     ]

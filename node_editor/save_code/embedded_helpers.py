@@ -34,7 +34,9 @@ _ENTRY_POINTS = frozenset({
     "apply_filter_pipeline", "parse_filter_conditions", "run_aggregation",
     "merge_pair", "run_fuzzy_join", "evaluate_condition", "resolve_column_value",
     "run_split_data", "_run_pipeline", "execute_schema_editor",
-    "resolve_compiled_ops",
+    "resolve_compiled_ops", "run_clustering", "run_feature_schema",
+    "run_fit_preprocess", "run_train", "run_feature_rank", "run_evaluation",
+    "run_predict", "run_rest_api",
 })
 
 # node type -> ordered (module_path, name) pairs to embed, in dependency order.
@@ -107,6 +109,38 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.miscellaneous.fuzzy_join", "_row_without_internal"),
         ("node_editor.utils.miscellaneous.fuzzy_join", "_enrich_row"),
     ],
+    # rest_api.py's request path. The node's whole point is POSTing the upstream
+    # table as the request body — the old export emitted url/headers/params and
+    # no body at all, so it sent nothing and never touched the upstream frame.
+    #
+    # Not embedded: _upstream_dataframe / _upstream_json_records /
+    # _upstream_json_body (they load the parent's parquet through Django; the
+    # export already has the frame as a variable), the auth-obtain request
+    # (_execute_auth_request is a separate editor action, not part of a run),
+    # and rewrite_loopback_url — that maps localhost onto a container-internal
+    # host, which would be actively wrong in a script running on the user's own
+    # machine.
+    "rest_api": [
+        ("node_editor.utils.data.get_api", "response_data_to_dataframe"),
+        ("node_editor.utils.data.get_api", "_response_data_to_dataframe"),
+        ("node_editor.utils.miscellaneous.rest_api", "REQUEST_TIMEOUT_MS"),
+        ("node_editor.utils.miscellaneous.rest_api", "METHODS_WITH_BODY"),
+        ("node_editor.utils.miscellaneous.rest_api", "VALID_METHODS"),
+        ("node_editor.utils.miscellaneous.rest_api", "_normalize_method"),
+        ("node_editor.utils.miscellaneous.rest_api", "_validate_url"),
+        ("node_editor.utils.miscellaneous.rest_api", "_header_key_lower"),
+        ("node_editor.utils.miscellaneous.rest_api", "_first_form_value"),
+        ("node_editor.utils.miscellaneous.rest_api", "_coerce_dict"),
+        ("node_editor.utils.miscellaneous.rest_api", "_coerce_list"),
+        ("node_editor.utils.miscellaneous.rest_api", "_pairs_to_dict"),
+        ("node_editor.utils.miscellaneous.rest_api", "_set_header_if_absent"),
+        ("node_editor.utils.miscellaneous.rest_api", "_normalize_upstream_body_format"),
+        ("node_editor.utils.miscellaneous.rest_api", "_format_upstream_json_body"),
+        ("node_editor.utils.miscellaneous.rest_api", "_basic_auth_header"),
+        ("node_editor.utils.miscellaneous.rest_api", "_apply_auth"),
+        ("node_editor.utils.miscellaneous.rest_api", "_parse_response_body"),
+        ("node_editor.utils.miscellaneous.rest_api", "_response_body_to_dataframe"),
+    ],
     "condition_router": [
         ("node_editor.utils.miscellaneous.condition_router", "_pick"),
         ("node_editor.utils.miscellaneous.condition_router", "_OPERATOR_ALIASES"),
@@ -158,12 +192,91 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.machine_learning.clustering", "_compute_cluster_metrics"),
         ("node_editor.utils.machine_learning.clustering", "_cluster_config_from_form"),
     ],
-    # train.py's fit path. Its NodeItem-bound functions —
-    # _find_upstream_ml_config, _resolve_target_column, _resolve_feature_columns
-    # and execute_train — are re-expressed in _EXTRA_SOURCE against a plain
-    # target name / feature list resolved at export time. The training-curve
-    # figure is left out for the same reason clustering's PCA scatter is: it's
-    # editor-canvas chrome, and the fitted model is what the pipeline carries.
+    # feature_select.py's schema path. The node deliberately performs no row
+    # transform — it validates the modeling schema and emits ml_config — so the
+    # export's job is to produce the real ml_config, not just restate the raw
+    # form fields. Both of its data-dependent results need the dataframe and so
+    # cannot be resolved at export time: task_type "auto" is inferred from the
+    # target's own values (_detect_task_type), and selected_features with no
+    # explicit list is every column except target/passthrough/ignored.
+    # NodeItem-bound (_find_upstream_ml_config, _resolve_target_column,
+    # _resolve_task_type_for_schema, _ml_config_from_form,
+    # execute_feature_schema) is re-expressed in _EXTRA_SOURCE.
+    "feature_select": [
+        ("node_editor.utils.machine_learning.feature_select", "_TASK_TYPES"),
+        ("node_editor.utils.machine_learning.feature_select", "_pick"),
+        ("node_editor.utils.machine_learning.feature_select", "_json_safe"),
+        ("node_editor.utils.machine_learning.feature_select", "_normalize_task_type"),
+        ("node_editor.utils.machine_learning.feature_select", "_parse_column_list"),
+        ("node_editor.utils.machine_learning.feature_select", "_explicit_feature_columns"),
+        ("node_editor.utils.machine_learning.feature_select", "_id_column"),
+        ("node_editor.utils.machine_learning.feature_select", "_ignored_columns"),
+        ("node_editor.utils.machine_learning.feature_select", "_passthrough_columns"),
+        ("node_editor.utils.machine_learning.feature_select", "_schema_feature_columns"),
+        ("node_editor.utils.machine_learning.feature_select", "_detect_task_type"),
+        ("node_editor.utils.machine_learning.feature_select", "_normalize_target_series"),
+        ("node_editor.utils.machine_learning.feature_select", "_validate_schema_columns"),
+    ],
+    # preprocess.py's fit path — the sklearn ColumnTransformer/Pipeline, the
+    # per-column encoder map, VarianceThreshold, optional univariate selection,
+    # target encoding, and the column mapping. Only two of its compute-path
+    # functions touch Django: _find_upstream_ml_config (a NodeItem walk) and
+    # execute_fit_preprocess itself, both re-expressed in _EXTRA_SOURCE against
+    # a plain ml_config dict. The fitted artifact stays a script variable
+    # instead of a joblib Document.
+    "preprocess": [
+        ("node_editor.utils.machine_learning.preprocess", "_TASK_TYPES"),
+        ("node_editor.utils.machine_learning.preprocess", "_NUMERIC_SCALERS"),
+        ("node_editor.utils.machine_learning.preprocess", "_CATEGORICAL_ENCODERS"),
+        ("node_editor.utils.machine_learning.preprocess", "_SCALER_CLASSES"),
+        ("node_editor.utils.machine_learning.preprocess", "_SCORE_FUNCS"),
+        ("node_editor.utils.machine_learning.preprocess", "_CLASSIFICATION_SCORES"),
+        ("node_editor.utils.machine_learning.preprocess", "_REGRESSION_SCORES"),
+        ("node_editor.utils.machine_learning.preprocess", "_MUTUAL_INFO_SCORES"),
+        ("node_editor.utils.machine_learning.preprocess", "_DEFAULT_RANDOM_STATE"),
+        ("node_editor.utils.machine_learning.preprocess", "_SELECTION_METHODS"),
+        ("node_editor.utils.machine_learning.preprocess", "_SELECTION_SCOPE"),
+        ("node_editor.utils.machine_learning.preprocess", "_SELECTION_LIMITATION"),
+        ("node_editor.utils.machine_learning.preprocess", "_CategoricalLabelEncoder"),
+        ("node_editor.utils.machine_learning.preprocess", "_pick"),
+        ("node_editor.utils.machine_learning.preprocess", "_truthy"),
+        ("node_editor.utils.machine_learning.preprocess", "_json_safe"),
+        ("node_editor.utils.machine_learning.preprocess", "_normalize_selection_method"),
+        ("node_editor.utils.machine_learning.preprocess", "_normalize_random_state"),
+        ("node_editor.utils.machine_learning.preprocess", "_target_for_scoring"),
+        ("node_editor.utils.machine_learning.preprocess", "_resolve_score_func"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_feature_selector"),
+        ("node_editor.utils.machine_learning.preprocess", "_feature_scores"),
+        ("node_editor.utils.machine_learning.preprocess", "_apply_feature_selection"),
+        ("node_editor.utils.machine_learning.preprocess", "_normalize_task_type"),
+        ("node_editor.utils.machine_learning.preprocess", "_resolve_task_type"),
+        ("node_editor.utils.machine_learning.preprocess", "_passthrough_columns"),
+        ("node_editor.utils.machine_learning.preprocess", "_resolve_target_column"),
+        ("node_editor.utils.machine_learning.preprocess", "_resolve_feature_columns"),
+        ("node_editor.utils.machine_learning.preprocess", "_split_column_types"),
+        ("node_editor.utils.machine_learning.preprocess", "_numeric_scaler"),
+        ("node_editor.utils.machine_learning.preprocess", "_normalize_encoder_name"),
+        ("node_editor.utils.machine_learning.preprocess", "_categorical_encoder"),
+        ("node_editor.utils.machine_learning.preprocess", "_categorical_encoders_map"),
+        ("node_editor.utils.machine_learning.preprocess", "_cat_transformer_name"),
+        ("node_editor.utils.machine_learning.preprocess", "_match_categorical_source_column"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_encoder_step"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_categorical_pipeline_for_encoder"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_numeric_pipeline"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_fitting_pipeline"),
+        ("node_editor.utils.machine_learning.preprocess", "_output_feature_names"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_column_mapping"),
+        ("node_editor.utils.machine_learning.preprocess", "_encode_target"),
+        ("node_editor.utils.machine_learning.preprocess", "_assemble_output_frame"),
+        ("node_editor.utils.machine_learning.preprocess", "_build_ml_config"),
+        ("node_editor.utils.machine_learning.preprocess", "_preprocess_config_from_form"),
+    ],
+    # train.py's fit path. Only _find_upstream_ml_config, _resolve_target_column,
+    # _resolve_feature_columns and execute_train touch a NodeItem; they're
+    # re-expressed in _EXTRA_SOURCE against a plain ml_config dict. The fitted
+    # model becomes a script variable instead of a LightGBM .txt Document, and
+    # the training-curve figure is left out for the same reason clustering's PCA
+    # scatter is — it's editor-canvas chrome, not pipeline output.
     "train": [
         ("node_editor.utils.machine_learning.train", "_TASK_TYPES"),
         ("node_editor.utils.machine_learning.train", "_DEFAULT_HYPERPARAMS"),
@@ -177,6 +290,98 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.machine_learning.train", "_hyperparameters"),
         ("node_editor.utils.machine_learning.train", "_build_model"),
         ("node_editor.utils.machine_learning.train", "_eval_history_summary"),
+    ],
+    # feature_rank.py's importance path. Its Django surface is entirely about
+    # FINDING the model — _load_booster reads a Wagtail Document, and
+    # _connected_source_node / _resolve_model_context walk NodeItems and
+    # Connections to decide which one. In an export the Train step's estimator
+    # is already in scope, so all of that drops out and only the ranking logic
+    # is embedded. The horizontal bar chart is left out for the same reason
+    # clustering's PCA scatter is: the ranked table is the data.
+    "feature_rank": [
+        ("node_editor.utils.machine_learning.feature_rank", "_IMPORTANCE_TYPES"),
+        ("node_editor.utils.machine_learning.feature_rank", "_IMPORTANCE_LABELS"),
+        ("node_editor.utils.machine_learning.feature_rank", "_pick"),
+        ("node_editor.utils.machine_learning.feature_rank", "_truthy"),
+        ("node_editor.utils.machine_learning.feature_rank", "_json_safe"),
+        ("node_editor.utils.machine_learning.feature_rank", "_normalize_importance_type"),
+        ("node_editor.utils.machine_learning.feature_rank", "_resolve_importance_type"),
+        ("node_editor.utils.machine_learning.feature_rank", "_int_param"),
+        ("node_editor.utils.machine_learning.feature_rank", "_resolve_ignore_zero"),
+        ("node_editor.utils.machine_learning.feature_rank", "_resolve_feature_names"),
+        ("node_editor.utils.machine_learning.feature_rank", "_ranked_importance"),
+    ],
+    # evaluation.py's holdout-scoring path, plus the shared LightGBM inference
+    # helpers it delegates prediction-shape handling to (lgb_inference is
+    # entirely pure — no Django at all).
+    #
+    # Everything Django-shaped in evaluation.py is about LOCATING three things:
+    # the model (_load_booster), the fitted preprocessor
+    # (_resolve_preprocessor_file_id + _load_preprocessor_artifact) and the raw
+    # holdout rows (_split_test_parquet_from_ancestors). In an export all three
+    # are already variables, so that layer drops out and only the transform +
+    # metric logic is embedded. The Plotly figures are left out for the same
+    # reason clustering's PCA scatter is; note the confusion MATRIX itself
+    # lives in metrics, so it survives — only the chart of it doesn't.
+    "evaluation": [
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "softmax"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "booster_num_classes"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "normalize_raw_scores"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "binary_class_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_binary_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_multiclass_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "normalize_classification_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "binary_positive_scores"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "multiclass_class_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "classification_predict"),
+        ("node_editor.utils.machine_learning.evaluation", "_TASK_TYPES"),
+        ("node_editor.utils.machine_learning.evaluation", "_AVERAGES"),
+        ("node_editor.utils.machine_learning.evaluation", "_pick"),
+        ("node_editor.utils.machine_learning.evaluation", "_json_safe"),
+        ("node_editor.utils.machine_learning.evaluation", "_normalize_average"),
+        ("node_editor.utils.machine_learning.evaluation", "_assert_artifact_leak_safe"),
+        ("node_editor.utils.machine_learning.evaluation", "_task_type_from_train_config"),
+        ("node_editor.utils.machine_learning.evaluation", "_target_from_train_config"),
+        ("node_editor.utils.machine_learning.evaluation", "_encode_target_from_artifact"),
+        ("node_editor.utils.machine_learning.evaluation", "_assemble_preprocessed_frame"),
+        ("node_editor.utils.machine_learning.evaluation", "_transform_test_with_preprocessor"),
+        ("node_editor.utils.machine_learning.evaluation", "_feature_names_from_train_config"),
+        ("node_editor.utils.machine_learning.evaluation", "_prepare_xy"),
+        ("node_editor.utils.machine_learning.evaluation", "_label_classes_from_artifact"),
+        ("node_editor.utils.machine_learning.evaluation", "_resolve_evaluation_class_labels"),
+        ("node_editor.utils.machine_learning.evaluation", "_classification_curve_metadata"),
+        ("node_editor.utils.machine_learning.evaluation", "_classification_metrics"),
+        ("node_editor.utils.machine_learning.evaluation", "_regression_metrics"),
+    ],
+    # predict.py's scoring path. Almost all of its Django surface —
+    # _resolve_upstream_node_ids, _resolve_model_context, _find_train_context,
+    # _resolve_preprocessor_file_id, _load_raw_inference_dataframe — exists to
+    # work out WHICH node holds the model, the inference rows and the fitted
+    # preprocessor. In an export the graph is already resolved, so those become
+    # variables and only the scoring, label-decoding and output assembly is
+    # embedded. lgb_inference is shared with the evaluation block.
+    "predict": [
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "softmax"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "booster_num_classes"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "normalize_raw_scores"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "binary_class_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_binary_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_multiclass_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "multiclass_class_proba"),
+        ("node_editor.utils.machine_learning.utils.lgb_inference", "classification_predict"),
+        ("node_editor.utils.machine_learning.predict", "_TASK_TYPES"),
+        ("node_editor.utils.machine_learning.predict", "_PROBABILITY_DECIMAL_PLACES"),
+        ("node_editor.utils.machine_learning.predict", "_round_probabilities"),
+        ("node_editor.utils.machine_learning.predict", "_pick"),
+        ("node_editor.utils.machine_learning.predict", "_json_safe"),
+        ("node_editor.utils.machine_learning.predict", "_normalize_task_type"),
+        ("node_editor.utils.machine_learning.predict", "_transform_inference_with_preprocessor"),
+        ("node_editor.utils.machine_learning.predict", "_predict_inference"),
+        ("node_editor.utils.machine_learning.predict", "_label_classes_from_artifact"),
+        ("node_editor.utils.machine_learning.predict", "_decode_class_predictions"),
+        ("node_editor.utils.machine_learning.predict", "_prediction_output_column"),
+        ("node_editor.utils.machine_learning.predict", "_append_prediction_columns"),
+        ("node_editor.utils.machine_learning.predict", "_prediction_stats"),
     ],
     "split_data": [
         ("node_editor.utils.machine_learning.split_data", "_pick"),
@@ -419,25 +624,371 @@ def run_aggregation(df, form_data):
         df_out = _run_groupby_agg(df_work, form_data)
     return _post_process(df_out, form_data)
 '''.strip("\n"),
+    "rest_api": '''
+def run_rest_api(df, form_data):
+    """
+    Mirrors _build_request_kwargs() + rest_api()'s execute_request branch.
+
+    The request body is the UPSTREAM TABLE as JSON — that is what this node
+    exists to do. _upstream_json_records() reads it from the parent's parquet
+    through Django; here the frame is already a variable, so the same
+    df.to_json(orient='records', date_format='iso') round-trip is done inline
+    and handed to the real _format_upstream_json_body(), which applies
+    upstream_body_format: a single row becomes one object, several become
+    {"records": [...]}, and 'array' forces a plain list.
+
+    The live node reports a >=400 response by setting pipeline_status 'error',
+    which stops a workflow run. A script has no pipeline, so the equivalent is
+    raising — with the status and parsed body, which response.raise_for_status()
+    would have thrown away.
+
+    Returns (response dataframe, response metadata).
+    """
+    method = _normalize_method(form_data.get('method'))
+    url = _validate_url(form_data.get('url'))
+
+    headers = _pairs_to_dict(_coerce_list(form_data.get('headers')))
+    params = _pairs_to_dict(_first_form_value(form_data, 'queryParams', 'query_params'))
+    _apply_auth(form_data, headers, params)
+
+    kwargs = {
+        'headers': headers,
+        'params': params or None,
+        'timeout': REQUEST_TIMEOUT_MS / 1000,
+        'allow_redirects': True,
+    }
+
+    if method in METHODS_WITH_BODY:
+        _set_header_if_absent(headers, 'Content-Type', 'application/json')
+        if df is None or df.empty:
+            raise ValueError(
+                'Upstream table is empty. Connect an upstream node and run it before sending.'
+            )
+        records = json.loads(df.to_json(orient='records', date_format='iso'))
+        kwargs['json'] = _format_upstream_json_body(records, form_data)
+        kwargs['headers'] = headers
+
+    start = time.perf_counter()
+    response = requests.request(method, url, **kwargs)
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    data = _parse_response_body(response)
+
+    status = response.status_code
+    if status == 0 or status >= 400:
+        raise ValueError(f'Rest API request failed ({status} {response.reason}): {data}')
+
+    meta = {
+        'status': status,
+        'statusText': response.reason,
+        'time_ms': elapsed_ms,
+        'rows_sent': 0 if df is None else len(df),
+    }
+    return _response_body_to_dataframe(data), meta
+'''.strip("\n"),
+    "predict": '''
+def _predict_threshold(form_data):
+    """
+    Mirrors _resolve_classification_threshold() in predict.py, which takes a
+    NodeItem but never reads it — only form_data, defaulting to 0.5.
+    """
+    explicit = _pick(
+        form_data,
+        "classification_threshold",
+        "classificationThreshold",
+        "decision_threshold",
+        "decisionThreshold",
+        "threshold",
+    )
+    if explicit is not None:
+        return float(explicit)
+    return 0.5
+
+
+def run_predict(raw_df, booster, form_data, train_config, preprocessor=None):
+    """
+    Mirrors _prepare_inference_dataframe() + execute_predict() in predict.py,
+    minus the parquet persistence.
+
+    The node works out which nodes hold the model, the inference rows and the
+    fitted preprocessor by walking the graph; all three are variables here and
+    are passed in.
+
+    Whether the rows need preprocessing stays a RUNTIME decision, exactly as in
+    the node: if the frame already carries the model's feature columns it is
+    scored as-is, otherwise it is transformed with the saved artifact (transform
+    only, never refit). The preprocessor is also what decodes class labels, so
+    it is used even when no transform was needed.
+
+    predict_config drops model_file_id / model_node_item_id — database ids.
+
+    Returns (scored dataframe, predict_config, stats).
+    """
+    task_type = _normalize_task_type((train_config or {}).get("task_type"))
+    if not task_type:
+        raise ValueError('train_config.task_type must be "classification" or "regression".')
+
+    feature_names = [str(c) for c in ((train_config or {}).get("feature_names") or [])]
+    if not feature_names:
+        raise ValueError("train_config.feature_names is required. Run Train on preprocessed data first.")
+
+    missing_in_raw = [c for c in feature_names if c not in raw_df.columns]
+    if not missing_in_raw:
+        prepared_df = raw_df
+    else:
+        if preprocessor is None:
+            raise ValueError(f"Model feature columns missing in input data: {missing_in_raw}")
+        prepared_df = _transform_inference_with_preprocessor(raw_df, preprocessor)
+
+    missing = [c for c in feature_names if c not in prepared_df.columns]
+    if missing:
+        raise ValueError(f"Model feature columns missing in input data: {missing}")
+    X = prepared_df[feature_names].copy()
+
+    classification_threshold = 0.5
+    if task_type == "classification":
+        classification_threshold = _predict_threshold(form_data)
+
+    prediction, proba = _predict_inference(
+        booster,
+        X,
+        task_type,
+        classification_threshold=classification_threshold,
+    )
+
+    target_column = (train_config or {}).get("target_column")
+    decoded_prediction = _decode_class_predictions(
+        prediction,
+        task_type=task_type,
+        preprocessor_artifact=preprocessor,
+    )
+    scored_df = _append_prediction_columns(
+        raw_df,
+        prediction,
+        proba,
+        decoded_prediction=decoded_prediction,
+        target_column=target_column,
+    )
+    stats = _prediction_stats(
+        prediction,
+        task_type,
+        decoded_prediction=decoded_prediction,
+    )
+
+    label_classes = _label_classes_from_artifact(preprocessor)
+    predict_config = {
+        "task_type": task_type,
+        "target_column": target_column,
+        "prediction_column": _prediction_output_column(target_column),
+        "feature_names": list(X.columns),
+        "n_rows_scored": len(scored_df),
+        "status": "complete",
+        "library": "lightgbm",
+        "sklearn_version": sklearn.__version__,
+    }
+    if label_classes:
+        predict_config["label_classes"] = label_classes
+    if task_type == "classification":
+        predict_config["classification_threshold"] = _json_safe(classification_threshold)
+
+    return scored_df, predict_config, stats
+'''.strip("\n"),
+    "evaluation": '''
+def _evaluation_threshold(form_data):
+    """
+    Mirrors _resolve_classification_threshold() in predict.py, which evaluation
+    imports. The original takes a NodeItem but never reads it — it only looks at
+    form_data and falls back to 0.5.
+    """
+    explicit = _pick(
+        form_data,
+        "classification_threshold",
+        "classificationThreshold",
+        "decision_threshold",
+        "decisionThreshold",
+        "threshold",
+    )
+    if explicit is not None:
+        return float(explicit)
+    return 0.5
+
+
+def run_evaluation(raw_test_df, booster, form_data, train_config, preprocessor):
+    """
+    Mirrors _prepare_test_dataframe() + execute_evaluation() in evaluation.py,
+    minus the Plotly figures.
+
+    The node locates its three inputs through Django — the booster from a
+    Document, the fitted preprocessor via an ancestor Preprocess node's
+    Document, and the raw holdout from an ancestor Split Data node's test
+    parquet. All three are already variables here, so they are passed in.
+
+    The leakage contract is preserved exactly: only the artifact's
+    feature_columns reach pipeline.transform / feature_selector.transform, the
+    target is encoded separately afterwards, and the model scores on
+    train_config.feature_names only.
+
+    eval_config drops model_file_id / train_node_id / preprocessor_file_id /
+    test_parquet_file_id / split_node_item_id — every one is a database
+    identifier with no meaning in a standalone script.
+
+    Returns (metrics, eval_config).
+    """
+    average = _normalize_average(_pick(form_data, "average", default="weighted"))
+    classification_threshold = _evaluation_threshold(form_data)
+
+    test_df = _transform_test_with_preprocessor(raw_test_df, preprocessor)
+    prep_meta = {
+        "output_feature_names": [
+            str(c) for c in (preprocessor.get("output_feature_names") or [])
+        ],
+        "label_classes": _label_classes_from_artifact(preprocessor),
+    }
+
+    task_type = _task_type_from_train_config(train_config)
+    target = _target_from_train_config(train_config)
+    feature_cols, feature_warnings = _feature_names_from_train_config(
+        train_config,
+        target,
+        prep_meta.get("output_feature_names"),
+    )
+    X, y_true = _prepare_xy(test_df, target, feature_cols, task_type)
+    n_samples = len(X)
+    n_model_classes = booster_num_classes(booster)
+
+    if task_type == "regression":
+        y_pred, y_proba = booster.predict(X), None
+    else:
+        y_pred, y_proba = classification_predict(
+            booster, X, classification_threshold=classification_threshold,
+        )
+        if y_proba is not None:
+            y_proba = normalize_classification_proba(y_proba, n_samples, n_model_classes)
+
+    eval_warnings = list(feature_warnings)
+    curve_warnings = []
+    skipped_figures = []
+
+    if task_type == "classification":
+        class_labels, display_labels = _resolve_evaluation_class_labels(booster, prep_meta)
+        n_classes = len(class_labels)
+        curve_warnings, skipped_figures = _classification_curve_metadata(n_classes, y_proba)
+        y_score = (
+            binary_positive_scores(y_proba, n_samples)
+            if n_classes == 2 and y_proba is not None
+            else None
+        )
+        metrics = _classification_metrics(
+            y_true, y_pred, average,
+            class_labels=class_labels,
+            display_labels=display_labels,
+            y_score=y_score,
+            y_proba=y_proba if n_classes > 2 else None,
+        )
+    else:
+        metrics = _regression_metrics(y_true, y_pred)
+
+    eval_config = {
+        "task_type": train_config.get("task_type"),
+        "target_column": train_config.get("target_column"),
+        "status": "complete",
+        "library": "sklearn",
+        "sklearn_version": sklearn.__version__,
+        "model_library": train_config.get("library", "lightgbm"),
+        "feature_names": feature_cols,
+        "n_samples": n_samples,
+        "average": average,
+    }
+    if task_type == "classification":
+        eval_config["classification_threshold"] = classification_threshold
+        eval_warnings.extend(curve_warnings)
+        eval_config["n_classes"] = n_classes
+        eval_config["roc_pr_charts_available"] = y_score is not None
+        if skipped_figures:
+            eval_config["skipped_plotly_figures"] = skipped_figures
+    if eval_warnings:
+        eval_config["warnings"] = eval_warnings
+    return metrics, eval_config
+'''.strip("\n"),
+    "feature_rank": '''
+def run_feature_rank(booster, form_data, train_config=None):
+    """
+    Mirrors execute_feature_rank() in feature_rank.py.
+
+    Takes the booster directly instead of a model_ctx: the live node resolves
+    model_ctx by walking NodeItems/Connections and then loads the booster from
+    a Wagtail Document, whereas here the Train step's estimator is in scope and
+    `model.booster_` is that same object. rank_config drops model_file_id and
+    model_node_item_id for the same reason — they are database identifiers.
+
+    Returns (ranked scores, rank_config).
+    """
+    top_n = _int_param(form_data, "top_n", "topN", "max_features", "maxFeatures", default=25)
+    if top_n < 1:
+        raise ValueError("top_n must be at least 1.")
+
+    precision = _int_param(form_data, "precision", default=3)
+    if precision < 0:
+        raise ValueError("precision must be >= 0.")
+
+    train_config = train_config or {}
+    feature_names = _resolve_feature_names(booster, train_config)
+    importance_type = _resolve_importance_type(
+        _pick(form_data, "importance_type", "importanceType"),
+    )
+
+    try:
+        importances = np.asarray(
+            booster.feature_importance(importance_type=importance_type),
+            dtype=float,
+        )
+    except Exception as e:
+        raise ValueError(f"Could not read feature importance ({importance_type}).") from e
+
+    ignore_zero = _resolve_ignore_zero(form_data)
+    ranked = _ranked_importance(
+        feature_names,
+        importances,
+        top_n=top_n,
+        ignore_zero=ignore_zero,
+        precision=precision,
+    )
+
+    rank_config = {
+        "importance_type": importance_type,
+        "importance_description": _IMPORTANCE_LABELS.get(importance_type, importance_type),
+        "top_n": top_n,
+        "ignore_zero": ignore_zero,
+        "precision": precision,
+        "n_features": len(feature_names),
+        "n_features_shown": len(ranked),
+        "status": "complete",
+        "library": "lightgbm",
+        "lightgbm_version": lgb.__version__,
+    }
+    return ranked, rank_config
+'''.strip("\n"),
     "train": '''
-def _train_resolve_target_column(form_data, upstream_target=None):
+def _train_resolve_target_column(form_data, ml_config):
     """
     Mirrors _resolve_target_column() in train.py. The original falls back to
-    walking parents for an ml_config target; that needs live NodeItem rows, so
-    the export resolves it at save time and passes it in.
+    walking parents for an ml_config target; the export is handed the ml_config
+    directly instead.
     """
     target = _pick(form_data, "target_column", "targetColumn")
     if target and str(target).strip():
         return str(target).strip()
-    if upstream_target:
-        return str(upstream_target)
+    target = (ml_config or {}).get("target_column")
+    if target:
+        return str(target)
     raise ValueError("target_column is required.")
 
 
-def _train_resolve_feature_columns(df, target, upstream_features=None):
+def _train_resolve_feature_columns(df, ml_config, target):
     """Mirrors _resolve_feature_columns() in train.py (see note above)."""
-    if upstream_features:
-        return [str(c) for c in upstream_features if str(c) in df.columns and str(c) != target]
+    selected = (ml_config or {}).get("selected_features")
+    if selected:
+        return [str(c) for c in selected if str(c) in df.columns and str(c) != target]
+
     return [
         c
         for c in df.columns
@@ -445,18 +996,20 @@ def _train_resolve_feature_columns(df, target, upstream_features=None):
     ]
 
 
-def run_train(
-    train_df,
-    form_data,
-    upstream_target=None,
-    upstream_features=None,
-    valid_df=None,
-):
+def run_train(train_df, form_data, ml_config=None, valid_df=None):
     """
-    Mirrors execute_train() in train.py, minus the model/parquet persistence
-    and the training-curve figure. The fitted model is returned as a plain
-    object for the downstream predict / evaluate / feature-rank steps to use,
-    which is what the Wagtail Document round-trip existed to achieve.
+    Mirrors execute_train() in train.py, minus the parquet/model persistence and
+    the training-curve figure.
+
+    The fitted model is returned as a plain object rather than written out as a
+    LightGBM .txt Wagtail Document — handing it to the downstream predict /
+    evaluate / feature-rank steps is what that round-trip existed for, and in a
+    single script it is just a variable.
+
+    `valid_df` is only ever used for early stopping, never for fitting, exactly
+    as in the node. train_config omits preprocessor_file_id: it records which
+    Document held the fitted preprocessor, which has no meaning here (the
+    preprocess step's artifact is a variable in this script).
 
     Returns (fitted model, train_config, training_metrics).
     """
@@ -464,8 +1017,8 @@ def run_train(
     if not task_type:
         raise ValueError('task_type must be "classification" or "regression".')
 
-    target = _train_resolve_target_column(form_data, upstream_target)
-    feature_cols = _train_resolve_feature_columns(train_df, target, upstream_features)
+    target = _train_resolve_target_column(form_data, ml_config)
+    feature_cols = _train_resolve_feature_columns(train_df, ml_config, target)
     X_train, y_train = _prepare_xy(train_df, target, feature_cols, task_type)
     params = _hyperparameters(form_data, task_type)
     model = _build_model(task_type, params)
@@ -511,6 +1064,171 @@ def run_train(
         "lightgbm_version": lgb.__version__,
     }
     return model, train_config, training_metrics
+'''.strip("\n"),
+    "preprocess": '''
+def run_fit_preprocess(df, form_data, ml_config):
+    """
+    Mirrors execute_fit_preprocess() in preprocess.py, minus the parquet and
+    joblib persistence.
+
+    The original starts by walking parent NodeItems for an upstream ml_config;
+    here it is passed in, because the exported script already has it — the
+    Feature Selection step computed it a few lines earlier and it depends on
+    the data, so threading the live value keeps this step honest rather than
+    freezing a copy taken when the node last ran.
+
+    Returns (transformed dataframe, artifact). The artifact holds the fitted
+    pipeline / selector / target encoder that the Wagtail Document round-trip
+    existed to hand to the downstream train and predict steps.
+    """
+    target = _resolve_target_column(ml_config)
+    if target not in df.columns:
+        raise ValueError(f"target_column '{target}' not found in data.")
+
+    task_type = _resolve_task_type(ml_config)
+    feature_cols = _resolve_feature_columns(df, ml_config, target)
+    numeric_cols, categorical_cols = _split_column_types(df, feature_cols)
+
+    pipeline = _build_fitting_pipeline(numeric_cols, categorical_cols, form_data)
+    work = df[[target, *feature_cols]].dropna(subset=[target]).copy()
+    if work.empty:
+        raise ValueError("No rows remain after dropping null targets.")
+
+    X = work[feature_cols]
+    pipeline.fit(X)
+
+    output_names = _output_feature_names(pipeline)
+    transformed = pipeline.transform(X)
+    transformed, output_names, feature_selector, feature_selection_meta = _apply_feature_selection(
+        transformed,
+        output_names,
+        work[target],
+        task_type,
+        form_data,
+    )
+
+    target_encoder, target_values = _encode_target(work, target, task_type, form_data)
+    passthrough = _passthrough_columns(ml_config)
+    out_df = _assemble_output_frame(
+        transformed,
+        output_names,
+        work,
+        target,
+        target_values,
+        passthrough,
+    )
+
+    column_mapping = _build_column_mapping(output_names, numeric_cols, categorical_cols, form_data)
+    preprocess_config = _preprocess_config_from_form(form_data, ml_config, status="complete")
+    preprocess_config.update({
+        "target_column": target,
+        "task_type": task_type,
+        "numeric_columns": numeric_cols,
+        "categorical_columns": categorical_cols,
+        "categorical_encoders": _categorical_encoders_map(form_data, categorical_cols),
+        "output_feature_names": output_names,
+        "n_output_features": len(output_names),
+        "n_rows": len(out_df),
+    })
+    if feature_selection_meta:
+        preprocess_config["feature_selection"] = feature_selection_meta
+
+    artifact = {
+        "pipeline": pipeline,
+        "feature_selector": feature_selector,
+        "target_encoder": target_encoder,
+        "target_column": target,
+        "feature_columns": feature_cols,
+        "passthrough_columns": passthrough,
+        "output_feature_names": output_names,
+        "column_mapping": column_mapping,
+        "config": preprocess_config,
+        "ml_config": _build_ml_config(
+            ml_config,
+            target=target,
+            task_type=task_type,
+            output_feature_names=output_names,
+        ),
+    }
+    return out_df, artifact
+'''.strip("\n"),
+    "feature_select": '''
+def _schema_resolve_target_column(form_data, upstream_target=None):
+    """
+    Mirrors _resolve_target_column() in feature_select.py. The original falls
+    back to walking parents for an ml_config target; that walk needs live
+    NodeItem rows, so the export resolves it at save time and passes it in.
+    """
+    target = _pick(form_data, "target_column", "targetColumn")
+    if target and str(target).strip():
+        return str(target).strip()
+    if upstream_target:
+        return str(upstream_target)
+    raise ValueError("target_column is required.")
+
+
+def _schema_resolve_task_type(form_data, y, upstream_task_type=None):
+    """Mirrors _resolve_task_type_for_schema() in feature_select.py."""
+    task_raw = _pick(form_data, "task_type", "taskType") or upstream_task_type or "auto"
+    if _normalize_task_type(task_raw) == "auto":
+        return _detect_task_type(y)
+    return _normalize_task_type(task_raw, default="classification")
+
+
+def run_feature_schema(df, form_data, upstream_target=None, upstream_task_type=None):
+    """
+    Mirrors execute_feature_schema() in feature_select.py.
+
+    This node validates the modeling schema and returns ml_config; it does not
+    touch a single cell, so the dataframe passes straight through. The
+    validation and the two data-dependent fields are the point of running it:
+    task_type "auto" is inferred from the target column's own values, and
+    selected_features, when no explicit list was picked, is every column except
+    the target, passthrough and ignored ones. Downstream Preprocess / Train
+    read exactly these two.
+    """
+    target = _schema_resolve_target_column(form_data, upstream_target)
+    passthrough = _passthrough_columns(form_data)
+    ignored = _ignored_columns(form_data)
+
+    raw_explicit = _pick(form_data, "feature_columns", "featureColumns")
+    if raw_explicit is not None and not isinstance(raw_explicit, list):
+        raise ValueError("feature_columns must be a list of column names.")
+    explicit = _explicit_feature_columns(form_data)
+
+    feature_cols = _schema_feature_columns(df, target, passthrough, ignored, explicit)
+    if not feature_cols:
+        raise ValueError(
+            "No feature columns in schema. Set feature_columns or ensure columns exist "
+            "besides target, passthrough, and ignored."
+        )
+
+    _validate_schema_columns(
+        df,
+        target=target,
+        passthrough=passthrough,
+        ignored=ignored,
+        feature_cols=feature_cols,
+    )
+
+    y = _normalize_target_series(df[target])
+    task_type = _schema_resolve_task_type(form_data, y.dropna(), upstream_task_type)
+
+    candidates = _schema_feature_columns(df, target, passthrough, ignored, None)
+    return {
+        "target_column": target,
+        "task_type": task_type,
+        "id_column": _id_column(form_data),
+        "passthrough_columns": passthrough,
+        "ignored_columns": ignored,
+        "exclude_columns": ignored,
+        "feature_columns": list(explicit) if explicit else feature_cols,
+        "candidate_features": candidates,
+        "selected_features": feature_cols,
+        "n_candidates": len(candidates),
+        "n_selected": len(feature_cols),
+        "status": "complete",
+    }
 '''.strip("\n"),
     "clustering": '''
 def _resolve_feature_columns(df, form_data, upstream_features=None):

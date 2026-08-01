@@ -178,3 +178,39 @@ DEFAULT_FAQS = [
         },
     ),
 ]
+
+
+# The buttons that close the page. They used to be hardcoded in PricingPage.vue,
+# including which of them a signed-in visitor sees.
+DEFAULT_BOTTOM_CTA_BUTTONS = [
+    _block(
+        "button",
+        {
+            "label": "Dashboard",
+            "icon": "dashboard",
+            "href": "/dashboard",
+            "kind": "accent",
+            "audience": "authenticated",
+        },
+    ),
+    _block(
+        "button",
+        {
+            "label": "Create account",
+            "icon": "rocket_launch",
+            "href": "/auth/register",
+            "kind": "primary",
+            "audience": "anonymous",
+        },
+    ),
+    _block(
+        "button",
+        {
+            "label": "Read documentation",
+            "icon": "school",
+            "href": "/documentation",
+            "kind": "outline",
+            "audience": "all",
+        },
+    ),
+]

@@ -9,8 +9,8 @@ from wagtail.fields import StreamField
 from wagtail.images.models import Image
 from wagtail.models import Page
 
-from .stream_serializers import FaqsField, HeroImageField, PlanCardsField
-from .streams import FaqBlock, PlanCardBlock
+from .stream_serializers import CtaButtonsField, FaqsField, HeroImageField, PlanCardsField
+from .streams import CtaButtonBlock, FaqBlock, PlanCardBlock
 
 
 STARTER_DISABLED_NODE_HTML_IDS = [
@@ -81,6 +81,7 @@ class Plan(models.Model):
 
 
 class PricingPage(Page):
+    heroEyebrow = models.CharField(max_length=64, blank=True, default="Plans")
     pageTitle = models.CharField(max_length=120, default="Pricing")
     pageTagline = models.CharField(max_length=200, blank=True, default="")
     pageSubtitle = models.TextField(blank=True, default="")
@@ -92,6 +93,12 @@ class PricingPage(Page):
         related_name="+",
         help_text="Illustration shown beside the hero copy.",
     )
+    heroImageAlt = models.CharField(
+        max_length=200,
+        blank=True,
+        default="",
+        help_text="Describes the illustration for screen readers. Leave empty if it is decorative.",
+    )
     currency = models.CharField(max_length=8, default="ZAR")
     currencySymbol = models.CharField(max_length=8, default="R")
     yearlyDiscountPercent = models.PositiveIntegerField(
@@ -102,6 +109,56 @@ class PricingPage(Page):
         ),
     )
     comparisonNote = models.TextField(blank=True, default="")
+
+    billingMonthlyLabel = models.CharField(max_length=64, blank=True, default="Monthly")
+    billingYearlyLabel = models.CharField(max_length=64, blank=True, default="Yearly")
+    billingSaveLabel = models.CharField(
+        max_length=64,
+        blank=True,
+        default="Save {percent}%",
+        help_text="{percent} is replaced with the discount worked out from the highlighted plan.",
+    )
+    billingNote = models.TextField(
+        blank=True,
+        default="Demo pricing — structure ready for paid launch. Currently free to use.",
+    )
+    monthlyPeriodLabel = models.CharField(
+        max_length=64,
+        blank=True,
+        default="month",
+        help_text="Follows the price on monthly billing, e.g. R300 / month.",
+    )
+    yearlyPeriodLabel = models.CharField(
+        max_length=64,
+        blank=True,
+        default="mo, billed yearly",
+        help_text="Follows the price on yearly billing, e.g. R200 / mo, billed yearly.",
+    )
+    freePriceLabel = models.CharField(
+        max_length=64,
+        blank=True,
+        default="Free",
+        help_text="Shown instead of a price when a plan costs 0 and has no price label.",
+    )
+    contactPriceLabel = models.CharField(
+        max_length=64,
+        blank=True,
+        default="Contact us",
+        help_text="Shown instead of a price when a plan has no price and no price label.",
+    )
+    featureIncludedIcon = models.CharField(
+        max_length=64,
+        blank=True,
+        default="check_circle",
+        help_text="Material Symbols icon for features a plan includes.",
+    )
+    featureExcludedIcon = models.CharField(
+        max_length=64,
+        blank=True,
+        default="remove_circle_outline",
+        help_text="Material Symbols icon for features a plan leaves out.",
+    )
+
     faqsTitle = models.CharField(max_length=120, blank=True, default="Frequently asked questions")
     bottomCtaTitle = models.CharField(max_length=120, blank=True, default="Ready to build a workflow?")
     bottomCtaText = models.TextField(
@@ -126,24 +183,53 @@ class PricingPage(Page):
         null=True,
         collapsed=True,
     )
+    bottomCtaButtons = StreamField(
+        [("button", CtaButtonBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
 
     content_panels = Page.content_panels + [
         MultiFieldPanel(
             [
+                FieldPanel("heroEyebrow"),
                 FieldPanel("pageTitle"),
                 FieldPanel("pageTagline"),
                 FieldPanel("pageSubtitle"),
                 FieldPanel("heroImage"),
+                FieldPanel("heroImageAlt"),
+            ],
+            heading="Hero",
+            classname="collapsed",
+            icon="desktop",
+        ),
+        MultiFieldPanel(
+            [
+                FieldPanel("billingMonthlyLabel"),
+                FieldPanel("billingYearlyLabel"),
+                FieldPanel("billingSaveLabel"),
+                FieldPanel("billingNote"),
                 FieldPanel("currency"),
                 FieldPanel("currencySymbol"),
                 FieldPanel("yearlyDiscountPercent", read_only=True),
-                FieldPanel("comparisonNote"),
             ],
-            heading="Page chrome",
+            heading="Billing toggle",
             classname="collapsed",
+            icon="date",
         ),
         MultiFieldPanel(
-            [FieldPanel("plans")],
+            [
+                FieldPanel("plans"),
+                FieldPanel("monthlyPeriodLabel"),
+                FieldPanel("yearlyPeriodLabel"),
+                FieldPanel("freePriceLabel"),
+                FieldPanel("contactPriceLabel"),
+                FieldPanel("featureIncludedIcon"),
+                FieldPanel("featureExcludedIcon"),
+                FieldPanel("comparisonNote"),
+            ],
             heading="Plans",
             classname="collapsed",
             icon="group",
@@ -155,7 +241,11 @@ class PricingPage(Page):
             icon="help",
         ),
         MultiFieldPanel(
-            [FieldPanel("bottomCtaTitle"), FieldPanel("bottomCtaText")],
+            [
+                FieldPanel("bottomCtaTitle"),
+                FieldPanel("bottomCtaText"),
+                FieldPanel("bottomCtaButtons"),
+            ],
             heading="Bottom CTA",
             classname="collapsed",
             icon="link",
@@ -163,19 +253,32 @@ class PricingPage(Page):
     ]
 
     api_fields = [
+        APIField("heroEyebrow"),
         APIField("pageTitle"),
         APIField("pageTagline"),
         APIField("pageSubtitle"),
         APIField("heroImage", serializer=HeroImageField()),
+        APIField("heroImageAlt"),
         APIField("currency"),
         APIField("currencySymbol"),
         APIField("yearlyDiscountPercent"),
         APIField("comparisonNote"),
+        APIField("billingMonthlyLabel"),
+        APIField("billingYearlyLabel"),
+        APIField("billingSaveLabel"),
+        APIField("billingNote"),
+        APIField("monthlyPeriodLabel"),
+        APIField("yearlyPeriodLabel"),
+        APIField("freePriceLabel"),
+        APIField("contactPriceLabel"),
+        APIField("featureIncludedIcon"),
+        APIField("featureExcludedIcon"),
         APIField("plans", serializer=PlanCardsField()),
         APIField("faqsTitle"),
         APIField("faqs", serializer=FaqsField()),
         APIField("bottomCtaTitle"),
         APIField("bottomCtaText"),
+        APIField("bottomCtaButtons", serializer=CtaButtonsField()),
     ]
 
     class Meta:

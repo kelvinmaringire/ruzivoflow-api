@@ -1,9 +1,9 @@
 import pandas as pd
-import io
 from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from wagtail.models import Collection
 from node_editor.models import NodeItem
+from node_editor.utils.parquet_io import dataframe_to_parquet_buffer
 from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
@@ -17,13 +17,19 @@ def read_csv(form_data):
         original_doc = Document.objects.get(id=document_id)
 
         # 2. Load CSV content into DataFrame
+        #
+        # low_memory=False forces pandas to infer each column's dtype from the
+        # whole file rather than chunk by chunk. With the default, a column that
+        # is numeric for most rows but carries text markers in a few (survey and
+        # government exports love "s"/"na"/"*" for suppressed values) comes back
+        # as an object column holding real ints in some chunks and strings in
+        # others - which pyarrow then refuses to convert. Whole-file inference
+        # settles on one type for the column instead.
         with original_doc.file.open(mode='rb') as f:
-            df = pd.read_csv(f)
+            df = pd.read_csv(f, low_memory=False)
 
         # 3. Convert DataFrame to in-memory Parquet
-        parquet_buffer = io.BytesIO()
-        df.to_parquet(parquet_buffer, index=False, engine='pyarrow')
-        parquet_buffer.seek(0)
+        parquet_buffer = dataframe_to_parquet_buffer(df)
 
         # 4. Get or create "Parquet" collection
         collection, _ = Collection.objects.get_or_create(name="Parquet")

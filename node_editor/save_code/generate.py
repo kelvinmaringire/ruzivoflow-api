@@ -174,6 +174,69 @@ def _import_specs(
         specs.append((i, "import unicodedata"))
         specs.append((i, "from collections import defaultdict"))
         specs.append((i, "from rapidfuzz import fuzz, process, utils"))
+    i = first_ref(r"\brun_feature_schema\b")
+    if i is not None:
+        # feature_select's _json_safe guards against NaN/inf via math.
+        specs.append((i, "import math"))
+    i = first_ref(r"\brun_rest_api\b")
+    if i is not None:
+        # base64 for _basic_auth_header, urlparse for _validate_url, json for
+        # the body round-trip and _coerce_dict/_coerce_list, time for the
+        # elapsed-ms figure the node also reports.
+        specs.append((i, "import base64"))
+        specs.append((i, "import json"))
+        specs.append((i, "import time"))
+        specs.append((i, "from urllib.parse import urlparse"))
+    i = first_ref(r"\brun_predict\b")
+    if i is not None:
+        # sklearn for the sklearn.__version__ in predict_config; lgb at def time
+        # for the lgb.Booster annotations in lgb_inference / _predict_inference.
+        specs.append((i, "import math"))
+        specs.append((i, "import sklearn"))
+        specs.append((i, "import lightgbm as lgb"))
+    i = first_ref(r"\brun_evaluation\b")
+    if i is not None:
+        # `sklearn` is for the sklearn.__version__ recorded in eval_config;
+        # `lgb` is needed at def time by the lgb.Booster annotations in
+        # lgb_inference and _resolve_evaluation_class_labels.
+        specs.append((i, "import math"))
+        specs.append((i, "import sklearn"))
+        specs.append((i, "import lightgbm as lgb"))
+        specs.append((i, "from sklearn.metrics import accuracy_score, average_precision_score, "
+                        "confusion_matrix, f1_score, mean_absolute_error, mean_squared_error, "
+                        "precision_score, precision_recall_curve, r2_score, recall_score, "
+                        "roc_auc_score, roc_curve"))
+    i = first_ref(r"\brun_feature_rank\b")
+    if i is not None:
+        # lgb is needed at def time too: _resolve_feature_names annotates its
+        # first parameter as lgb.Booster.
+        specs.append((i, "import math"))
+        specs.append((i, "import lightgbm as lgb"))
+    i = first_ref(r"\brun_train\b")
+    if i is not None:
+        # `lgb` is for lgb.__version__ and lgb.early_stopping; the estimator
+        # classes are what _build_model instantiates.
+        specs.append((i, "import math"))
+        specs.append((i, "import lightgbm as lgb"))
+        specs.append((i, "from lightgbm import LGBMClassifier, LGBMRegressor"))
+    i = first_ref(r"\brun_fit_preprocess\b")
+    if i is not None:
+        # Keyed off the entry point: the preprocess block is all-or-nothing,
+        # and its sklearn surface is wide enough that per-name scanning would
+        # only obscure what it needs.
+        specs.append((i, "import math"))
+        specs.append((i, "import re"))
+        specs.append((i, "from collections import defaultdict"))
+        specs.append((i, "from functools import partial"))
+        specs.append((i, "import sklearn"))
+        specs.append((i, "from sklearn.base import BaseEstimator, TransformerMixin"))
+        specs.append((i, "from sklearn.compose import ColumnTransformer"))
+        specs.append((i, "from sklearn.feature_selection import SelectKBest, SelectPercentile, "
+                        "VarianceThreshold, f_classif, f_regression, mutual_info_classif, "
+                        "mutual_info_regression"))
+        specs.append((i, "from sklearn.pipeline import Pipeline"))
+        specs.append((i, "from sklearn.preprocessing import LabelEncoder, MinMaxScaler, "
+                        "OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler"))
     i = first_ref(r"\brun_clustering\b")
     if i is not None:
         # The clustering block is all-or-nothing, so it's keyed off its entry
@@ -183,11 +246,8 @@ def _import_specs(
         specs.append((i, "import math"))
         specs.append((i, "import sklearn"))
         specs.append((i, "from sklearn.cluster import AgglomerativeClustering, Birch, DBSCAN, KMeans"))
-        specs.append((i, "from sklearn.metrics import ("))
-        specs.append((i, "    calinski_harabasz_score,"))
-        specs.append((i, "    davies_bouldin_score,"))
-        specs.append((i, "    silhouette_score,"))
-        specs.append((i, ")"))
+        specs.append((i, "from sklearn.metrics import calinski_harabasz_score, "
+                        "davies_bouldin_score, silhouette_score"))
         specs.append((i, "from sklearn.preprocessing import StandardScaler"))
     i = first_type("split_data")
     if i is not None:
@@ -200,7 +260,22 @@ def _import_specs(
     i = first_type(*_GO_CHART_TYPES)
     if i is not None:
         specs.append((i, "import plotly.graph_objects as go"))
-    return specs
+
+    # Two blocks can want the same module (feature_select, preprocess and
+    # clustering all need math), so keep one copy of each line, at the earliest
+    # cell that needs it — a notebook cell can't rely on a later cell's import.
+    #
+    # This is why every spec above must be ONE complete statement on one line:
+    # a parenthesised multi-line import would be several specs, and deduping
+    # them independently drops the shared closing paren the moment a second
+    # group appears, leaving "import (" unterminated.
+    for _, line in specs:
+        assert not line.startswith((" ", ")")), f"import spec is not a whole statement: {line!r}"
+    earliest: Dict[str, int] = {}
+    for idx, line in specs:
+        if line not in earliest or idx < earliest[line]:
+            earliest[line] = idx
+    return [(earliest[line], line) for line in dict.fromkeys(line for _, line in specs)]
 
 
 def _ends_on_a_chart(plan: List[Dict[str, Any]]) -> bool:

@@ -47,10 +47,12 @@ class PlanCardsField(Field):
                     features.append({
                         "text": feature.get("text"),
                         "included": bool(feature.get("included")),
+                        "icon": feature.get("icon") or "",
                     })
             data.append({
                 "id": block.get("id"),
                 "name": block.get("name"),
+                "icon": block.get("icon") or "",
                 "badge": block.get("badge") or None,
                 "highlighted": bool(block.get("highlighted")),
                 "description": block.get("description"),
@@ -89,5 +91,20 @@ class FaqsField(Field):
                 "id": block.get("id"),
                 "question": block.get("question"),
                 "answer": block.get("answer"),
+                "icon": block.get("icon") or "",
             })
         return data
+
+
+class CtaButtonsField(Field):
+    def to_representation(self, value):
+        return [
+            {
+                "label": item.value.get("label"),
+                "icon": item.value.get("icon") or "",
+                "href": item.value.get("href"),
+                "kind": item.value.get("kind") or "primary",
+                "audience": item.value.get("audience") or "all",
+            }
+            for item in value or []
+        ]

@@ -60,6 +60,7 @@ class HomePageModelTestCase(TestCase):
                     "heroImage": self.hero_image.id,
                     "heroOutlineButtonTitle": "Outline Button",
                     "heroOutlineButtonHref": "/outline",
+                    "heroOutlineButtonAuthenticatedHref": "/outline-authenticated",
                     "heroFlatButtonTitle": "Flat Button",
                     "heroFlatButtonHref": "/flat",
                 },

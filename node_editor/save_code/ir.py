@@ -94,6 +94,11 @@ def enrich_params_for_node(
     incoming: List[str],
     html_by_pk: Dict[int, str],
     upstream_features: Optional[Sequence[str]] = None,
+    upstream_ml_config: Optional[Dict[str, Any]] = None,
+    upstream_ml_config_html_id: Optional[str] = None,
+    valid_html_id: Optional[str] = None,
+    eval_sources: Optional[tuple] = None,
+    predict_sources: Optional[tuple] = None,
 ) -> dict:
     cleaned = dict(params)
     ntype = normalize_type(node_type)
@@ -171,6 +176,57 @@ def enrich_params_for_node(
         elif incoming:
             cleaned["_data_html_id"] = incoming[0]
 
+    if ntype in {"preprocess", "train"}:
+        # Both read target / task_type / selected_features from the nearest
+        # ancestor ml_config. Record which node that was so the emitter can
+        # reference the variable that node assigns — ml_config is
+        # data-dependent (preprocess rewrites selected_features to the ENCODED
+        # column names), so a live reference beats a frozen copy — and keep the
+        # resolved value as a fallback for when that ancestor isn't part of
+        # this export.
+        if upstream_ml_config_html_id:
+            cleaned["_ml_config_html_id"] = upstream_ml_config_html_id
+        if upstream_ml_config:
+            cleaned["_upstream_ml_config"] = upstream_ml_config
+
+    if ntype == "predict" and predict_sources:
+        model_html, data_html, prep_html = predict_sources
+        # These override the generic model_/data_html_id block above: they come
+        # from predict.py's own two-input resolution, which knows that the model
+        # source is whichever connection isn't the data source.
+        if model_html:
+            cleaned["_model_html_id"] = model_html
+        if data_html:
+            cleaned["_data_html_id"] = data_html
+        if prep_html:
+            cleaned["_preprocessor_html_id"] = prep_html
+
+    if ntype == "evaluation":
+        prep_html, split_html = eval_sources or (None, None)
+        if prep_html:
+            cleaned["_preprocessor_html_id"] = prep_html
+        if split_html:
+            cleaned["_split_html_id"] = split_html
+
+    if ntype == "train" and valid_html_id:
+        # The node reaches its early-stopping holdout through the immediate
+        # split_data parent's test parquet. In a script that frame is already a
+        # variable, so record whose it is.
+        cleaned["_valid_html_id"] = valid_html_id
+
+    if ntype == "feature_select" and upstream_ml_config:
+        # feature_select.py resolves an unset target (and an "auto" task type)
+        # by walking parents for an ml_config. That walk needs live NodeItem
+        # rows, so it's resolved once here; without it a node relying on an
+        # upstream target would raise "target_column is required." in the
+        # exported script even though the live node runs fine.
+        target = upstream_ml_config.get("target_column")
+        if target:
+            cleaned["_upstream_target"] = str(target)
+        task_type = upstream_ml_config.get("task_type")
+        if task_type:
+            cleaned["_upstream_task_type"] = str(task_type)
+
     if ntype == "clustering" and upstream_features:
         # clustering.py picks its feature columns by walking this node's
         # parents for an ml_config carrying selected_features (set by a
@@ -183,6 +239,121 @@ def enrich_params_for_node(
     cleaned["_node_id"] = node_id
     cleaned["_incoming"] = list(incoming)
     return cleaned
+
+
+def _predict_sources(node_item) -> tuple:
+    """
+    (model html_id, data html_id, preprocessor html_id) for a predict node.
+
+    predict has two unordered inputs, so which is the model and which holds the
+    inference rows is resolved with predict.py's own _resolve_upstream_node_ids
+    rather than re-derived here. The preprocessor is found the way
+    _resolve_preprocessor_file_id looks for it — a Preprocess node with a
+    completed artifact, searching the model source's ancestry first, then this
+    node's — but reports the node instead of the Document id.
+    """
+    from node_editor.models import NodeItem
+    from node_editor.utils.machine_learning.predict import (
+        _PREPROCESS_ORIGINAL_IDS,
+        _node_original_id,
+        _preprocessor_id_from_node_response,
+        _resolve_upstream_node_ids,
+    )
+
+    form_data = node_item.formData if isinstance(node_item.formData, dict) else {}
+    model_html = data_html = prep_html = None
+    model_node = None
+    try:
+        model_pk, data_pk = _resolve_upstream_node_ids(form_data, node_item)
+    except Exception:
+        model_pk = data_pk = None
+    for pk, attr in ((model_pk, "model"), (data_pk, "data")):
+        if pk is None:
+            continue
+        node = NodeItem.objects.filter(id=int(pk)).first()
+        if node is None:
+            continue
+        if attr == "model":
+            model_html, model_node = node.html_id, node
+        else:
+            data_html = node.html_id
+
+    search: list = []
+    if model_node is not None:
+        try:
+            search = [model_node, *model_node.get_ancestors()]
+        except Exception:
+            search = [model_node]
+    try:
+        search += list(node_item.get_ancestors())
+    except Exception:
+        pass
+    for node in search:
+        if _node_original_id(node) not in {s.lower() for s in _PREPROCESS_ORIGINAL_IDS}:
+            continue
+        if _preprocessor_id_from_node_response(node.response_data or {}) is not None:
+            prep_html = node.html_id
+            break
+    return model_html, data_html, prep_html
+
+
+def _evaluation_sources(node_item) -> tuple:
+    """
+    (preprocessor html_id, split-data html_id) for an evaluation node.
+
+    Mirrors which ancestors evaluation.py picks — _resolve_preprocessor_file_id
+    walks for a Preprocess node that published a completed preprocessor, and
+    _split_test_parquet_from_ancestors walks for a Split Data node whose
+    split_config completed and that published a test parquet — but reports the
+    nodes rather than their Document ids, so the emitter can reference the
+    variables those steps assign. The row-count cross-checks
+    _split_test_parquet_from_ancestors performs are runtime data validation and
+    are deliberately not repeated at export time.
+    """
+    from node_editor.utils.machine_learning.evaluation import (
+        _PREPROCESS_ORIGINAL_IDS,
+        _preprocessor_id_from_node_response,
+    )
+
+    prep_html = None
+    split_html = None
+    try:
+        ancestors = list(node_item.get_ancestors())
+    except Exception:
+        ancestors = []
+    for node in ancestors:
+        response = node.response_data or {}
+        if prep_html is None and node.original_id in _PREPROCESS_ORIGINAL_IDS:
+            if _preprocessor_id_from_node_response(response) is not None:
+                prep_html = node.html_id
+        if split_html is None and node.original_id == "split_data":
+            split_cfg = response.get("split_config") or response.get("splitConfig") or {}
+            test_id = response.get("test_parquet_file_id") or response.get("testParquetFileId")
+            if split_cfg.get("status") == "complete" and test_id is not None:
+                split_html = node.html_id
+    return prep_html, split_html
+
+
+def _upstream_ml_config_source(node_item) -> tuple:
+    """
+    (ml_config, html_id) of the nearest ancestor that published one.
+
+    Same walk preprocess.py's and train.py's _find_upstream_ml_config do —
+    nearest parent whose response_data carries an ml_config with a
+    target_column — but it also reports WHICH node that was, so the emitter can
+    reference the variable that node assigns in the generated script rather
+    than a value frozen at export time. The camelCase alias is train.py's; both
+    of this project's ml_config writers (feature_select, preprocess) use
+    snake_case, so accepting it costs nothing.
+    """
+    node = getattr(node_item, "parent", None)
+    while node is not None:
+        response = node.response_data or {}
+        ml_config = response.get("ml_config") or response.get("mlConfig")
+        if isinstance(ml_config, dict) and ml_config.get("target_column"):
+            return ml_config, node.html_id
+        node = getattr(node, "parent", None)
+    return None, None
 
 
 def extract_parameters(workflow, graph: Dict[str, Any]) -> Dict[str, Any]:
@@ -200,11 +371,39 @@ def extract_parameters(workflow, graph: Dict[str, Any]) -> Dict[str, Any]:
         # formData is already JSON-serializable (JSONField).
         cleaned = {k: v for k, v in form_data.items() if k not in skip_keys}
         upstream_features = None
+        upstream_ml_config = None
+        upstream_ml_config_html_id = None
+        valid_html_id = None
+        eval_sources = None
+        predict_sources = None
+        if ntype == "evaluation":
+            eval_sources = _evaluation_sources(n)
+        if ntype == "predict":
+            predict_sources = _predict_sources(n)
+        if ntype in {"preprocess", "train"}:
+            upstream_ml_config, upstream_ml_config_html_id = _upstream_ml_config_source(n)
+        if ntype == "train":
+            # Use train.py's own predicate so the export gets a holdout exactly
+            # when the node would: an immediate split_data parent whose
+            # split_config completed and published a test parquet.
+            from node_editor.utils.machine_learning.train import (
+                _resolve_validation_parquet_id,
+            )
+            if _resolve_validation_parquet_id(n) is not None and n.parent:
+                valid_html_id = n.parent.html_id
         if ntype == "clustering":
             from node_editor.utils.machine_learning.clustering import (
                 _find_upstream_ml_config,
             )
             upstream_features = _find_upstream_ml_config(n).get("selected_features")
+        elif ntype == "feature_select":
+            # feature_select's own walk looks for an ancestor ml_config with a
+            # target_column — use its function, not clustering's, so the
+            # resolution matches what that node would do.
+            from node_editor.utils.machine_learning.feature_select import (
+                _find_upstream_ml_config as _fs_find_upstream_ml_config,
+            )
+            upstream_ml_config = _fs_find_upstream_ml_config(n)
         cleaned = enrich_params_for_node(
             cleaned,
             node_type=n.original_id,
@@ -212,6 +411,11 @@ def extract_parameters(workflow, graph: Dict[str, Any]) -> Dict[str, Any]:
             incoming=incoming.get(n.html_id, []),
             html_by_pk=html_by_pk,
             upstream_features=upstream_features,
+            upstream_ml_config=upstream_ml_config,
+            upstream_ml_config_html_id=upstream_ml_config_html_id,
+            valid_html_id=valid_html_id,
+            eval_sources=eval_sources,
+            predict_sources=predict_sources,
         )
         params[n.html_id] = redact(cleaned)
     return params

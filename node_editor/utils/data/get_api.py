@@ -1,4 +1,3 @@
-import io
 import json
 import time
 
@@ -9,6 +8,7 @@ from wagtail.documents.models import Document
 from wagtail.models import Collection
 
 from node_editor.models import NodeItem
+from node_editor.utils.parquet_io import dataframe_to_parquet_buffer
 from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
@@ -31,35 +31,16 @@ def response_data_to_dataframe(response_data):
     return pd.DataFrame({"value": [response_data]})
 
 
-def _sanitize_for_parquet(df):
-    """
+def persist_node_parquet(node_item, df):
+    """Write a DataFrame to this node's Parquet Wagtail document.
+
     JSON/JSONB source columns (e.g. from read_sql) come back from psycopg2 as
     Python dict/list/scalar objects per row, with no guarantee every row in a
     column is the same shape — pyarrow's type inference cannot mix list and
-    non-list values in one column and raises ArrowInvalid. Any column with at
-    least one list/dict value is flattened to its JSON text representation,
-    which pyarrow (and every downstream consumer of the parquet output) can
-    always handle as a plain string column.
+    non-list values in one column and raises ArrowInvalid. The shared sanitizer
+    flattens those to JSON text (and unifies mixed scalar columns) first.
     """
-    df = df.copy()
-    for col in df.columns:
-        if df[col].dtype != object:
-            continue
-        values = df[col]
-        if not values.apply(lambda v: isinstance(v, (list, dict))).any():
-            continue
-        df[col] = values.apply(
-            lambda v: v if v is None else (v if isinstance(v, str) else json.dumps(v, default=str))
-        )
-    return df
-
-
-def persist_node_parquet(node_item, df):
-    """Write a DataFrame to this node's Parquet Wagtail document."""
-    df = _sanitize_for_parquet(df)
-    parquet_buffer = io.BytesIO()
-    df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
-    parquet_buffer.seek(0)
+    parquet_buffer = dataframe_to_parquet_buffer(df)
 
     # Collection is a treebeard tree node (path/depth/numchild) — plain
     # .objects.get_or_create() bypasses add_child() and leaves those columns

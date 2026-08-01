@@ -41,6 +41,7 @@ urlpatterns = [
     
     # Other app routes
     path('api/accounts/', include('accounts.urls')),
+    path('api/home/', include('home.urls')),
     path('api/content_api/', include('content_api.urls')),
     path('api/node_editor/', include('node_editor.urls')),
     path('api/blog/', include('blog.urls')),

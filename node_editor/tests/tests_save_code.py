@@ -894,14 +894,1572 @@ class SaveCodeCompilerTests(unittest.TestCase):
         full = {"algorithm": "kmedoids", "eps": 0.5, "linkage": "ward", "theme": "x"}
         self.assertEqual(_clustering_form_data(full), full)
 
-    def test_other_ml_nodes_remain_placeholders(self):
-        # Only clustering was promoted; the rest still need a local
-        # sklearn/lightgbm setup and say so rather than pretending.
-        for ntype in ("preprocess", "train", "predict", "evaluation", "feature_rank"):
-            with self.subTest(ntype):
-                ir = self._single_node_ir(ntype, "Step", {})
+    def test_feature_select_exports_real_schema_code(self):
+        # Reported live: the node exported only its raw form fields plus
+        #   feature_select_df = split_data_df.copy()  # schema only
+        # which was misleading as well as inert — an empty feature_columns
+        # means "use every column except target/passthrough/ignored", not "no
+        # features", and task_type "auto" is inferred from the target's values.
+        ir = self._single_node_ir("feature_select", "Feature Select", {
+            "target_column": "churned", "feature_columns": [], "task_type": "auto",
+            "id_column": "customer_id", "exclude_columns": [],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("schema only", code)
+        self.assertNotIn("feature_select_feature_columns = []", code)
+        self.assertIn("def run_feature_schema(", code)
+        self.assertIn("def _detect_task_type(", code)
+        self.assertIn("def _validate_schema_columns(", code)
+        self.assertIn("feature_select_ml_config = run_feature_schema(", code)
+        # Schema node: the frame is referenced, not copied — the live node
+        # hands its parent's parquet straight through.
+        self.assertIn("feature_select_df = csv_df  # schema node:", code)
+        compile(code, "<generated>", "exec")
+
+    def test_feature_select_matches_the_live_node(self):
+        # The two results the placeholder could not produce are both
+        # data-dependent, so they have to be computed in the script.
+        import math
+        import typing
+
+        import numpy as np
+        import pandas as pd
+
+        from node_editor.save_code.embedded_helpers import helper_block
+        from node_editor.utils.machine_learning.feature_select import (
+            execute_feature_schema,
+        )
+
+        block = helper_block("feature_select")
+        ns = {"math": math, "np": np, "pd": pd,
+              **{n: getattr(typing, n) for n in
+                 ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")}}
+        exec(compile(block, "<block>", "exec"), ns)
+        run_feature_schema = ns["run_feature_schema"]
+
+        df = pd.DataFrame({
+            "customer_id": [f"C{i}" for i in range(6)],
+            "age": [21, 34, 45, 23, 51, 62],
+            "region": list("NSEWNS"),
+            "churned": [0, 1, 0, 1, 0, 1],
+            "lifetime_value": [100.0, 250.5, 80.25, 190.0, 410.75, 95.5],
+        })
+        # execute_feature_schema always walks parents for the task type, and
+        # _find_upstream_ml_config does node_item.parent with no None guard —
+        # so it needs a node with no parent, which is what the export's
+        # upstream_target=None / upstream_task_type=None stands for.
+        no_parent = type("_NoParentNode", (), {"parent": None})()
+
+        cases = {
+            "auto picks classification": {
+                "target_column": "churned", "feature_columns": [], "task_type": "auto",
+                "id_column": "customer_id",
+            },
+            "auto picks regression": {
+                "target_column": "lifetime_value", "task_type": "auto",
+                "id_column": "customer_id",
+            },
+            "explicit feature list": {
+                "target_column": "churned", "feature_columns": ["age"],
+                "task_type": "classification",
+            },
+            "excluded columns": {
+                "target_column": "churned", "task_type": "auto",
+                "exclude_columns": ["region", "lifetime_value"],
+            },
+            "string target": {"target_column": "region", "task_type": "auto"},
+        }
+        for label, params in cases.items():
+            with self.subTest(label):
+                live = execute_feature_schema(df.copy(), dict(params), no_parent)["ml_config"]
+                self.assertEqual(run_feature_schema(df.copy(), dict(params)), live)
+
+        errors = {
+            "missing target": {"feature_columns": ["age"]},
+            "target not in frame": {"target_column": "nope"},
+            "feature not in frame": {"target_column": "churned", "feature_columns": ["ghost"]},
+            "feature_columns not a list": {"target_column": "churned", "feature_columns": "age,x"},
+            "id column not in frame": {"target_column": "churned", "id_column": "ghost"},
+        }
+        for label, params in errors.items():
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as live_exc:
+                    execute_feature_schema(df.copy(), dict(params), no_parent)
+                with self.assertRaises(ValueError) as exp_exc:
+                    run_feature_schema(df.copy(), dict(params))
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+    def test_feature_select_bakes_upstream_target_from_the_ir(self):
+        # A node leaving target_column blank relies on an ancestor ml_config.
+        # ir.py resolves that at export time; without it the script would raise
+        # "target_column is required." on a node the editor runs fine.
+        ir = self._single_node_ir("feature_select", "Feature Select", {
+            "task_type": "auto",
+            "_upstream_target": "churned",
+            "_upstream_task_type": "classification",
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('upstream_target="churned"', code)
+        self.assertIn('upstream_task_type="classification"', code)
+        self.assertNotIn("_upstream_target':", code)
+
+    def test_imports_are_not_duplicated_across_blocks(self):
+        # feature_select and clustering both need math; a line must appear once,
+        # at the earliest cell that needs it.
+        ir = {
+            "workflow_id": 45,
+            "workflow_name": "two-ml-blocks",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_csv", "name": "CSV", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "feature_select", "name": "Schema", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                    {"id": "c", "type": "clustering", "name": "Cluster", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
+            },
+            "order": ["a", "b", "c"],
+            "parameters": {
+                "a": {"filepath": "one.csv"},
+                "b": {"target_column": "churned", "task_type": "auto"},
+                "c": {"algorithm": "kmeans", "n_clusters": 2},
+            },
+            "incoming": {"b": ["a"], "c": ["b"]},
+        }
+        plan = emit_plan(ir)
+        code = build_generated_python(ir, plan)
+        self.assertEqual(code.count("import math"), 1)
+        self.assertEqual(code.count("import numpy as np"), 1)
+        cells = [c for c in build_notebook(ir, plan)["cells"] if c["cell_type"] == "code"]
+        notebook_src = "".join("".join(c["source"]) for c in cells)
+        self.assertEqual(notebook_src.count("import math"), 1)
+        compile(code, "<generated>", "exec")
+
+    def _preprocess_block_namespace(self):
+        """Exactly the namespace the export builds for the preprocess block."""
+        import math
+        import re
+        import typing
+        from collections import defaultdict
+        from functools import partial
+
+        import numpy as np
+        import pandas as pd
+        import sklearn
+        from sklearn.base import BaseEstimator, TransformerMixin
+        from sklearn.compose import ColumnTransformer
+        from sklearn.feature_selection import (
+            SelectKBest, SelectPercentile, VarianceThreshold,
+            f_classif, f_regression, mutual_info_classif, mutual_info_regression,
+        )
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import (
+            LabelEncoder, MinMaxScaler, OneHotEncoder, OrdinalEncoder,
+            RobustScaler, StandardScaler,
+        )
+
+        from node_editor.save_code.embedded_helpers import helper_block
+
+        ns = {
+            "math": math, "re": re, "np": np, "pd": pd, "sklearn": sklearn,
+            "defaultdict": defaultdict, "partial": partial,
+            "BaseEstimator": BaseEstimator, "TransformerMixin": TransformerMixin,
+            "ColumnTransformer": ColumnTransformer, "Pipeline": Pipeline,
+            "SelectKBest": SelectKBest, "SelectPercentile": SelectPercentile,
+            "VarianceThreshold": VarianceThreshold, "f_classif": f_classif,
+            "f_regression": f_regression, "mutual_info_classif": mutual_info_classif,
+            "mutual_info_regression": mutual_info_regression,
+            "LabelEncoder": LabelEncoder, "MinMaxScaler": MinMaxScaler,
+            "OneHotEncoder": OneHotEncoder, "OrdinalEncoder": OrdinalEncoder,
+            "RobustScaler": RobustScaler, "StandardScaler": StandardScaler,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("preprocess"), "<block>", "exec"), ns)
+        return ns
+
+    def test_preprocess_exports_real_code_not_a_placeholder(self):
+        ir = self._single_node_ir("preprocess", "Preprocess", {
+            "numeric_scaler": "standard", "categorical_encoder": "onehot",
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        self.assertIn("def run_fit_preprocess(", code)
+        self.assertIn("class _CategoricalLabelEncoder(", code)
+        self.assertIn("def _build_fitting_pipeline(", code)
+        self.assertIn("preprocess_df, preprocess_preprocessor = run_fit_preprocess(", code)
+        self.assertIn("preprocess_ml_config = preprocess_preprocessor['ml_config']", code)
+        self.assertIn("from sklearn.compose import ColumnTransformer", code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_matches_the_live_node(self):
+        import numpy as np
+        import pandas as pd
+
+        from node_editor.utils.machine_learning.preprocess import execute_fit_preprocess
+
+        run_fit_preprocess = self._preprocess_block_namespace()["run_fit_preprocess"]
+
+        rng = np.random.default_rng(11)
+        df = pd.DataFrame({
+            "customer_id": [f"C{i}" for i in range(40)],
+            "age": rng.integers(18, 70, 40),
+            "monthly_spend": rng.normal(40, 12, 40).round(2),
+            "constant_col": [1.0] * 40,          # exercises VarianceThreshold
+            "region": rng.choice(["EU", "US", "APAC"], 40),
+            "plan_tier": rng.choice(["basic", "pro"], 40),
+            "churned": rng.integers(0, 2, 40),
+            "revenue": rng.normal(500, 120, 40).round(2),
+        })
+        features = ["age", "monthly_spend", "constant_col", "region", "plan_tier"]
+        clf = {"target_column": "churned", "task_type": "classification",
+               "selected_features": features, "passthrough_columns": ["customer_id"]}
+        reg = {**clf, "target_column": "revenue", "task_type": "regression"}
+
+        cases = {
+            "onehot + standard": (clf, {"numeric_scaler": "standard", "categorical_encoder": "onehot"}),
+            "ordinal + robust": (clf, {"numeric_scaler": "robust", "categorical_encoder": "ordinal"}),
+            "label + minmax": (clf, {"numeric_scaler": "minmax", "categorical_encoder": "label"}),
+            "no encoder or scaler": (clf, {"numeric_scaler": "none", "categorical_encoder": "none"}),
+            "per-column encoders": (clf, {
+                "numeric_scaler": "standard", "categorical_encoder": "onehot",
+                "categorical_encoders": {"region": "ordinal", "plan_tier": "label"},
+            }),
+            "keeps constant column": (clf, {"categorical_encoder": "onehot", "drop_constant": False}),
+            "select_k_best": (clf, {"numeric_scaler": "standard", "categorical_encoder": "onehot",
+                                    "selection_method": "select_k_best", "k": 4}),
+            "select_percentile": (clf, {"numeric_scaler": "standard", "categorical_encoder": "onehot",
+                                        "selection_method": "select_percentile", "percentile": 50}),
+            "seeded mutual_info": (clf, {"categorical_encoder": "onehot",
+                                         "selection_method": "select_k_best", "k": 3,
+                                         "score_func": "mutual_info_classif", "random_state": 7}),
+            "regression": (reg, {"numeric_scaler": "standard", "categorical_encoder": "onehot",
+                                 "selection_method": "select_k_best", "k": 4}),
+            "target left unencoded": (clf, {"categorical_encoder": "onehot", "encode_target": False}),
+        }
+        # execute_fit_preprocess resolves ml_config by walking parent NodeItems.
+        def stub(ml_config):
+            parent = type("P", (), {"response_data": {"ml_config": ml_config}, "parent": None})()
+            return type("N", (), {"parent": parent})()
+
+        # The fitted estimators are object identities, not comparable by value.
+        def comparable(artifact):
+            return {k: v for k, v in artifact.items()
+                    if k not in ("pipeline", "feature_selector", "target_encoder")}
+
+        for label, (ml_config, params) in cases.items():
+            with self.subTest(label):
+                live_df, live_art = execute_fit_preprocess(
+                    df.copy(), dict(params), stub(ml_config),
+                )
+                exp_df, exp_art = run_fit_preprocess(df.copy(), dict(params), dict(ml_config))
+                pd.testing.assert_frame_equal(exp_df, live_df)
+                self.assertEqual(comparable(exp_art), comparable(live_art))
+
+        errors = {
+            "no target": ({"task_type": "classification", "selected_features": features}, {}),
+            "target not in frame": ({"target_column": "ghost", "task_type": "classification",
+                                     "selected_features": features}, {}),
+            "task_type still auto": ({"target_column": "churned", "task_type": "auto",
+                                      "selected_features": features}, {}),
+            "no selected_features": ({"target_column": "churned",
+                                      "task_type": "classification"}, {}),
+            "features match nothing": ({"target_column": "churned", "task_type": "classification",
+                                        "selected_features": ["ghost"]}, {}),
+            "unknown score_func": (clf, {"selection_method": "select_k_best", "score_func": "nope"}),
+            "regression score on classification": (
+                clf, {"selection_method": "select_k_best", "score_func": "f_regression"}),
+            "k below 1": (clf, {"selection_method": "select_k_best", "k": 0}),
+            "non-numeric variance_threshold": (clf, {"variance_threshold": "abc"}),
+        }
+        for label, (ml_config, params) in errors.items():
+            with self.subTest(label):
+                base = {"categorical_encoder": "onehot", **params}
+                with self.assertRaises(ValueError) as live_exc:
+                    execute_fit_preprocess(df.copy(), dict(base), stub(ml_config))
+                with self.assertRaises(ValueError) as exp_exc:
+                    run_fit_preprocess(df.copy(), dict(base), dict(ml_config))
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+    def test_preprocess_threads_the_live_ml_config_variable(self):
+        # ml_config is data-dependent (Feature Selection derives
+        # selected_features from the frame), so the export must reference the
+        # variable that node assigns rather than freeze a copy from the DB.
+        ir = {
+            "workflow_id": 46,
+            "workflow_name": "schema-then-preprocess",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_csv", "name": "Split Data", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "feature_select", "name": "Feature Select", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                    {"id": "c", "type": "preprocess", "name": "Preprocess", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
+            },
+            "order": ["a", "b", "c"],
+            "parameters": {
+                "a": {"filepath": "one.csv"},
+                "b": {"target_column": "churned", "task_type": "auto"},
+                "c": {"categorical_encoder": "onehot", "_ml_config_html_id": "b",
+                      "_upstream_ml_config": {"target_column": "stale"}},
+            },
+            "incoming": {"b": ["a"], "c": ["b"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("feature_select_ml_config,", code)
+        self.assertNotIn("stale", code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_falls_back_to_the_baked_ml_config(self):
+        # When the ml_config producer isn't part of the export there's no
+        # variable to reference, so the value ir.py resolved is baked in.
+        ir = self._single_node_ir("preprocess", "Preprocess", {
+            "categorical_encoder": "onehot",
+            "_upstream_ml_config": {
+                "target_column": "churned", "task_type": "classification",
+                "selected_features": ["age"],
+            },
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("'target_column': 'churned'", code)
+        self.assertNotIn("_upstream_ml_config':", code)
+        compile(code, "<generated>", "exec")
+
+    def test_every_import_spec_is_a_whole_statement(self):
+        # A parenthesised multi-line import becomes several specs, and the
+        # per-line dedupe then drops the shared closing paren as soon as a
+        # second group appears — leaving "import (" unterminated. Exercise a
+        # plan pulling in both sklearn-heavy blocks at once.
+        ir = {
+            "workflow_id": 47,
+            "workflow_name": "sklearn-heavy",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_csv", "name": "CSV", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "preprocess", "name": "Preprocess", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                    {"id": "c", "type": "clustering", "name": "Cluster", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
+            },
+            "order": ["a", "b", "c"],
+            "parameters": {
+                "a": {"filepath": "one.csv"},
+                "b": {"categorical_encoder": "onehot"},
+                "c": {"algorithm": "kmeans", "n_clusters": 2},
+            },
+            "incoming": {"b": ["a"], "c": ["b"]},
+        }
+        plan = emit_plan(ir)
+        code = build_generated_python(ir, plan)
+        compile(code, "<generated>", "exec")
+        for line in code.splitlines():
+            if line.startswith(("import ", "from ")):
+                compile(line, "<import>", "exec")
+        notebook = build_notebook(ir, plan)
+        for cell in notebook["cells"]:
+            if cell["cell_type"] == "code":
+                compile("".join(cell["source"]), "<cell>", "exec")
+
+    def test_train_exports_real_code_not_a_placeholder(self):
+        ir = self._single_node_ir("train", "Train Model", {
+            "task_type": "classification", "target_column": "churned", "n_estimators": 40,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        self.assertIn("def run_train(", code)
+        self.assertIn("def _build_model(", code)
+        self.assertIn("def _prepare_xy(", code)
+        self.assertIn("from lightgbm import LGBMClassifier, LGBMRegressor", code)
+        self.assertIn(
+            "train_model_model, train_model_train_config, train_model_training_metrics = run_train(",
+            code,
+        )
+        # A model isn't a dataframe: the frame passes through unchanged.
+        self.assertIn("train_model_df = csv_df", code)
+        compile(code, "<generated>", "exec")
+
+    def test_train_matches_the_live_node(self):
+        import math
+        import typing
+
+        import lightgbm as lgb
+        import numpy as np
+        import pandas as pd
+        from lightgbm import LGBMClassifier, LGBMRegressor
+
+        from node_editor.save_code.embedded_helpers import helper_block
+        from node_editor.utils.machine_learning.train import execute_train
+
+        ns = {
+            "math": math, "np": np, "pd": pd, "lgb": lgb,
+            "LGBMClassifier": LGBMClassifier, "LGBMRegressor": LGBMRegressor,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("train"), "<block>", "exec"), ns)
+        run_train = ns["run_train"]
+
+        rng = np.random.default_rng(3)
+        n = 200
+        df = pd.DataFrame({
+            "f1": rng.normal(0, 1, n),
+            "f2": rng.normal(5, 2, n),
+            "f3": rng.integers(0, 10, n).astype(float),
+            "label_text": rng.choice(["a", "b"], n),   # non-numeric
+            "churned": rng.integers(0, 2, n),
+            "revenue": rng.normal(100, 20, n),
+        })
+        valid = df.iloc[:60].copy()
+        features = ["f1", "f2", "f3"]
+        clf = {"target_column": "churned", "task_type": "classification",
+               "selected_features": features}
+        reg = {"target_column": "revenue", "task_type": "regression",
+               "selected_features": features}
+
+        cases = {
+            "classification defaults": (clf, {"task_type": "classification"}, None),
+            "regression defaults": (reg, {"task_type": "regression"}, None),
+            "tuned hyperparameters": (clf, {
+                "task_type": "classification", "n_estimators": 25, "learning_rate": 0.05,
+                "max_depth": 4, "num_leaves": 7, "min_child_samples": 5,
+                "subsample": 0.8, "colsample_bytree": 0.7, "random_state": 11,
+            }, None),
+            "camelCase aliases": (clf, {
+                "taskType": "classification", "nEstimators": 20, "learningRate": 0.2,
+                "numLeaves": 5, "randomState": 5,
+            }, None),
+            "class_weight balanced": (clf, {"task_type": "classification",
+                                            "class_weight": "balanced",
+                                            "n_estimators": 20}, None),
+            "class_weight 'none' string": (clf, {"task_type": "classification",
+                                                 "class_weight": "none",
+                                                 "n_estimators": 20}, None),
+            "early stopping with holdout": (clf, {"task_type": "classification",
+                                                  "use_early_stopping": True,
+                                                  "early_stopping_rounds": 5,
+                                                  "n_estimators": 150}, valid),
+            "early stopping without holdout": (clf, {"task_type": "classification",
+                                                     "use_early_stopping": True,
+                                                     "n_estimators": 20}, None),
+            "auto feature detection": ({"target_column": "churned",
+                                        "task_type": "classification"},
+                                       {"task_type": "classification",
+                                        "n_estimators": 20}, None),
+            "form_data target wins": ({"target_column": "revenue",
+                                       "selected_features": features},
+                                      {"task_type": "classification",
+                                       "target_column": "churned",
+                                       "n_estimators": 20}, None),
+        }
+
+        def stub(ml_config):
+            parent = type("P", (), {"response_data": {"ml_config": ml_config}, "parent": None})()
+            return type("N", (), {"parent": parent})()
+
+        def fingerprint(model):
+            return (type(model).__name__, model.booster_.model_to_string())
+
+        def assert_metrics_match(exp, live):
+            """
+            Structure exactly; eval-history values to floating-point tolerance.
+
+            LightGBM aggregates eval metrics across threads, so two fits on
+            identical data can differ in the last ULP (0.6660597943139852 vs
+            ...54) even when the resulting trees are byte-identical — which the
+            fingerprint assertion above already establishes. Demanding bit
+            equality here tests the thread scheduler, not the export.
+            """
+            self.assertEqual(set(exp), set(live))
+            self.assertEqual(exp["best_iteration"], live["best_iteration"])
+            self.assertEqual(exp["status"], live["status"])
+            self.assertEqual(set(exp["eval_history"]), set(live["eval_history"]))
+            for key, exp_values in exp["eval_history"].items():
+                live_values = live["eval_history"][key]
+                self.assertEqual(len(exp_values), len(live_values))
+                for a, b in zip(exp_values, live_values):
+                    if a is None or b is None:
+                        self.assertEqual(a, b)
+                    else:
+                        self.assertAlmostEqual(a, b, delta=abs(b) * 1e-9 + 1e-12)
+
+        for label, (ml_config, params, vdf) in cases.items():
+            with self.subTest(label):
+                live_model, live_extra = execute_train(
+                    df.copy(), dict(params), stub(ml_config),
+                    valid_df=None if vdf is None else vdf.copy(),
+                )
+                exp_model, exp_cfg, exp_metrics = run_train(
+                    df.copy(), dict(params), dict(ml_config),
+                    valid_df=None if vdf is None else vdf.copy(),
+                )
+                self.assertEqual(fingerprint(exp_model), fingerprint(live_model))
+                assert_metrics_match(exp_metrics, live_extra["training_metrics"])
+                # preprocessor_file_id / model_format are Document bookkeeping
+                # the export deliberately drops.
+                live_cfg = {k: v for k, v in live_extra["train_config"].items()
+                            if k not in ("preprocessor_file_id", "model_format")}
+                self.assertEqual(exp_cfg, live_cfg)
+
+        errors = {
+            "no task_type": (clf, {}),
+            "unsupported task_type": (clf, {"task_type": "ranking"}),
+            "no target anywhere": ({"selected_features": features},
+                                   {"task_type": "classification"}),
+            "features match nothing": ({"target_column": "churned",
+                                        "selected_features": ["ghost"]},
+                                       {"task_type": "classification"}),
+            "non-numeric classification target": ({"target_column": "label_text",
+                                                   "selected_features": features},
+                                                  {"task_type": "classification"}),
+            "non-numeric regression target": ({"target_column": "label_text",
+                                               "selected_features": features},
+                                              {"task_type": "regression"}),
+            "non-integer n_estimators": (clf, {"task_type": "classification",
+                                               "n_estimators": "abc"}),
+            "non-numeric learning_rate": (clf, {"task_type": "classification",
+                                                "learning_rate": "abc"}),
+        }
+        for label, (ml_config, params) in errors.items():
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as live_exc:
+                    execute_train(df.copy(), dict(params), stub(ml_config))
+                with self.assertRaises(ValueError) as exp_exc:
+                    run_train(df.copy(), dict(params), dict(ml_config))
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+    def test_train_form_data_drops_the_preprocessor_document_id(self):
+        # preprocessor_file_id is a Wagtail Document primary key. run_train never
+        # reads it, and a database id means nothing in a standalone script — the
+        # preprocess step's artifact is a variable a few lines up.
+        ir = self._single_node_ir("train", "Train", {
+            "task_type": "classification", "target_column": "churned",
+            "n_estimators": 40, "preprocessor_file_id": 467,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        # Scope this to the emitted config literal: run_train's own docstring
+        # legitimately mentions the field to explain why it's dropped.
+        literal = next(
+            line for line in code.splitlines()
+            if line.startswith("train_train_form_data = ")
+        )
+        self.assertNotIn("preprocessor_file_id", literal)
+        self.assertNotIn("467", literal)
+        self.assertIn("'n_estimators': 40", literal)
+        self.assertIn("'task_type': 'classification'", literal)
+
+        # And it genuinely cannot change the result.
+        import typing
+
+        import lightgbm as lgb
+        import math
+        import numpy as np
+        import pandas as pd
+        from lightgbm import LGBMClassifier, LGBMRegressor
+
+        from node_editor.save_code.embedded_helpers import helper_block
+
+        ns = {
+            "math": math, "np": np, "pd": pd, "lgb": lgb,
+            "LGBMClassifier": LGBMClassifier, "LGBMRegressor": LGBMRegressor,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("train"), "<block>", "exec"), ns)
+        rng = np.random.default_rng(5)
+        df = pd.DataFrame({
+            "f1": rng.normal(0, 1, 80),
+            "f2": rng.normal(0, 1, 80),
+            "churned": rng.integers(0, 2, 80),
+        })
+        ml = {"target_column": "churned", "selected_features": ["f1", "f2"]}
+        base = {"task_type": "classification", "n_estimators": 15, "random_state": 1}
+        with_id, _, _ = ns["run_train"](df.copy(), {**base, "preprocessor_file_id": 467}, dict(ml))
+        without, _, _ = ns["run_train"](df.copy(), dict(base), dict(ml))
+        self.assertEqual(
+            with_id.booster_.model_to_string(), without.booster_.model_to_string()
+        )
+
+    def test_train_threads_the_split_holdout_for_early_stopping(self):
+        # Early stopping evaluates on the split node's holdout, which the export
+        # already has as a variable. ir.py only sets _valid_html_id when the live
+        # node would have found that holdout, so absence must mean None.
+        def build(with_holdout):
+            params = {"task_type": "classification", "target_column": "churned",
+                      "use_early_stopping": True, "early_stopping_rounds": 5}
+            if with_holdout:
+                params["_valid_html_id"] = "s"
+            return {
+                "workflow_id": 48,
+                "workflow_name": "early-stopping",
+                "graph": {
+                    "nodes": [
+                        {"id": "a", "type": "read_csv", "name": "Data", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                        {"id": "s", "type": "split_data", "name": "Split Data", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                        {"id": "d", "type": "train", "name": "Train", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
+                    ],
+                    "edges": [{"source": "a", "target": "s"}, {"source": "s", "target": "d"}],
+                },
+                "order": ["a", "s", "d"],
+                "parameters": {"a": {"filepath": "one.csv"}, "s": {"test_size": 0.25}, "d": params},
+                "incoming": {"s": ["a"], "d": ["s"]},
+            }
+
+        with_hold = build(True)
+        code = build_generated_python(with_hold, emit_plan(with_hold))
+        self.assertIn("valid_df=split_data_test_df,", code)
+        self.assertIn("split_data_train_df, split_data_test_df =", code)
+        compile(code, "<generated>", "exec")
+
+        without = build(False)
+        code = build_generated_python(without, emit_plan(without))
+        self.assertIn("valid_df=None,", code)
+        compile(code, "<generated>", "exec")
+
+    def test_train_threads_the_preprocess_ml_config(self):
+        # preprocess rewrites selected_features to the ENCODED column names, so
+        # train has to read the live variable — a copy frozen at export time
+        # would name pre-encoding columns that no longer exist in the frame.
+        ir = {
+            "workflow_id": 49,
+            "workflow_name": "preprocess-then-train",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_csv", "name": "Data", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "feature_select", "name": "Feature Select", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                    {"id": "c", "type": "preprocess", "name": "Preprocess", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
+                    {"id": "d", "type": "train", "name": "Train", "node_id": 4, "node_type": "ml", "position": {"x": 3, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"},
+                          {"source": "c", "target": "d"}],
+            },
+            "order": ["a", "b", "c", "d"],
+            "parameters": {
+                "a": {"filepath": "one.csv"},
+                "b": {"target_column": "churned", "task_type": "auto"},
+                "c": {"categorical_encoder": "onehot", "_ml_config_html_id": "b"},
+                "d": {"task_type": "classification", "_ml_config_html_id": "c",
+                      "_upstream_ml_config": {"selected_features": ["stale_col"]}},
+            },
+            "incoming": {"b": ["a"], "c": ["b"], "d": ["c"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("preprocess_ml_config,", code)
+        self.assertNotIn("stale_col", code)
+        compile(code, "<generated>", "exec")
+
+    def _train_then_rank_ir(self, rank_params, *, with_train=True):
+        nodes = [{"id": "a", "type": "read_csv", "name": "Data", "node_id": 1,
+                  "node_type": "data", "position": {"x": 0, "y": 0}}]
+        edges, order, inc = [], ["a"], {}
+        prev = "a"
+        if with_train:
+            nodes.append({"id": "t", "type": "train", "name": "Train", "node_id": 2,
+                          "node_type": "ml", "position": {"x": 1, "y": 0}})
+            edges.append({"source": "a", "target": "t"})
+            order.append("t")
+            inc["t"] = ["a"]
+            prev = "t"
+        nodes.append({"id": "r", "type": "feature_rank", "name": "Feature Rank",
+                      "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}})
+        edges.append({"source": prev, "target": "r"})
+        order.append("r")
+        inc["r"] = [prev]
+        params = {"a": {"filepath": "one.csv"}, "r": rank_params}
+        if with_train:
+            params["t"] = {"task_type": "classification", "target_column": "churned",
+                           "n_estimators": 30}
+        return {"workflow_id": 50, "workflow_name": "rank",
+                "graph": {"nodes": nodes, "edges": edges},
+                "order": order, "parameters": params, "incoming": inc}
+
+    def test_feature_rank_exports_real_code_when_a_train_node_supplies_the_model(self):
+        ir = self._train_then_rank_ir({"importance_type": "gain", "top_n": 10})
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        self.assertIn("def run_feature_rank(", code)
+        self.assertIn("def _ranked_importance(", code)
+        # The Train step's estimator is in scope; .booster_ is the same object
+        # the live node reconstructs from its Wagtail Document.
+        self.assertIn("train_model.booster_, feature_rank_rank_form_data, train_train_config,", code)
+        self.assertIn("feature_rank_importance_df = pd.DataFrame(", code)
+        compile(code, "<generated>", "exec")
+
+    def test_feature_rank_form_data_drops_model_and_chart_references(self):
+        # model_node_item_id / model_source_html_id name which node holds the
+        # model — already resolved into the booster argument — and `theme` only
+        # styled the bar chart the export doesn't reproduce. run_feature_rank
+        # reads none of them.
+        ir = self._train_then_rank_ir({
+            "importance_type": "gain", "top_n": 25, "precision": 3, "ignore_zero": True,
+            "model_node_item_id": 433, "model_source_html_id": "train1785362431720",
+            "theme": "plotly_dark",
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        literal = next(
+            line for line in code.splitlines()
+            if line.startswith("feature_rank_rank_form_data = ")
+        )
+        for gone in ("model_node_item_id", "model_source_html_id", "theme", "433"):
+            self.assertNotIn(gone, literal)
+        for kept in ("'importance_type': 'gain'", "'top_n': 25", "'precision': 3",
+                     "'ignore_zero': True"):
+            self.assertIn(kept, literal)
+
+    def test_feature_rank_stays_a_placeholder_without_a_model_source(self):
+        # Emitting `train_model.booster_` with no Train node in the export would
+        # be a NameError. The step must decline, and its block must not be
+        # embedded either.
+        ir = self._train_then_rank_ir({"importance_type": "gain"}, with_train=False)
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("no Train node in this export", code)
+        self.assertNotIn("def run_feature_rank(", code)
+        self.assertNotIn(".booster_", code)
+        compile(code, "<generated>", "exec")
+
+    def test_feature_rank_matches_the_live_node(self):
+        import math
+        import typing
+        from unittest import mock
+
+        import lightgbm as lgb
+        import numpy as np
+        import pandas as pd
+        from lightgbm import LGBMClassifier
+
+        from node_editor.save_code.embedded_helpers import helper_block
+        from node_editor.utils.machine_learning import feature_rank as fr_mod
+
+        ns = {
+            "math": math, "np": np, "pd": pd, "lgb": lgb,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("feature_rank"), "<block>", "exec"), ns)
+        run_feature_rank = ns["run_feature_rank"]
+
+        rng = np.random.default_rng(21)
+        n = 300
+        X = pd.DataFrame({
+            "strong": rng.normal(0, 1, n),
+            "weak": rng.normal(0, 1, n),
+            "noise": rng.normal(0, 1, n),
+            "dead": np.zeros(n),          # never split on -> zero importance
+        })
+        y = (X["strong"] * 2 + X["weak"] * 0.3 + rng.normal(0, 0.4, n) > 0).astype(int)
+        booster = LGBMClassifier(n_estimators=40, random_state=1, verbosity=-1).fit(X, y).booster_
+        train_config = {"feature_names": list(X.columns), "task_type": "classification",
+                        "target_column": "y", "status": "complete"}
+
+        cases = {
+            "gain": ({"importance_type": "gain"}, train_config),
+            "split": ({"importance_type": "split"}, train_config),
+            # LightGBM rejects "cover" on a booster; both sides must raise alike.
+            "cover": ({"importance_type": "cover"}, train_config),
+            "auto maps to split": ({"importance_type": "auto"}, train_config),
+            "unknown type maps to gain": ({"importance_type": "banana"}, train_config),
+            "no type given": ({}, train_config),
+            "top_n limit": ({"importance_type": "gain", "top_n": 2}, train_config),
+            "maxFeatures alias": ({"importance_type": "gain", "maxFeatures": 3}, train_config),
+            "precision 0": ({"importance_type": "gain", "precision": 0}, train_config),
+            "precision 6": ({"importance_type": "gain", "precision": 6}, train_config),
+            "zeros included": ({"importance_type": "gain", "ignore_zero": False}, train_config),
+            "include_zero alias": ({"importance_type": "gain", "include_zero": True}, train_config),
+            "camelCase keys": ({"importanceType": "split", "topN": 3}, train_config),
+            "names from the booster": ({"importance_type": "gain"}, {}),
+        }
+        for label, (params, tc) in cases.items():
+            with self.subTest(label):
+                model_ctx = {"model_file_id": 1, "train_config": tc}
+                # Patch only the Document read; everything else runs for real.
+                with mock.patch.object(fr_mod, "_load_booster", return_value=booster):
+                    try:
+                        live = fr_mod.execute_feature_rank(dict(params), model_ctx)
+                        live_result = (
+                            live["feature_importance"]["scores"],
+                            {k: v for k, v in live["rank_config"].items()
+                             if k not in ("model_file_id", "model_node_item_id")},
+                        )
+                    except ValueError as e:
+                        live_result = f"ValueError: {e}"
+                try:
+                    exp_result = run_feature_rank(booster, dict(params), tc)
+                except ValueError as e:
+                    exp_result = f"ValueError: {e}"
+                if isinstance(live_result, str) or isinstance(exp_result, str):
+                    self.assertEqual(exp_result, live_result)
+                else:
+                    self.assertEqual(exp_result[0], live_result[0])
+                    self.assertEqual(exp_result[1], live_result[1])
+
+        errors = {
+            "top_n zero": {"top_n": 0},
+            "top_n negative": {"top_n": -5},
+            "top_n not an integer": {"top_n": "abc"},
+            "negative precision": {"precision": -1},
+            "precision not an integer": {"precision": "abc"},
+        }
+        for label, params in errors.items():
+            with self.subTest(label):
+                model_ctx = {"model_file_id": 1, "train_config": train_config}
+                with mock.patch.object(fr_mod, "_load_booster", return_value=booster):
+                    with self.assertRaises(ValueError) as live_exc:
+                        fr_mod.execute_feature_rank(dict(params), model_ctx)
+                with self.assertRaises(ValueError) as exp_exc:
+                    run_feature_rank(booster, dict(params), train_config)
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+    def _ml_chain_ir(self, *, include=("s", "b", "c", "t", "e")):
+        """read_csv -> split -> feature_select -> preprocess -> train -> evaluation."""
+        spec = [
+            ("a", "read_csv", "Data"), ("s", "split_data", "Split Data"),
+            ("b", "feature_select", "Feature Select"), ("c", "preprocess", "Preprocess"),
+            ("t", "train", "Train"), ("e", "evaluation", "Evaluate"),
+        ]
+        chain = ["a"] + [k for k, _, _ in spec[1:] if k in include]
+        nodes, edges, inc = [], [], {}
+        for i, key in enumerate(chain):
+            _, ntype, name = next(s for s in spec if s[0] == key)
+            nodes.append({"id": key, "type": ntype, "name": name, "node_id": i + 1,
+                          "node_type": "ml", "position": {"x": i, "y": 0}})
+            if i:
+                edges.append({"source": chain[i - 1], "target": key})
+                inc[key] = [chain[i - 1]]
+        params = {
+            "a": {"filepath": "one.csv"},
+            "s": {"test_size": 0.25},
+            "b": {"target_column": "y", "task_type": "auto"},
+            "c": {"categorical_encoder": "onehot", "_ml_config_html_id": "b"},
+            "t": {"task_type": "classification", "_ml_config_html_id": "c"},
+            "e": {"average": "weighted", "_preprocessor_html_id": "c", "_split_html_id": "s"},
+        }
+        return {"workflow_id": 51, "workflow_name": "chain",
+                "graph": {"nodes": nodes, "edges": edges},
+                "order": chain,
+                "parameters": {k: params[k] for k in chain},
+                "incoming": inc}
+
+    def test_evaluation_exports_real_code_with_all_three_sources(self):
+        ir = self._ml_chain_ir()
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        self.assertIn("def run_evaluation(", code)
+        self.assertIn("def _transform_test_with_preprocessor(", code)
+        self.assertIn("def classification_predict(", code)
+        # All three artifacts come from variables, not Documents: the Split Data
+        # holdout, the Train estimator, and the Preprocess artifact.
+        self.assertIn("split_data_test_df, train_model.booster_,", code)
+        self.assertIn("train_train_config, preprocess_preprocessor,", code)
+        compile(code, "<generated>", "exec")
+
+    def test_evaluation_needs_model_preprocessor_and_holdout(self):
+        # Any one missing and there is nothing to reference, so the step must
+        # decline and name what it's missing rather than emit a NameError.
+        for dropped, label in (("t", "Train"), ("c", "Preprocess"), ("s", "Split Data")):
+            with self.subTest(dropped):
+                include = tuple(k for k in ("s", "b", "c", "t", "e") if k != dropped)
+                ir = self._ml_chain_ir(include=include)
+                # The evaluation node's own recorded ids still point at the
+                # excluded node — resolution must fail on absence from the plan.
                 code = build_generated_python(ir, emit_plan(ir))
                 self.assertIn("exported as a placeholder", code)
+                self.assertIn(label, code)
+                self.assertNotIn("def run_evaluation(", code)
+                compile(code, "<generated>", "exec")
+
+    def test_evaluation_matches_the_live_node(self):
+        import math
+        import typing
+        from unittest import mock
+
+        import lightgbm as lgb
+        import numpy as np
+        import pandas as pd
+        import sklearn
+        from lightgbm import LGBMClassifier, LGBMRegressor
+        from sklearn.metrics import (
+            accuracy_score, average_precision_score, confusion_matrix, f1_score,
+            mean_absolute_error, mean_squared_error, precision_score,
+            precision_recall_curve, r2_score, recall_score, roc_auc_score, roc_curve,
+        )
+
+        from node_editor.save_code.embedded_helpers import helper_block
+        from node_editor.utils.machine_learning import evaluation as ev_mod
+        from node_editor.utils.machine_learning.preprocess import execute_fit_preprocess
+
+        ns = {
+            "math": math, "np": np, "pd": pd, "lgb": lgb, "sklearn": sklearn,
+            "accuracy_score": accuracy_score,
+            "average_precision_score": average_precision_score,
+            "confusion_matrix": confusion_matrix, "f1_score": f1_score,
+            "mean_absolute_error": mean_absolute_error,
+            "mean_squared_error": mean_squared_error, "precision_score": precision_score,
+            "precision_recall_curve": precision_recall_curve, "r2_score": r2_score,
+            "recall_score": recall_score, "roc_auc_score": roc_auc_score,
+            "roc_curve": roc_curve,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("evaluation"), "<block>", "exec"), ns)
+        run_evaluation = ns["run_evaluation"]
+
+        rng = np.random.default_rng(31)
+        n = 400
+
+        def fit_chain(task_type):
+            strong = rng.normal(0, 1, n)
+            weak = rng.normal(0, 1, n)
+            df = pd.DataFrame({
+                "strong": strong, "weak": weak,
+                "region": rng.choice(["EU", "US", "APAC"], n),
+                "y": (strong * 10 + weak * 2 + rng.normal(0, 1, n) if task_type == "regression"
+                      else (strong * 2 + weak * 0.3 + rng.normal(0, 0.4, n) > 0).astype(int)),
+            })
+            ml_config = {"target_column": "y", "task_type": task_type,
+                         "selected_features": ["strong", "weak", "region"],
+                         "passthrough_columns": []}
+            parent = type("P", (), {"response_data": {"ml_config": ml_config},
+                                    "parent": None})()
+            node = type("N", (), {"parent": parent})()
+            out_df, artifact = execute_fit_preprocess(
+                df.iloc[:300].copy(),
+                {"numeric_scaler": "standard", "categorical_encoder": "onehot"}, node,
+            )
+            names = artifact["output_feature_names"]
+            Est = LGBMRegressor if task_type == "regression" else LGBMClassifier
+            model = Est(n_estimators=30, random_state=4, verbosity=-1).fit(
+                out_df[names], out_df["y"],
+            )
+            train_config = {"task_type": task_type, "target_column": "y",
+                            "feature_names": list(names), "status": "complete",
+                            "library": "lightgbm"}
+            return df.iloc[300:].copy(), model.booster_, train_config, artifact
+
+        cases = {
+            "binary, weighted": ("classification", {"average": "weighted"}),
+            "binary, threshold 0.3": ("classification", {"classification_threshold": 0.3}),
+            "binary, macro": ("classification", {"average": "macro"}),
+            "binary, micro": ("classification", {"average": "micro"}),
+            "bad average falls back": ("classification", {"average": "banana"}),
+            "camelCase threshold": ("classification", {"classificationThreshold": 0.7}),
+            "regression": ("regression", {}),
+        }
+        db_only = ("model_file_id", "train_node_id", "preprocessor_file_id",
+                   "test_parquet_file_id", "split_node_item_id")
+        for label, (task, params) in cases.items():
+            with self.subTest(label):
+                test_part, booster, train_config, artifact = fit_chain(task)
+                prep_meta = {
+                    "output_feature_names": [str(c) for c in artifact["output_feature_names"]],
+                    "label_classes": ev_mod._label_classes_from_artifact(artifact),
+                }
+                test_df = ev_mod._transform_test_with_preprocessor(test_part.copy(), artifact)
+                # Patch only the Document read; the rest runs for real.
+                with mock.patch.object(ev_mod, "_load_booster", return_value=booster):
+                    live_metrics, _figs, live_cfg = ev_mod.execute_evaluation(
+                        test_df,
+                        {"model_file_id": 1, "train_config": train_config,
+                         "source_node_id": 5},
+                        prep_meta,
+                        average=ev_mod._normalize_average(params.get("average", "weighted")),
+                        classification_threshold=float(
+                            params.get("classification_threshold")
+                            or params.get("classificationThreshold") or 0.5
+                        ),
+                    )
+                exp_metrics, exp_cfg = run_evaluation(
+                    test_part.copy(), booster, dict(params), train_config, artifact,
+                )
+                self.assertEqual(exp_metrics, live_metrics)
+                self.assertEqual(
+                    exp_cfg,
+                    {k: v for k, v in live_cfg.items() if k not in db_only},
+                )
+
+        # Leakage contract and validation must fail identically.
+        test_part, booster, train_config, artifact = fit_chain("classification")
+        errors = {
+            "target in feature_columns": (
+                {**artifact, "feature_columns": [*artifact["feature_columns"], "y"]},
+                train_config),
+            "target in passthrough_columns": ({**artifact, "passthrough_columns": ["y"]},
+                                              train_config),
+            "artifact missing target": ({**artifact, "target_column": ""}, train_config),
+            "artifact missing features": ({**artifact, "feature_columns": []}, train_config),
+            "empty train feature_names": (artifact, {**train_config, "feature_names": []}),
+            "train feature absent from preprocessor": (
+                artifact, {**train_config, "feature_names": ["ghost_col"]}),
+            "unsupported task_type": (artifact, {**train_config, "task_type": "ranking"}),
+            "missing target_column": (artifact, {**train_config, "target_column": None}),
+        }
+        for label, (art, tc) in errors.items():
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as live_exc:
+                    ev_test = ev_mod._transform_test_with_preprocessor(test_part.copy(), art)
+                    pm = {
+                        "output_feature_names": [
+                            str(c) for c in art.get("output_feature_names") or []
+                        ],
+                        "label_classes": ev_mod._label_classes_from_artifact(art),
+                    }
+                    with mock.patch.object(ev_mod, "_load_booster", return_value=booster):
+                        ev_mod.execute_evaluation(
+                            ev_test, {"model_file_id": 1, "train_config": tc}, pm,
+                        )
+                with self.assertRaises(ValueError) as exp_exc:
+                    run_evaluation(test_part.copy(), booster, {}, tc, art)
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+    def _predict_ir(self, *, include_train=True, include_data=True):
+        """Model chain plus a separate data source, wired into Predict."""
+        nodes = [{"id": "a", "type": "read_csv", "name": "Training Data", "node_id": 1,
+                  "node_type": "data", "position": {"x": 0, "y": 0}}]
+        edges, order, inc = [], ["a"], {}
+        params = {"a": {"filepath": "train.csv"}}
+        prev = "a"
+        if include_train:
+            for key, ntype, name, prm in (
+                ("b", "feature_select", "Feature Select",
+                 {"target_column": "y", "task_type": "auto"}),
+                ("c", "preprocess", "Preprocess",
+                 {"categorical_encoder": "onehot", "_ml_config_html_id": "b"}),
+                ("t", "train", "Train",
+                 {"task_type": "classification", "_ml_config_html_id": "c"}),
+            ):
+                nodes.append({"id": key, "type": ntype, "name": name,
+                              "node_id": len(nodes) + 1, "node_type": "ml",
+                              "position": {"x": len(nodes), "y": 0}})
+                edges.append({"source": prev, "target": key})
+                order.append(key)
+                inc[key] = [prev]
+                params[key] = prm
+                prev = key
+        predict_inputs = []
+        if include_data:
+            nodes.append({"id": "nd", "type": "read_csv", "name": "New Customers",
+                          "node_id": len(nodes) + 1, "node_type": "data",
+                          "position": {"x": 0, "y": 1}})
+            order.append("nd")
+            params["nd"] = {"filepath": "new.csv"}
+            edges.append({"source": "nd", "target": "p"})
+            predict_inputs.append("nd")
+        if include_train:
+            edges.append({"source": "t", "target": "p"})
+            predict_inputs.append("t")
+        nodes.append({"id": "p", "type": "predict", "name": "Predict",
+                      "node_id": len(nodes) + 1, "node_type": "ml",
+                      "position": {"x": 9, "y": 0}})
+        order.append("p")
+        inc["p"] = predict_inputs
+        pparams = {"classification_threshold": 0.5}
+        if include_train:
+            pparams["_model_html_id"] = "t"
+            pparams["_preprocessor_html_id"] = "c"
+        if include_data:
+            pparams["_data_html_id"] = "nd"
+        params["p"] = pparams
+        return {"workflow_id": 52, "workflow_name": "predict",
+                "graph": {"nodes": nodes, "edges": edges},
+                "order": order, "parameters": params, "incoming": inc}
+
+    def test_predict_exports_real_code(self):
+        ir = self._predict_ir()
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        self.assertIn("def run_predict(", code)
+        self.assertIn("def _decode_class_predictions(", code)
+        self.assertIn("def _append_prediction_columns(", code)
+        # The data source is the SECOND connection here; picking the first would
+        # score the model node's own frame.
+        self.assertIn("new_customers_df, train_model.booster_,", code)
+        self.assertIn("train_train_config, preprocess_preprocessor,", code)
+        compile(code, "<generated>", "exec")
+
+    def test_predict_accepts_an_evaluation_node_as_its_model_source(self):
+        # Reported live: workflow 1 wires Predict to Evaluation, not Train —
+        # predict.py's _MODEL_SOURCE_IDS allows it, and the live Evaluation node
+        # republishes model_file_id for exactly that. The Evaluation step must
+        # therefore re-expose the model it scored with, or Predict has nothing
+        # to reference.
+        ir = self._ml_chain_ir()
+        ir["graph"]["nodes"].append({
+            "id": "nd", "type": "read_csv", "name": "New Customers", "node_id": 90,
+            "node_type": "data", "position": {"x": 0, "y": 1},
+        })
+        ir["graph"]["nodes"].append({
+            "id": "p", "type": "predict", "name": "Predict", "node_id": 91,
+            "node_type": "ml", "position": {"x": 9, "y": 0},
+        })
+        ir["graph"]["edges"] += [{"source": "nd", "target": "p"},
+                                 {"source": "e", "target": "p"}]
+        ir["order"] += ["nd", "p"]
+        ir["parameters"]["nd"] = {"filepath": "new.csv"}
+        ir["parameters"]["p"] = {"_model_html_id": "e", "_data_html_id": "nd",
+                                 "_preprocessor_html_id": "c"}
+        ir["incoming"]["p"] = ["nd", "e"]
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("exported as a placeholder", code)
+        # Evaluation forwards the references it used...
+        self.assertIn("evaluate_model = train_model", code)
+        self.assertIn("evaluate_train_config = train_train_config", code)
+        # ...and Predict reads them.
+        self.assertIn("new_customers_df, evaluate_model.booster_,", code)
+        self.assertIn("evaluate_train_config, preprocess_preprocessor,", code)
+        compile(code, "<generated>", "exec")
+
+    def test_evaluation_only_forwards_a_model_when_it_really_emitted_one(self):
+        # If the evaluation step falls back to a placeholder it assigns no
+        # {stem}_model, so a Predict wired to it must not reference one either.
+        ir = self._ml_chain_ir(include=("b", "c", "t", "e"))   # no Split Data
+        ir["graph"]["nodes"].append({
+            "id": "nd", "type": "read_csv", "name": "New Customers", "node_id": 90,
+            "node_type": "data", "position": {"x": 0, "y": 1},
+        })
+        ir["graph"]["nodes"].append({
+            "id": "p", "type": "predict", "name": "Predict", "node_id": 91,
+            "node_type": "ml", "position": {"x": 9, "y": 0},
+        })
+        ir["graph"]["edges"] += [{"source": "nd", "target": "p"},
+                                 {"source": "e", "target": "p"}]
+        ir["order"] += ["nd", "p"]
+        ir["parameters"]["nd"] = {"filepath": "new.csv"}
+        ir["parameters"]["p"] = {"_model_html_id": "e", "_data_html_id": "nd"}
+        ir["incoming"]["p"] = ["nd", "e"]
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("evaluate_model = ", code)
+        self.assertNotIn("evaluate_model.booster_", code)
+        # Predict still resolves — through the Train node it can see directly.
+        compile(code, "<generated>", "exec")
+
+    def test_predict_needs_a_model_and_rows_to_score(self):
+        for kwargs, label in (
+            ({"include_train": False}, "Train"),
+            ({"include_data": False}, "data source"),
+        ):
+            with self.subTest(label):
+                ir = self._predict_ir(**kwargs)
+                code = build_generated_python(ir, emit_plan(ir))
+                self.assertIn("exported as a placeholder", code)
+                self.assertIn(label, code)
+                self.assertNotIn("def run_predict(", code)
+                compile(code, "<generated>", "exec")
+
+    def test_predict_matches_the_live_node(self):
+        import math
+        import typing
+        from unittest import mock
+
+        import lightgbm as lgb
+        import numpy as np
+        import pandas as pd
+        import sklearn
+        from lightgbm import LGBMClassifier, LGBMRegressor
+
+        from node_editor.save_code.embedded_helpers import helper_block
+        from node_editor.utils.machine_learning import predict as pr_mod
+        from node_editor.utils.machine_learning.preprocess import execute_fit_preprocess
+
+        ns = {
+            "math": math, "np": np, "pd": pd, "lgb": lgb, "sklearn": sklearn,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("predict"), "<block>", "exec"), ns)
+        run_predict = ns["run_predict"]
+
+        rng = np.random.default_rng(41)
+        n = 300
+
+        def fit_chain(task_type, *, encode_target=True):
+            strong = rng.normal(0, 1, n)
+            weak = rng.normal(0, 1, n)
+            if task_type == "regression":
+                y = strong * 10 + weak * 2 + rng.normal(0, 1, n)
+            elif encode_target:
+                y = np.where(strong > 0, "churn", "stay")   # string target
+            else:
+                y = (strong > 0).astype(int)
+            df = pd.DataFrame({
+                "customer_id": [f"C{i}" for i in range(n)],
+                "strong": strong, "weak": weak,
+                "region": rng.choice(["EU", "US", "APAC"], n), "y": y,
+            })
+            ml_config = {"target_column": "y", "task_type": task_type,
+                         "selected_features": ["strong", "weak", "region"],
+                         "passthrough_columns": []}
+            parent = type("P", (), {"response_data": {"ml_config": ml_config},
+                                    "parent": None})()
+            node = type("N", (), {"parent": parent})()
+            out_df, artifact = execute_fit_preprocess(
+                df.iloc[:220].copy(),
+                {"numeric_scaler": "standard", "categorical_encoder": "onehot",
+                 "encode_target": encode_target},
+                node,
+            )
+            names = artifact["output_feature_names"]
+            Est = LGBMRegressor if task_type == "regression" else LGBMClassifier
+            model = Est(n_estimators=30, random_state=6, verbosity=-1).fit(
+                out_df[names], out_df["y"],
+            )
+            train_config = {"task_type": task_type, "target_column": "y",
+                            "feature_names": list(names), "status": "complete",
+                            "library": "lightgbm"}
+            return (df.iloc[220:].drop(columns=["y"]).copy(),
+                    out_df.iloc[:40][list(names)].copy(), model.booster_,
+                    train_config, artifact)
+
+        cases = {
+            "raw rows, string labels": ("classification", True, "raw", {}),
+            "raw rows, numeric labels": ("classification", False, "raw", {}),
+            "threshold 0.3": ("classification", True, "raw",
+                              {"classification_threshold": 0.3}),
+            "camelCase threshold": ("classification", True, "raw",
+                                    {"classificationThreshold": 0.8}),
+            # Already-encoded rows: predict must skip the transform entirely.
+            "pre-encoded rows": ("classification", True, "encoded", {}),
+            "regression, raw rows": ("regression", True, "raw", {}),
+            "regression, pre-encoded": ("regression", True, "encoded", {}),
+        }
+        for label, (task, enc, which, params) in cases.items():
+            with self.subTest(label):
+                new_raw, already, booster, tc, art = fit_chain(task, encode_target=enc)
+                raw_df = new_raw if which == "raw" else already
+                model_ctx = {"model_file_id": 1, "train_config": tc, "source_node_id": 4}
+                # Patch the Document reads and the graph walk that locates the
+                # inference rows; everything else runs for real.
+                with mock.patch.object(pr_mod, "_load_booster", return_value=booster), \
+                     mock.patch.object(pr_mod, "_load_raw_inference_dataframe",
+                                       return_value=(raw_df.copy(), None)), \
+                     mock.patch.object(pr_mod, "_resolve_preprocessor_file_id",
+                                       return_value=7), \
+                     mock.patch.object(pr_mod, "_load_preprocessor_artifact",
+                                       return_value=art):
+                    live_raw, live_prepared, live_art = pr_mod._prepare_inference_dataframe(
+                        None, dict(params), model_ctx,
+                    )
+                    live_scored, live_extra = pr_mod.execute_predict(
+                        live_prepared, live_raw, dict(params), model_ctx,
+                        node_item=object(), preprocessor_artifact=live_art or art,
+                    )
+                exp_scored, exp_cfg, exp_stats = run_predict(
+                    raw_df.copy(), booster, dict(params), tc, art,
+                )
+                pd.testing.assert_frame_equal(exp_scored, live_scored)
+                self.assertEqual(exp_stats, live_extra["stats"])
+                self.assertEqual(
+                    exp_cfg,
+                    {k: v for k, v in live_extra["predict_config"].items()
+                     if k not in ("model_file_id", "model_node_item_id")},
+                )
+
+        new_raw, _already, booster, tc, art = fit_chain("classification")
+        errors = {
+            "no task_type": ({**tc, "task_type": None}, art, new_raw),
+            "unsupported task_type": ({**tc, "task_type": "ranking"}, art, new_raw),
+            "no feature_names": ({**tc, "feature_names": []}, art, new_raw),
+            "raw rows but no preprocessor": (tc, None, new_raw),
+            "artifact missing feature_columns": (tc, {**art, "feature_columns": []}, new_raw),
+            "artifact missing output names": (
+                tc, {**art, "output_feature_names": []}, new_raw),
+            "input frame missing a feature": (
+                tc, art, new_raw.drop(columns=["strong"])),
+        }
+        for label, (train_config, artifact, rdf) in errors.items():
+            with self.subTest(label):
+                model_ctx = {"model_file_id": 1, "train_config": train_config,
+                             "source_node_id": 4}
+                with mock.patch.object(pr_mod, "_load_booster", return_value=booster), \
+                     mock.patch.object(pr_mod, "_load_raw_inference_dataframe",
+                                       return_value=(rdf.copy(), None)), \
+                     mock.patch.object(pr_mod, "_resolve_preprocessor_file_id",
+                                       return_value=(7 if artifact is not None else None)), \
+                     mock.patch.object(pr_mod, "_load_preprocessor_artifact",
+                                       return_value=artifact):
+                    with self.assertRaises(ValueError) as live_exc:
+                        lr, lp, la = pr_mod._prepare_inference_dataframe(None, {}, model_ctx)
+                        pr_mod.execute_predict(
+                            lp, lr, {}, model_ctx, node_item=object(),
+                            preprocessor_artifact=la or artifact,
+                        )
+                with self.assertRaises(ValueError) as exp_exc:
+                    run_predict(rdf.copy(), booster, {}, train_config, artifact)
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+    def test_every_ml_node_type_exports_real_code_when_wired_up(self):
+        # All seven machine_learning nodes now emit real code. Only the three
+        # that consume an upstream artifact (model / preprocessor / holdout /
+        # inference rows) fall back to a placeholder, and only when that source
+        # isn't part of the export — covered by their own tests above.
+        standalone = {
+            "feature_select": {"target_column": "y", "task_type": "auto"},
+            "preprocess": {"categorical_encoder": "onehot"},
+            "split_data": {"test_size": 0.25},
+            "train": {"task_type": "classification", "target_column": "y"},
+            "clustering": {"algorithm": "kmeans", "n_clusters": 2},
+        }
+        for ntype, params in standalone.items():
+            with self.subTest(ntype):
+                ir = self._single_node_ir(ntype, "Step", params)
+                code = build_generated_python(ir, emit_plan(ir))
+                self.assertNotIn("exported as a placeholder", code)
+                compile(code, "<generated>", "exec")
+
+        for ntype, ir in (
+            ("feature_rank", self._train_then_rank_ir({"importance_type": "gain"})),
+            ("evaluation", self._ml_chain_ir()),
+            ("predict", self._predict_ir()),
+        ):
+            with self.subTest(ntype):
+                code = build_generated_python(ir, emit_plan(ir))
+                self.assertNotIn("exported as a placeholder", code)
+                compile(code, "<generated>", "exec")
+
+    def _rest_api_ir(self, rest_params):
+        return {
+            "workflow_id": 60,
+            "workflow_name": "rest-api",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_json", "name": "Read Tickets", "node_id": 1,
+                     "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "rest_api", "name": "POST Tickets", "node_id": 2,
+                     "node_type": "misc", "position": {"x": 1, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}],
+            },
+            "order": ["a", "b"],
+            "parameters": {"a": {"filepath": "tickets.json"}, "b": rest_params},
+            "incoming": {"b": ["a"]},
+        }
+
+    def test_rest_api_sends_the_upstream_table_as_the_request_body(self):
+        # Reported live: the export emitted url/headers/params and no body, so it
+        # POSTed nothing and never referenced its own input frame — the one thing
+        # this node exists to do.
+        ir = self._rest_api_ir({
+            "url": "https://api.example.com/tickets", "method": "POST",
+            "upstream_body_format": "object",
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_rest_api(", code)
+        self.assertIn("def _format_upstream_json_body(", code)
+        # The upstream frame is the body source.
+        self.assertIn(
+            "post_tickets_df, post_tickets_response_meta = run_rest_api(read_tickets_df,",
+            code,
+        )
+        # The old body-less call must be gone.
+        self.assertNotIn("post_tickets_response = requests.request(", code)
+        compile(code, "<generated>", "exec")
+
+    def test_rest_api_export_omits_the_browser_response_snapshot(self):
+        # This node's saved formData carries `response` (a full snapshot of the
+        # last call, plotly figure included) and `input_data`. run_rest_api reads
+        # neither, and inlining them would add thousands of lines of dead data.
+        ir = self._rest_api_ir({
+            "url": "https://api.example.com/tickets", "method": "POST",
+            "response": {"status": 201, "data": [{"id": 1}] * 50,
+                         "figure": {"data": ["A_HUGE_PLOTLY_BLOB"]}},
+            "input_data": {"parquet_file_id": 489, "figure": {"data": ["ANOTHER_BLOB"]}},
+            "node_item_id": 442, "preview_max_rows": 5,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        literal = next(
+            line for line in code.splitlines()
+            if line.startswith("post_tickets_form_data = ")
+        )
+        for gone in ("A_HUGE_PLOTLY_BLOB", "ANOTHER_BLOB", "response", "input_data",
+                     "node_item_id", "preview_max_rows"):
+            self.assertNotIn(gone, literal)
+        self.assertIn("'url': 'https://api.example.com/tickets'", literal)
+        self.assertIn("'method': 'POST'", literal)
+
+    def test_rest_api_form_keys_match_the_real_module(self):
+        # Guards the keep-list against rest_api.py growing a request field:
+        # re-derives every form_data key its request path reads.
+        import ast
+        import inspect
+
+        from node_editor.save_code.emitters import _REST_API_FORM_KEYS
+        from node_editor.utils.miscellaneous import rest_api as ra_mod
+
+        tree = ast.parse(inspect.getsource(ra_mod))
+        funcs = {n.name: n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+
+        def keys_read(node, var):
+            found = set()
+            for c in ast.walk(node):
+                if not isinstance(c, ast.Call):
+                    continue
+                if (isinstance(c.func, ast.Attribute) and c.func.attr == "get"
+                        and isinstance(c.func.value, ast.Name)
+                        and c.func.value.id == var and c.args
+                        and isinstance(c.args[0], ast.Constant)):
+                    found.add(c.args[0].value)
+                if (isinstance(c.func, ast.Name) and c.func.id == "_first_form_value"
+                        and c.args and isinstance(c.args[0], ast.Name)
+                        and c.args[0].id == var):
+                    found.update(
+                        a.value for a in c.args[1:]
+                        if isinstance(a, ast.Constant) and isinstance(a.value, str)
+                    )
+            return found
+
+        read = set()
+        for name in ("_build_request_kwargs", "_normalize_upstream_body_format"):
+            read |= keys_read(funcs[name], "form_data")
+        # _apply_auth pulls the whole auth object out and reads inside it; the
+        # export passes it through wholesale, so only "auth" itself matters here.
+        read |= keys_read(funcs["_apply_auth"], "form_data")
+        self.assertEqual(
+            read, set(_REST_API_FORM_KEYS),
+            "_REST_API_FORM_KEYS is out of sync with rest_api.py",
+        )
+
+    def test_rest_api_request_matches_the_live_node(self):
+        import base64
+        import json
+        import time
+        import typing
+        from unittest import mock
+        from urllib.parse import urlparse
+
+        import pandas as pd
+        import requests
+
+        from node_editor.save_code.embedded_helpers import helper_block
+        from node_editor.utils.miscellaneous import rest_api as ra_mod
+
+        ns = {
+            "base64": base64, "json": json, "time": time, "pd": pd,
+            "requests": requests, "urlparse": urlparse,
+            **{n: getattr(typing, n) for n in
+               ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
+        }
+        exec(compile(helper_block("rest_api"), "<block>", "exec"), ns)
+        run_rest_api = ns["run_rest_api"]
+
+        one = pd.DataFrame([{"ticket_id": "T001", "priority": "high", "hours": 1.5}])
+        many = pd.DataFrame([
+            {"ticket_id": "T001", "priority": "high", "hours": 1.5},
+            {"ticket_id": "T002", "priority": "low", "hours": 8.0},
+        ])
+        dated = pd.DataFrame([{"ticket_id": "T003",
+                               "opened": pd.Timestamp("2026-01-05T10:30:00")}])
+        url = "https://api.example.com/tickets"
+
+        cases = {
+            "single row is one object": (one, {"url": url, "method": "POST"}),
+            "many rows wrap in records": (many, {"url": url, "method": "POST"}),
+            "array format": (many, {"url": url, "method": "POST",
+                                    "upstream_body_format": "array"}),
+            "array format, single row": (one, {"url": url, "method": "POST",
+                                               "upstream_body_format": "array"}),
+            "camelCase body format": (many, {"url": url, "method": "POST",
+                                             "upstreamBodyFormat": "array"}),
+            "timestamps serialise as iso": (dated, {"url": url, "method": "POST"}),
+            "PUT": (one, {"url": url, "method": "PUT"}),
+            "PATCH": (one, {"url": url, "method": "PATCH"}),
+            "GET is coerced to POST": (one, {"url": url, "method": "GET"}),
+            "missing method defaults POST": (one, {"url": url}),
+            "headers and query params": (one, {
+                "url": url, "method": "POST",
+                "headers": [{"key": "X-Trace", "value": "abc"},
+                            {"key": "", "value": "dropped"}],
+                "queryParams": [{"key": "dry_run", "value": "1"}],
+            }),
+            "explicit Content-Type wins": (one, {
+                "url": url, "method": "POST",
+                "headers": [{"key": "content-type", "value": "application/vnd+json"}],
+            }),
+            "bearer auth": (one, {"url": url, "method": "POST",
+                                  "auth": {"type": "bearer", "bearerToken": "tok123"}}),
+            "basic auth": (one, {"url": url, "method": "POST",
+                                 "auth": {"type": "basic", "username": "u",
+                                          "password": "p"}}),
+            "basic auth with JWT": (one, {"url": url, "method": "POST",
+                                          "auth": {"type": "basic",
+                                                   "bearerToken": "jwt9"}}),
+            "apikey header": (one, {"url": url, "method": "POST",
+                                    "auth": {"type": "apikey",
+                                             "apiKey": {"key": "X-Key", "value": "k1"}}}),
+            "apikey query": (one, {"url": url, "method": "POST",
+                                   "auth": {"type": "apikey",
+                                            "apiKey": {"key": "k", "value": "v",
+                                                       "location": "query"}}}),
+            "oauth token": (one, {"url": url, "method": "POST",
+                                  "auth": {"type": "oauth", "oauthToken": "oa1"}}),
+        }
+
+        class FakeResponse:
+            status_code = 201
+            reason = "Created"
+            headers = {"Content-Type": "application/json"}
+
+            def json(self):
+                return {"id": 101, "ok": True}
+
+        def captured_call(df, form_data):
+            """What the export WOULD send — no outbound request is made."""
+            seen = {}
+
+            def fake_request(method, u, **kwargs):
+                seen.update({"method": method, "url": u, **kwargs})
+                return FakeResponse()
+
+            with mock.patch.object(requests, "request", side_effect=fake_request):
+                run_rest_api(df.copy(), dict(form_data))
+            return seen
+
+        for label, (df, form_data) in cases.items():
+            with self.subTest(label):
+                with mock.patch.object(ra_mod, "_upstream_dataframe",
+                                       return_value=df.copy()):
+                    kw = ra_mod._build_request_kwargs(dict(form_data))
+                live = {"method": kw.pop("method"), "url": kw.pop("url"), **kw}
+                self.assertEqual(captured_call(df, form_data), live)
+
+        errors = {
+            "no url": (one, {"method": "POST"}),
+            "url without scheme": (one, {"url": "api.example.com/x", "method": "POST"}),
+            "url without host": (one, {"url": "https://", "method": "POST"}),
+            "non-http scheme": (one, {"url": "ftp://x/y", "method": "POST"}),
+        }
+        for label, (df, form_data) in errors.items():
+            with self.subTest(label):
+                with mock.patch.object(ra_mod, "_upstream_dataframe",
+                                       return_value=df.copy()):
+                    with self.assertRaises(ValueError) as live_exc:
+                        ra_mod._build_request_kwargs(dict(form_data))
+                with self.assertRaises(ValueError) as exp_exc:
+                    captured_call(df, form_data)
+                self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
+
+        # An empty upstream frame is refused with the node's own wording.
+        with self.assertRaises(ValueError) as exc:
+            captured_call(pd.DataFrame(), {"url": url, "method": "POST"})
+        self.assertEqual(
+            str(exc.exception),
+            "Upstream table is empty. Connect an upstream node and run it before sending.",
+        )
+
+    def test_get_api_export_is_unchanged_by_the_rest_api_work(self):
+        # get_api shares _http_request_lines with the old rest_api path; only
+        # rest_api was meant to change.
+        ir = {
+            "workflow_id": 61, "workflow_name": "get-api",
+            "graph": {"nodes": [
+                {"id": "a", "type": "get_api", "name": "Fetch", "node_id": 1,
+                 "node_type": "data", "position": {"x": 0, "y": 0}},
+            ], "edges": []},
+            "order": ["a"],
+            "parameters": {"a": {"url": "https://api.example.com/items",
+                                 "headers": [{"key": "X-K", "value": "v"}]}},
+            "incoming": {},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('requests.request("GET", fetch_url,', code)
+        self.assertIn("fetch_response.raise_for_status()", code)
+        self.assertNotIn("run_rest_api", code)
+        compile(code, "<generated>", "exec")
 
     def test_unsupported_node_type_is_dropped_not_placeholdered(self):
         # An "AI Assistant" utility node (or any node type emit_step doesn't
