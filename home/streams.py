@@ -1,4 +1,5 @@
 from wagtail import blocks
+from wagtail.documents.blocks import DocumentChooserBlock
 from wagtail.images.blocks import ImageChooserBlock
 
 
@@ -56,6 +57,22 @@ class HeroBlock(blocks.StructBlock):
         required=False,
         default="arrow_forward",
         help_text=ICON_HELP_TEXT,
+    )
+
+    # Third CTA. It scrolls down to the Desktop Download section rather than
+    # linking out, so visitors learn there's a Windows build without leaving
+    # the page. Hidden automatically when no installer is published.
+    heroDesktopButtonTitle = blocks.CharBlock(
+        max_length=100,
+        required=False,
+        default="Get the Windows app",
+        help_text="Leave empty to hide the desktop-app button.",
+    )
+    heroDesktopButtonTarget = blocks.CharBlock(
+        max_length=100,
+        required=False,
+        default="desktop-app",
+        help_text="Id of the section to scroll to. Matches the Desktop Download section.",
     )
 
     class Meta:
@@ -237,6 +254,96 @@ class AiSectionBlock(SectionBlock):
         label = "AI Assistant"
 
 
+class DownloadHighlightBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=True, help_text=ICON_HELP_TEXT)
+    title = blocks.CharBlock(max_length=100, required=True)
+    description = blocks.TextBlock(required=True)
+
+    class Meta:
+        icon = "desktop"
+        label = "Highlight"
+
+
+class DownloadSectionBlock(SectionBlock):
+    """Desktop-app download, served from the document library.
+
+    Shipping a new build is a content change, not a deploy: upload the new
+    installer to Documents, re-pick it here, and update `version` /
+    `releasedOn` / the copy alongside it. The frontend reads the file name and
+    size straight off the chosen document, so nothing about the build is
+    duplicated in the SPA.
+    """
+
+    eyebrow = blocks.CharBlock(max_length=100, required=False, default="Desktop app")
+    title = blocks.CharBlock(max_length=150, required=True, default="Ruzivoflow for Windows")
+    subtitle = blocks.TextBlock(
+        required=False,
+        default=(
+            "Run the node editor in its own window, with the full canvas width and "
+            "native menus. Same account, same workflows — just more room to work."
+        ),
+    )
+
+    installer = DocumentChooserBlock(
+        required=False,
+        help_text=(
+            "The installer (.exe) from the document library. Upload the new build "
+            "there and re-pick it here to publish an update — the file name and "
+            "size shown on the site come from this document."
+        ),
+    )
+    fallbackUrl = blocks.URLBlock(
+        required=False,
+        help_text="Only used when no installer document is chosen, e.g. a GitHub release link.",
+    )
+
+    version = blocks.CharBlock(
+        max_length=50,
+        required=False,
+        help_text="Shown next to the download button, e.g. 0.0.1.",
+    )
+    releasedOn = blocks.DateBlock(required=False, help_text="Shown next to the version.")
+
+    buttonLabel = blocks.CharBlock(max_length=100, required=False, default="Download for Windows")
+    buttonIcon = blocks.CharBlock(
+        max_length=64,
+        required=False,
+        default="download",
+        help_text=ICON_HELP_TEXT,
+    )
+    docsLabel = blocks.CharBlock(max_length=100, required=False, default="Setup guide")
+    docsHref = blocks.CharBlock(
+        required=False,
+        default="/documentation#getting-started/introduction",
+        help_text="In-app path or full URL for the secondary link. Leave empty to hide it.",
+    )
+
+    requirements = blocks.ListBlock(
+        blocks.CharBlock(max_length=200),
+        default=[
+            "Windows 10 or 11, 64-bit",
+            "About 300 MB of free disk space",
+            "An internet connection — workflows run on Ruzivoflow's servers",
+        ],
+        help_text="Short 'what you need' lines shown under the download button.",
+    )
+    note = blocks.TextBlock(
+        required=False,
+        default=(
+            "The installer is not code-signed yet, so Windows may show a "
+            "\"Windows protected your PC\" screen. Choose More info, then Run anyway "
+            "to continue."
+        ),
+        help_text="Heads-up shown below the requirements. Clear it once the build is code-signed.",
+    )
+
+    items = blocks.ListBlock(DownloadHighlightBlock())
+
+    class Meta:
+        icon = "download"
+        label = "Desktop Download"
+
+
 class FooterLinkBlock(blocks.StructBlock):
     label = blocks.CharBlock(max_length=100, required=True)
     href = blocks.CharBlock(
@@ -253,7 +360,14 @@ class SocialLinkBlock(blocks.StructBlock):
     name = blocks.CharBlock(max_length=50, required=True)
     url = blocks.URLBlock(required=True)
     icon = blocks.ChoiceBlock(
-        choices=[("linkedin", "LinkedIn"), ("youtube", "YouTube"), ("facebook", "Facebook")],
+        choices=[
+            ("linkedin", "LinkedIn"),
+            ("youtube", "YouTube"),
+            ("facebook", "Facebook"),
+            ("x", "X"),
+            ("instagram", "Instagram"),
+            ("tiktok", "TikTok"),
+        ],
         required=True,
         help_text="Only these networks have an icon drawn in the site footer.",
     )

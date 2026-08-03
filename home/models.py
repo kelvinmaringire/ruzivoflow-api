@@ -12,6 +12,7 @@ from .streams import (
     AiSectionBlock,
     AudienceSectionBlock,
     CapabilitiesSectionBlock,
+    DownloadSectionBlock,
     EcosystemAppBlock,
     FooterLinkBlock,
     HeroBlock,
@@ -25,6 +26,7 @@ from .serializers import (
     AiField,
     AudiencesField,
     CapabilitiesField,
+    DownloadField,
     HeroBlockField,
     HowItWorksField,
     LegalBlockField,
@@ -106,6 +108,15 @@ class HomePage(Page):
         collapsed=True,
     )
 
+    download = StreamField(
+        [("section", DownloadSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
+
     content_panels = Page.content_panels + [
         MultiFieldPanel([
             FieldPanel("hero"),
@@ -129,6 +140,9 @@ class HomePage(Page):
             FieldPanel("ai"),
         ], heading="AI Assistant", classname="collapsed", icon="code"),
         MultiFieldPanel([
+            FieldPanel("download"),
+        ], heading="Desktop Download", classname="collapsed", icon="download"),
+        MultiFieldPanel([
             FieldPanel("legal"),
         ], heading="Legal", classname="collapsed", icon="doc-full"),
     ]
@@ -141,6 +155,7 @@ class HomePage(Page):
         APIField("popularNodes", serializer=PopularNodesField()),
         APIField("showcase", serializer=ShowcaseField()),
         APIField("ai", serializer=AiField()),
+        APIField("download", serializer=DownloadField()),
         APIField("legal", serializer=LegalBlockField()),
     ]
 

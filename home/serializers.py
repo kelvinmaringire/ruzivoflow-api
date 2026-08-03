@@ -15,6 +15,46 @@ def image_payload(image, request):
     }
 
 
+def _human_size(num_bytes):
+    """1234567 -> '1.2 MB'. Sizes here are installer-scale, so MB/GB is enough."""
+    if not num_bytes:
+        return ""
+
+    size = float(num_bytes)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            if unit == "bytes":
+                return f"{int(size)} bytes"
+            return f"{size:.1f} {unit}"
+        size /= 1024
+
+    return ""
+
+
+def document_payload(document, request):
+    """Shape a Wagtail document as a download link, or None when unset.
+
+    `document.url` points at Wagtail's serve view, which answers with
+    `Content-Disposition: attachment` — so the browser downloads the installer
+    instead of trying to display it.
+    """
+    if not document:
+        return None
+
+    try:
+        size = document.file.size
+    except (OSError, ValueError):
+        # File missing from storage — still return the link rather than 500.
+        size = 0
+
+    return {
+        "url": request.build_absolute_uri(document.url) if request else document.url,
+        "filename": document.filename,
+        "size": size,
+        "sizeLabel": _human_size(size),
+    }
+
+
 class HeroBlockField(Field):
     def to_representation(self, value):
         request = self.context.get("request")
@@ -33,6 +73,8 @@ class HeroBlockField(Field):
                 "heroFlatButtonTitle": block.get("heroFlatButtonTitle"),
                 "heroFlatButtonHref": block.get("heroFlatButtonHref"),
                 "heroFlatButtonIcon": block.get("heroFlatButtonIcon") or "",
+                "heroDesktopButtonTitle": block.get("heroDesktopButtonTitle") or "",
+                "heroDesktopButtonTarget": block.get("heroDesktopButtonTarget") or "",
             }
 
             image = image_payload(block.get("heroImage"), request)
@@ -104,6 +146,46 @@ class PopularNodesField(SectionField):
 
 class AiField(SectionField):
     item_keys = ("icon", "title", "description", "linkLabel", "linkHref")
+
+
+class DownloadField(Field):
+    """Serializes the desktop-download section.
+
+    `downloadUrl` collapses the document and the fallback URL into the single
+    value the button needs, so the frontend never has to know which one an
+    editor used.
+    """
+
+    def to_representation(self, value):
+        request = self.context.get("request")
+
+        for item in value:
+            block = item.value
+            installer = document_payload(block.get("installer"), request)
+            released_on = block.get("releasedOn")
+
+            return {
+                "eyebrow": block.get("eyebrow") or "",
+                "title": block.get("title") or "",
+                "subtitle": block.get("subtitle") or "",
+                "image": image_payload(block.get("image"), request),
+                "installer": installer,
+                "downloadUrl": (installer or {}).get("url") or block.get("fallbackUrl") or "",
+                "version": block.get("version") or "",
+                "releasedOn": released_on.isoformat() if released_on else "",
+                "buttonLabel": block.get("buttonLabel") or "",
+                "buttonIcon": block.get("buttonIcon") or "",
+                "docsLabel": block.get("docsLabel") or "",
+                "docsHref": block.get("docsHref") or "",
+                "requirements": list(block.get("requirements") or []),
+                "note": block.get("note") or "",
+                "items": [
+                    {key: entry.get(key) for key in ("icon", "title", "description")}
+                    for entry in (block.get("items") or [])
+                ],
+            }
+
+        return None
 
 
 class ShowcaseField(Field):
