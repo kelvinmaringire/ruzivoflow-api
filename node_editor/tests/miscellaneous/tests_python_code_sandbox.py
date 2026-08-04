@@ -3,20 +3,53 @@ import sys
 import tempfile
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 from django.test import SimpleTestCase
 
+import node_editor
 from node_editor.utils.miscellaneous.python_code.sandbox import (
+    _BLOCKED_NUMPY_IO,
+    _BLOCKED_PANDAS_IO,
     SecurityError,
     execute_user_code,
     validate_user_code,
 )
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+# The directory the runner subprocess needs on PYTHONPATH to import
+# node_editor. Anchored on the package so moving this test between test
+# subpackages cannot silently break the subprocess run.
+PROJECT_ROOT = Path(node_editor.__file__).resolve().parent.parent
 RUNNER_MODULE = 'node_editor.utils.miscellaneous.python_code.runner'
 
 
 class PythonCodeSandboxTestCase(SimpleTestCase):
+    def setUp(self):
+        """Undo the sandbox's in-place patching of pandas/numpy after each test.
+
+        build_safe_globals() blocks the IO entry points by setattr-ing guards
+        onto the real, shared pandas and numpy modules. In production that is
+        harmless because user code only ever runs inside the runner subprocess
+        (runner.py), which exits straight afterwards. These tests call
+        execute_user_code() in-process, so without this the guards outlive the
+        test that installed them: pd.read_parquet below would raise, and
+        np.memmap would no longer be a type, which breaks isinstance() checks
+        deep inside sklearn for every later test in the run.
+        """
+        super().setUp()
+        original = [
+            (module, name, getattr(module, name))
+            for module, blocked in ((pd, _BLOCKED_PANDAS_IO), (np, _BLOCKED_NUMPY_IO))
+            for name in blocked
+            if hasattr(module, name)
+        ]
+
+        def restore():
+            for module, name, value in original:
+                setattr(module, name, value)
+
+        self.addCleanup(restore)
+
     def _sample_df(self):
         return pd.DataFrame({'a': [1, 2], 'b': [3, 4]})
 

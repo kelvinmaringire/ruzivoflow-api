@@ -159,6 +159,10 @@ class RestApiAuthTestCase(SimpleTestCase):
     def test_execute_auth_request_returns_tokens(self, mock_post):
         mock_response = mock_post.return_value
         mock_response.status_code = 200
+        # Real headers, not a MagicMock: _parse_response_body reads
+        # Content-Type and would otherwise treat the reply as an image and
+        # return response.content instead of the parsed JSON.
+        mock_response.headers = {'Content-Type': 'application/json'}
         mock_response.json.return_value = {'access': 'tok123', 'refresh': 'ref456'}
         result = _execute_auth_request({
             'auth': {

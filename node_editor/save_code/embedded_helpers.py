@@ -1090,7 +1090,14 @@ def run_fit_preprocess(df, form_data, ml_config):
     numeric_cols, categorical_cols = _split_column_types(df, feature_cols)
 
     pipeline = _build_fitting_pipeline(numeric_cols, categorical_cols, form_data)
-    work = df[[target, *feature_cols]].dropna(subset=[target]).copy()
+    passthrough = _passthrough_columns(ml_config)
+    # Keep the passthrough columns through the row filtering so
+    # _assemble_output_frame can put them back — same as execute_fit_preprocess.
+    carried = [
+        col for col in passthrough
+        if col in df.columns and col != target and col not in feature_cols
+    ]
+    work = df[[target, *feature_cols, *carried]].dropna(subset=[target]).copy()
     if work.empty:
         raise ValueError("No rows remain after dropping null targets.")
 
@@ -1108,7 +1115,6 @@ def run_fit_preprocess(df, form_data, ml_config):
     )
 
     target_encoder, target_values = _encode_target(work, target, task_type, form_data)
-    passthrough = _passthrough_columns(ml_config)
     out_df = _assemble_output_frame(
         transformed,
         output_names,

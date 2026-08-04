@@ -27,9 +27,10 @@ class FooterEndpointTestCase(TestCase):
             [link["href"] for link in data["siteLinks"]],
             ["/", "/pricing", "/documentation", "/blog", "/privacy-policy", "/terms-of-service"],
         )
+        # X, Instagram and TikTok were appended by migrations 0024 and 0025.
         self.assertEqual(
             [social["icon"] for social in data["socialLinks"]],
-            ["linkedin", "youtube", "facebook"],
+            ["linkedin", "youtube", "facebook", "x", "instagram", "tiktok"],
         )
 
     def test_copyright_line_follows_the_brand_and_falls_back_to_this_year(self):

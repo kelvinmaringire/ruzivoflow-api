@@ -1,23 +1,26 @@
 import json
 import os
+from pathlib import Path
 
 from django.test import SimpleTestCase
 
+import node_editor
 from node_editor.ai_assistant.connection_rules import (
     evaluate_connection,
 )
 
-_BACKEND_RULES_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "..", "ai_assistant", "node_connection_rules.json",
-)
+# Anchored on the package rather than counted back from this file, so moving
+# this test between test subpackages cannot silently break the lookup.
+_NODE_EDITOR_DIR = Path(node_editor.__file__).resolve().parent
+_API_ROOT = _NODE_EDITOR_DIR.parent
+
+_BACKEND_RULES_FILE = str(_NODE_EDITOR_DIR / "ai_assistant" / "node_connection_rules.json")
 # ruzivoflow-web lives alongside ruzivoflow-api in the monorepo checkout, but the two
 # apps are deployed/tested independently — this file may not exist in every environment
 # (e.g. a CI job that only checks out the backend), so this test skips rather than fails
 # when it can't find the frontend copy to compare against.
-_FRONTEND_RULES_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "..", "..", "..", "ruzivoflow-web", "src", "utils", "nodeConnectionRules.json",
+_FRONTEND_RULES_FILE = str(
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "utils" / "nodeConnectionRules.json"
 )
 
 
