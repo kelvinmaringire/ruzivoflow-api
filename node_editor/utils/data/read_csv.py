@@ -3,7 +3,10 @@ from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from wagtail.models import Collection
 from node_editor.models import NodeItem
-from node_editor.utils.parquet_io import dataframe_to_parquet_buffer
+from node_editor.utils.parquet_io import (
+    dataframe_to_parquet_buffer,
+    get_parquet_collection,
+)
 from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
@@ -32,7 +35,7 @@ def read_csv(form_data):
         parquet_buffer = dataframe_to_parquet_buffer(df)
 
         # 4. Get or create "Parquet" collection
-        collection, _ = Collection.objects.get_or_create(name="Parquet")
+        collection = get_parquet_collection()
 
         # 5. Get NodeItem
         node_item_id = form_data.get("node_item_id")

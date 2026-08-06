@@ -9,6 +9,7 @@ from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
 )
+from node_editor.utils.parquet_io import get_parquet_collection
 
 
 def read_json(form_data):
@@ -28,7 +29,7 @@ def read_json(form_data):
         parquet_buffer.seek(0)
 
         # 4. Get or create "Parquet" collection
-        collection, _ = Collection.objects.get_or_create(name="Parquet")
+        collection = get_parquet_collection()
 
         # 5. Get NodeItem
         node_item_id = form_data.get("node_item_id")

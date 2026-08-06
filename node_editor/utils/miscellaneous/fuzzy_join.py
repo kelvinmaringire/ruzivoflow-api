@@ -164,6 +164,7 @@ def preprocess_string(
 
     if cache is not None and s in cache:
         return cache[s]
+    raw = s
 
     if config.get("unicode_normalize"):
         s = unicodedata.normalize("NFKC", s)
@@ -181,7 +182,10 @@ def preprocess_string(
         s = " ".join(t for t in s.split() if t.lower() not in sw)
 
     if cache is not None:
-        cache[s] = s
+        # Key on the raw input, not the normalized result: keying on the result
+        # only ever recorded already-normalized strings, so no lookup above
+        # could hit and every row paid for normalization again.
+        cache[raw] = s
     return s
 
 

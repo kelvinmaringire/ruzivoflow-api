@@ -8,7 +8,10 @@ from wagtail.documents.models import Document
 from wagtail.models import Collection
 
 from node_editor.models import NodeItem
-from node_editor.utils.parquet_io import dataframe_to_parquet_buffer
+from node_editor.utils.parquet_io import (
+    dataframe_to_parquet_buffer,
+    get_parquet_collection,
+)
 from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
@@ -46,9 +49,7 @@ def persist_node_parquet(node_item, df):
     # .objects.get_or_create() bypasses add_child() and leaves those columns
     # unset, which fails a NOT NULL constraint the very first time this runs
     # against a database with no pre-existing "Parquet" collection.
-    collection = Collection.objects.filter(name="Parquet").first()
-    if collection is None:
-        collection = Collection.get_first_root_node().add_child(name="Parquet")
+    collection = get_parquet_collection()
     parquet_filename = f"{node_item.html_id}.parquet"
 
     existing_doc = Document.objects.filter(

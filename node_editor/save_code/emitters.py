@@ -989,7 +989,7 @@ def emit_step(
             x = pick(params, "x_column", "xColumn")
             y = pick(params, "y_column", "yColumn")
             z = pick(params, "z_column", "zColumn", "values_column", "valuesColumn")
-            colorscale = pick(params, "colorscale", "color_scale", "colorScale", default="Viridis") or "Viridis"
+            colorscale = pick(params, "colorscale", "color_scale", "colorScale", default="Hot") or "Hot"
             aggfunc = pick(params, "aggfunc", "agg_func", "aggFunc", "aggregation", default="mean") or "mean"
             WORK = f"{STEM}_work"
             PIVOT = f"{STEM}_pivot"

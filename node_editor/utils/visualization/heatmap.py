@@ -42,7 +42,10 @@ VALID_THEMES = frozenset({
 VALID_AGG_FUNCS = frozenset({"mean", "sum", "count", "min", "max", "median"})
 
 DEFAULT_THEME = "plotly_dark"
-DEFAULT_COLORSCALE = "Viridis"
+# Matches the panel default in Visualization/utils/heatmapChartConfig.js and the
+# heatmap node schema in formData.js — this is the fallback for a payload that
+# omits colorscale, so it has to agree with what the panel would have sent.
+DEFAULT_COLORSCALE = "Hot"
 DEFAULT_AGG_FUNC = "mean"
 
 

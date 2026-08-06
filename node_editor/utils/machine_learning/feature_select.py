@@ -224,12 +224,22 @@ def _ml_config_from_form(
     explicit = _explicit_feature_columns(form_data)
 
     resolved_target = (target or "").strip()
+    # Candidates ignore the explicit list — they are every column the schema
+    # could use, which is what the panel counts against ("n_selected of
+    # n_candidates"). Narrowing them by the user's own pick would report
+    # "1 / 1" for a saved schema that selected one of four columns. Matches
+    # execute_feature_schema, which recomputes candidates the same way.
+    target_in_df = bool(resolved_target and resolved_target in df.columns)
     candidates = (
-        _schema_feature_columns(df, resolved_target, passthrough, ignored, explicit)
-        if resolved_target and resolved_target in df.columns
+        _schema_feature_columns(df, resolved_target, passthrough, ignored, None)
+        if target_in_df
         else []
     )
-    selected = list(explicit) if explicit else candidates
+    selected = (
+        _schema_feature_columns(df, resolved_target, passthrough, ignored, explicit)
+        if target_in_df
+        else list(explicit) if explicit else []
+    )
 
     return {
         "target_column": target,

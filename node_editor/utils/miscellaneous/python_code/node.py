@@ -22,6 +22,7 @@ from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
 )
+from node_editor.utils.parquet_io import get_parquet_collection
 
 DEFAULT_TIMEOUT = 60
 RUNNER_MODULE = 'node_editor.utils.miscellaneous.python_code.runner'
@@ -45,7 +46,7 @@ def _error_response(error_msg, stdout='', stderr='', execution_time_ms=0):
 def _load_input_dataframe(form_data):
     """
     Resolve input DataFrame from parent's parquet (like save_file / schema_editor),
-    then input_data.parquet_file_id, then html_table fallback.
+    then input_data.parquet_file_id.
     Returns (df, error_response) - if error_response is not None, df is None.
     """
     input_data = form_data.get('input_data') or {}
@@ -70,15 +71,6 @@ def _load_input_dataframe(form_data):
                 f'Parquet document with id {parquet_file_id} does not exist.'
             )
 
-    html_table = input_data.get('html_table', '')
-    if html_table:
-        try:
-            dfs = pd.read_html(io.StringIO(html_table))
-            if dfs:
-                return dfs[0], None
-        except Exception as e:
-            return None, _error_response(f'Failed to parse html_table: {e}')
-
     if not node_item.parent:
         return None, _error_response(
             'No input data. Connect this node to a data source (e.g. Read CSV, Read JSON) and run it first.'
@@ -94,7 +86,7 @@ def _persist_parquet(node_item, output_df):
     output_df.to_parquet(parquet_buffer, index=False, engine='pyarrow')
     parquet_buffer.seek(0)
 
-    collection, _ = Collection.objects.get_or_create(name='Parquet')
+    collection = get_parquet_collection()
     parquet_filename = f'{node_item.html_id}.parquet'
 
     existing_doc = Document.objects.filter(

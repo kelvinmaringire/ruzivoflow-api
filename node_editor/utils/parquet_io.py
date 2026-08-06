@@ -92,6 +92,26 @@ def sanitize_for_parquet(df):
     return df
 
 
+PARQUET_COLLECTION_NAME = "Parquet"
+
+
+def get_parquet_collection():
+    """The Wagtail collection every node's parquet artifact is filed under.
+
+    Collection is a treebeard MP_Node, so a missing one has to be added as a
+    child of the root — ``Collection.objects.get_or_create(name=...)`` builds a
+    row with no ``path``/``depth`` and the insert fails the not-null
+    constraint. Nothing seeds this collection in a migration, so on a fresh
+    install the first node to run is the one that has to create it.
+    """
+    from wagtail.models import Collection
+
+    existing = Collection.objects.filter(name=PARQUET_COLLECTION_NAME).first()
+    if existing is not None:
+        return existing
+    return Collection.get_first_root_node().add_child(name=PARQUET_COLLECTION_NAME)
+
+
 def dataframe_to_parquet_buffer(df):
     """Sanitize ``df`` and write it to a rewound in-memory parquet buffer."""
     safe_df = sanitize_for_parquet(df)

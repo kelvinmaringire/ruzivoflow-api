@@ -21,6 +21,7 @@ from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
 )
+from node_editor.utils.parquet_io import get_parquet_collection
 
 _TOP_N = 10
 _CARDINALITY_LOW = 10
@@ -741,7 +742,7 @@ def _copy_parent_parquet_response(node_item: NodeItem) -> dict:
     df.to_parquet(parquet_buffer, index=False, engine="pyarrow")
     parquet_buffer.seek(0)
 
-    collection, _ = Collection.objects.get_or_create(name="Parquet")
+    collection = get_parquet_collection()
     parquet_filename = f"{node_item.html_id}.parquet"
 
     existing_doc = Document.objects.filter(
