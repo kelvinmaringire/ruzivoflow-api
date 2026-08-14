@@ -104,10 +104,12 @@ class SectionField(Field):
     """Serializes a landing-page section: its heading, artwork, and repeated items.
 
     Subclasses list the item keys they carry; every section is capped at one
-    block, so the field represents the first one or None.
+    block, so the field represents the first one or None. `extra_keys` carries
+    the plain-text fields a single section adds on top of the shared heading.
     """
 
     item_keys = ()
+    extra_keys = ()
 
     def to_representation(self, value):
         request = self.context.get("request")
@@ -119,6 +121,7 @@ class SectionField(Field):
                 "title": block.get("title") or "",
                 "subtitle": block.get("subtitle") or "",
                 "image": image_payload(block.get("image"), request),
+                **{key: block.get(key) or "" for key in self.extra_keys},
                 "items": [
                     {key: entry.get(key) for key in self.item_keys}
                     for entry in (block.get("items") or [])
@@ -126,6 +129,11 @@ class SectionField(Field):
             }
 
         return None
+
+
+class PainPointsField(SectionField):
+    item_keys = ("icon", "title", "description")
+    extra_keys = ("note",)
 
 
 class AudiencesField(SectionField):

@@ -31,8 +31,8 @@ class PlanSeedTests(TestCase):
         self.assertEqual(page.pageTitle, "Pricing")
         self.assertGreaterEqual(len(page.plans), 3)
         self.assertGreaterEqual(len(page.faqs), 1)
-        self.assertEqual(page.faqsTitle, "Frequently asked questions")
-        self.assertEqual(page.bottomCtaTitle, "Ready to build a workflow?")
+        self.assertEqual(page.faqsTitle, "Questions businesses ask us")
+        self.assertEqual(page.bottomCtaTitle, "Automate your first report this week")
 
     def test_yearly_discount_percent_is_derived_from_highlighted_plan(self):
         page = PricingPage.objects.filter(slug="pricing").first()

@@ -18,6 +18,7 @@ from .streams import (
     HeroBlock,
     HowItWorksSectionBlock,
     LegalBlock,
+    PainPointsSectionBlock,
     PopularNodesSectionBlock,
     ShowcaseBlock,
     SocialLinkBlock,
@@ -30,6 +31,7 @@ from .serializers import (
     HeroBlockField,
     HowItWorksField,
     LegalBlockField,
+    PainPointsField,
     PopularNodesField,
     ShowcaseField,
 )
@@ -47,6 +49,15 @@ class HomePage(Page):
 
     legal = StreamField(
         [("legal", LegalBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
+
+    painPoints = StreamField(
+        [("section", PainPointsSectionBlock())],
         use_json_field=True,
         blank=True,
         null=True,
@@ -122,6 +133,9 @@ class HomePage(Page):
             FieldPanel("hero"),
         ], heading="Hero Options", classname="collapsed", icon="desktop"),
         MultiFieldPanel([
+            FieldPanel("painPoints"),
+        ], heading="Manual work today", classname="collapsed", icon="warning"),
+        MultiFieldPanel([
             FieldPanel("audiences"),
         ], heading="Audiences", classname="collapsed", icon="group"),
         MultiFieldPanel([
@@ -149,6 +163,7 @@ class HomePage(Page):
 
     api_fields = [
         APIField("hero", serializer=HeroBlockField()),
+        APIField("painPoints", serializer=PainPointsField()),
         APIField("audiences", serializer=AudiencesField()),
         APIField("capabilities", serializer=CapabilitiesField()),
         APIField("howItWorks", serializer=HowItWorksField()),

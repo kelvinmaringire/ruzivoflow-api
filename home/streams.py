@@ -35,7 +35,7 @@ class HeroBlock(blocks.StructBlock):
     heroTagline = blocks.CharBlock(max_length=100, required=True)
     heroSubtitle = blocks.RichTextBlock(required=True, features=FULL_RICH_TEXT_FEATURES)
     heroImage = ImageChooserBlock(required=True)
-    heroOutlineButtonTitle = blocks.CharBlock(max_length=100, required=True, default="Try Ruzivoflow")
+    heroOutlineButtonTitle = blocks.CharBlock(max_length=100, required=True, default="Start free")
     heroOutlineButtonHref = blocks.CharBlock(
         required=True,
         default="/auth/login",
@@ -47,7 +47,7 @@ class HeroBlock(blocks.StructBlock):
         help_text="Where signed-in visitors go instead, e.g. /dashboard/editor.",
     )
     heroOutlineButtonIcon = blocks.CharBlock(max_length=64, required=False, help_text=ICON_HELP_TEXT)
-    heroFlatButtonTitle = blocks.CharBlock(max_length=100, required=True, default="Read the Docs")
+    heroFlatButtonTitle = blocks.CharBlock(max_length=100, required=True, default="See how it works")
     heroFlatButtonHref = blocks.CharBlock(
         required=True,
         default="/documentation#getting-started/introduction",
@@ -102,6 +102,52 @@ class SectionBlock(blocks.StructBlock):
     image = ImageChooserBlock(required=False, help_text=SECTION_IMAGE_HELP_TEXT)
 
 
+class PainPointBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=True, help_text=ICON_HELP_TEXT)
+    title = blocks.CharBlock(max_length=100, required=True)
+    description = blocks.TextBlock(required=True)
+
+    class Meta:
+        icon = "warning"
+        label = "Manual task"
+
+
+class PainPointsSectionBlock(SectionBlock):
+    """The "does your business do this?" checklist.
+
+    Visitors recognise the manual work before they care what the product is, so
+    this section names the chores first and only then says what replaces them —
+    hence the closing `note` the other sections have no use for.
+    """
+
+    eyebrow = blocks.CharBlock(max_length=100, required=False, default="Sound familiar?")
+    title = blocks.CharBlock(
+        max_length=150,
+        required=True,
+        default="Does your business do this every week?",
+    )
+    subtitle = blocks.TextBlock(
+        required=False,
+        default=(
+            "If your team spends hours preparing the same numbers by hand, "
+            "that work can be automated."
+        ),
+    )
+    items = blocks.ListBlock(PainPointBlock())
+    note = blocks.TextBlock(
+        required=False,
+        default=(
+            "Ruzivoflow turns each of these into a process you build once and re-run "
+            "whenever you need it — using the files and systems you already work with."
+        ),
+        help_text="Closing line under the list. Leave empty to hide it.",
+    )
+
+    class Meta:
+        icon = "warning"
+        label = "Manual work today"
+
+
 class AudienceBlock(blocks.StructBlock):
     icon = blocks.CharBlock(max_length=64, required=True, help_text=ICON_HELP_TEXT)
     title = blocks.CharBlock(max_length=100, required=True)
@@ -114,12 +160,16 @@ class AudienceBlock(blocks.StructBlock):
 
 class AudienceSectionBlock(SectionBlock):
     eyebrow = blocks.CharBlock(max_length=100, required=False, default="Who it's for")
-    title = blocks.CharBlock(max_length=150, required=True, default="Who uses RuzivoFlow?")
+    title = blocks.CharBlock(
+        max_length=150,
+        required=True,
+        default="Built for businesses that have data, but no data team",
+    )
     subtitle = blocks.TextBlock(
         required=False,
         default=(
-            "From first-time analysts to seasoned engineers, "
-            "RuzivoFlow adapts to how you work."
+            "Ruzivoflow fits the people who already own the reports — and leaves "
+            "technical teams room to go further."
         ),
     )
     items = blocks.ListBlock(AudienceBlock())
@@ -140,11 +190,18 @@ class CapabilityBlock(blocks.StructBlock):
 
 
 class CapabilitiesSectionBlock(SectionBlock):
-    eyebrow = blocks.CharBlock(max_length=100, required=False, default="What you can do")
-    title = blocks.CharBlock(max_length=150, required=True, default="Key capabilities")
+    eyebrow = blocks.CharBlock(max_length=100, required=False, default="What you can automate")
+    title = blocks.CharBlock(
+        max_length=150,
+        required=True,
+        default="The work your team does by hand, done for you",
+    )
     subtitle = blocks.TextBlock(
         required=False,
-        default="Everything you need to move data from raw to ready, in one canvas.",
+        default=(
+            "From the file sitting on someone's desktop to the report in a "
+            "manager's inbox."
+        ),
     )
     items = blocks.ListBlock(CapabilityBlock())
 
@@ -164,11 +221,14 @@ class HowItWorksStepBlock(blocks.StructBlock):
 
 
 class HowItWorksSectionBlock(SectionBlock):
-    eyebrow = blocks.CharBlock(max_length=100, required=False, default="The workflow")
-    title = blocks.CharBlock(max_length=150, required=True, default="How it works")
+    eyebrow = blocks.CharBlock(max_length=100, required=False, default="How it works")
+    title = blocks.CharBlock(max_length=150, required=True, default="Build it once, then press run")
     subtitle = blocks.TextBlock(
         required=False,
-        default="Five steps take you from raw data to a finished result.",
+        default=(
+            "Five steps take you from the file on your desktop to a report in "
+            "someone's inbox."
+        ),
     )
     items = blocks.ListBlock(HowItWorksStepBlock())
 
@@ -188,11 +248,11 @@ class PopularNodeBlock(blocks.StructBlock):
 
 
 class PopularNodesSectionBlock(SectionBlock):
-    eyebrow = blocks.CharBlock(max_length=100, required=False, default="The node library")
-    title = blocks.CharBlock(max_length=150, required=True, default="Popular nodes")
+    eyebrow = blocks.CharBlock(max_length=100, required=False, default="The building blocks")
+    title = blocks.CharBlock(max_length=150, required=True, default="The steps you'll use most")
     subtitle = blocks.TextBlock(
         required=False,
-        default="A taste of the building blocks in the library — connect them to build anything.",
+        default="Each block does one job. Connect them, and the whole process runs itself.",
     )
     items = blocks.ListBlock(PopularNodeBlock())
 
@@ -202,7 +262,7 @@ class PopularNodesSectionBlock(SectionBlock):
 
 
 class ShowcaseBlock(blocks.StructBlock):
-    eyebrow = blocks.CharBlock(max_length=100, required=False, default="Node Editor")
+    eyebrow = blocks.CharBlock(max_length=100, required=False, default="The canvas")
     title = blocks.CharBlock(max_length=150, required=True)
     description = blocks.TextBlock(required=True)
     image = ImageChooserBlock(required=False, help_text=SECTION_IMAGE_HELP_TEXT)
@@ -238,13 +298,14 @@ class AiFeatureBlock(blocks.StructBlock):
 
 class AiSectionBlock(SectionBlock):
     eyebrow = blocks.CharBlock(max_length=100, required=False, default="AI assistant")
-    title = blocks.CharBlock(max_length=150, required=True, default="Describe it. Ruzivoflow builds it.")
+    title = blocks.CharBlock(max_length=150, required=True, default="Describe the job. Ruzivoflow builds it.")
     subtitle = blocks.TextBlock(
         required=False,
         default=(
-            "Attach your data, say what you want in plain language, and the assistant "
-            "plans the workflow and drops the nodes onto the canvas — then writes the "
-            "Python for you when a step needs custom logic."
+            "Attach the data you actually work with and say what you need in plain "
+            "English — \"combine these branch files, total sales by month, chart it and "
+            "email it to me\". The assistant lays the steps out on the canvas for you to "
+            "check and run."
         ),
     )
     items = blocks.ListBlock(AiFeatureBlock())

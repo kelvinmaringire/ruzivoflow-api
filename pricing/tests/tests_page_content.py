@@ -38,9 +38,9 @@ class PricingPageContentTests(TestCase):
         self.assertEqual(
             [(b["label"], b["href"], b["audience"], b["icon"]) for b in buttons],
             [
-                ("Dashboard", "/dashboard", "authenticated", "dashboard"),
-                ("Create account", "/auth/register", "anonymous", "rocket_launch"),
-                ("Read documentation", "/documentation", "all", "school"),
+                ("Open my dashboard", "/dashboard", "authenticated", "dashboard"),
+                ("Start free", "/auth/register", "anonymous", "rocket_launch"),
+                ("See how it works", "/documentation", "all", "school"),
             ],
         )
 

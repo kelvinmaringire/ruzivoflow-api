@@ -127,7 +127,7 @@ class PricingPage(Page):
     )
     billingNote = models.TextField(
         blank=True,
-        default="Demo pricing — structure ready for paid launch. Currently free to use.",
+        default="Indicative pricing while we grow — Ruzivoflow is free to use right now.",
     )
     monthlyPeriodLabel = models.CharField(
         max_length=64,
@@ -166,13 +166,17 @@ class PricingPage(Page):
         help_text="Material Symbols icon for features a plan leaves out.",
     )
 
-    faqsTitle = models.CharField(max_length=120, blank=True, default="Frequently asked questions")
-    bottomCtaTitle = models.CharField(max_length=120, blank=True, default="Ready to build a workflow?")
+    faqsTitle = models.CharField(max_length=120, blank=True, default="Questions businesses ask us")
+    bottomCtaTitle = models.CharField(
+        max_length=120,
+        blank=True,
+        default="Automate your first report this week",
+    )
     bottomCtaText = models.TextField(
         blank=True,
         default=(
-            "Open the node editor, connect Read → Transform → Chart → Export, "
-            "and ship results without writing boilerplate."
+            "Bring the spreadsheet your team rebuilds every week. Build the process "
+            "once, then let it run."
         ),
     )
 

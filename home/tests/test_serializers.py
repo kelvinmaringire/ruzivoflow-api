@@ -15,6 +15,7 @@ from home.serializers import (
     AiField,
     AudiencesField,
     HeroBlockField,
+    PainPointsField,
     PopularNodesField,
     ShowcaseField,
 )
@@ -63,6 +64,35 @@ class SectionSerializerTestCase(TestCase):
         # Children the editor never filled in fall back to the block defaults.
         self.assertEqual(data["eyebrow"], "Who it's for")
         self.assertEqual(data["items"], [])
+
+    def test_pain_points_section_carries_its_closing_note(self):
+        data = self._serialize(PainPointsField(), "painPoints", "section", {
+            "title": "Does your business do this every week?",
+            "note": "Ruzivoflow turns each of these into a process you build once.",
+            "items": [
+                {
+                    "icon": "content_copy",
+                    "title": "Copy data between spreadsheets",
+                    "description": "The same export, pasted into the same master file.",
+                },
+            ],
+        })
+
+        self.assertEqual(data["note"], "Ruzivoflow turns each of these into a process you build once.")
+        self.assertEqual(data["items"], [{
+            "icon": "content_copy",
+            "title": "Copy data between spreadsheets",
+            "description": "The same export, pasted into the same master file.",
+        }])
+
+    def test_pain_points_note_is_blank_when_the_editor_clears_it(self):
+        data = self._serialize(PainPointsField(), "painPoints", "section", {
+            "title": "Does your business do this every week?",
+            "note": "",
+            "items": [],
+        })
+
+        self.assertEqual(data["note"], "")
 
     def test_popular_nodes_items_carry_their_category(self):
         data = self._serialize(PopularNodesField(), "popularNodes", "section", {
