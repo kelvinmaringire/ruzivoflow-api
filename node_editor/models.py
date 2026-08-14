@@ -296,6 +296,10 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
             from node_editor.utils.machine_learning.clustering import init_clustering_from_parent
             target.response_data = init_clustering_from_parent(target)
             target.save(update_fields=["response_data"])
+        elif target.original_id in ("send_mail", "SendMail"):
+            from node_editor.utils.miscellaneous.send_mail import init_send_mail_from_parent
+            target.response_data = init_send_mail_from_parent(target)
+            target.save(update_fields=["response_data"])
         elif target.original_id in ("condition_router", "conditional", "if_else", "branch"):
             from node_editor.utils.miscellaneous.condition_router import init_condition_router_from_parent
             target.response_data = init_condition_router_from_parent(target)

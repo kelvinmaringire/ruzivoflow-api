@@ -202,13 +202,68 @@ def descendants_from(graph: Dict[str, Any], start_html_id: str) -> Set[str]:
     return seen
 
 
+def ancestors_of(graph: Dict[str, Any], start_html_id: str) -> Set[str]:
+    """All nodes that feed start_html_id, directly or transitively (inclusive)."""
+    incoming: Dict[str, List[str]] = defaultdict(list)
+    for edge in graph.get("edges", []):
+        source = edge.get("source")
+        target = edge.get("target")
+        if source and target:
+            incoming[target].append(source)
+
+    seen: Set[str] = set()
+    queue = deque([start_html_id])
+    while queue:
+        current = queue.popleft()
+        if current in seen:
+            continue
+        seen.add(current)
+        queue.extend(incoming.get(current, []))
+    return seen
+
+
 def execution_order(
     graph: Dict[str, Any],
     *,
     start_html_id: Optional[str] = None,
 ) -> List[str]:
     order = topological_order(graph)
+    order = _defer_trailing_nodes(graph, order)
     if not start_html_id:
         return order
     allowed = descendants_from(graph, start_html_id)
     return [nid for nid in order if nid in allowed]
+
+
+def _defer_trailing_nodes(graph: Dict[str, Any], order: List[str]) -> List[str]:
+    """
+    Move RUN_LAST_IDS nodes — and everything downstream of them — to the end,
+    keeping the topological order within the moved block.
+
+    A Report summarizes the whole run, so it has to observe every other node's
+    final response_data. A topological sort alone doesn't give that: charts
+    declare no outputs, so a Report and a chart hanging off the same table are
+    siblings that nothing orders against each other, and Kahn's algorithm
+    falls back to the order the edges happened to be created in. Wire the
+    report up first and it runs before the chart, embedding the chart's
+    PREVIOUS figure.
+
+    Descendants move with it because a Report is no longer a leaf: it emits
+    the generated document to a delivery node (Send Mail), which must still
+    run after the report that produces its attachment. Deferring the report
+    alone would leave that node stranded ahead of it.
+    """
+    from node_editor.run_workflow.constants import RUN_LAST_IDS
+
+    node_types = {n["id"]: n.get("type") for n in graph.get("nodes", [])}
+    roots = [nid for nid in order if node_types.get(nid) in RUN_LAST_IDS]
+    if not roots:
+        return order
+
+    deferred: Set[str] = set()
+    for root in roots:
+        deferred.update(descendants_from(graph, root))
+
+    kept = [nid for nid in order if nid not in deferred]
+    moved = [nid for nid in order if nid in deferred]
+    return kept + moved

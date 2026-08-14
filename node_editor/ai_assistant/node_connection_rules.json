@@ -53,6 +53,9 @@
 
     "Python Code": { "category": "misc", "inputs": ["table"], "outputs": ["table"] },
     "Rest API": { "category": "misc", "inputs": ["table"], "outputs": ["table"] },
+    "Write SQL": { "category": "misc", "inputs": ["table"], "outputs": ["table"] },
+    "Report": { "category": "misc", "inputs": ["table"], "outputs": ["document"] },
+    "Send Mail": { "category": "misc", "inputs": ["attachment"], "outputs": ["table"] },
 
     "Condition Router": {
       "category": "misc",
@@ -74,9 +77,11 @@
   },
 
   "dataTypes": {
-    "table": { "canConnectTo": ["table"] },
+    "table": { "canConnectTo": ["table", "attachment"] },
     "model": { "canConnectTo": ["model"] },
-    "metrics": { "canConnectTo": [] }
+    "metrics": { "canConnectTo": [] },
+    "document": { "canConnectTo": ["document", "attachment"] },
+    "attachment": { "canConnectTo": [] }
   },
 
   "rules": {

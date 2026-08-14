@@ -19,6 +19,13 @@ STARTER_DISABLED_NODE_HTML_IDS = [
     "fuzzy_join",
     "save_code",
     "scheduler",
+    # Send Mail is gated for a different reason than the rest of this list.
+    # Every send goes out through one shared Google account, which has a
+    # per-day recipient cap — so free-tier volume is not just a cost, it is a
+    # cap that one abusive workflow can exhaust for every paying customer, and
+    # a reputation the whole domain shares. Per-plan overrides live in Wagtail
+    # (Plan.disabled_node_html_ids); this constant is only the fallback.
+    "send_mail",
 ]
 
 
@@ -409,6 +416,7 @@ class UsageRecord(models.Model):
 
     class Kind(models.TextChoices):
         AI_ASSISTANT = "ai_assistant", "AI assistant"
+        REPORT = "report", "Report node"
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="usage_records")
     workflow = models.ForeignKey(

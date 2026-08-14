@@ -13,6 +13,7 @@ _HTML_ID_ALIASES = {
     "saveCode": "save_code",
     "REST_API": "rest_api",
     "Scheduler": "scheduler",
+    "SendMail": "send_mail",
 }
 
 

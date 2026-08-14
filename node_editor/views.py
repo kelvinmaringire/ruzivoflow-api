@@ -213,6 +213,30 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
     def get_queryset(self):
         return NodeItem.objects.filter(workflow__user=self.request.user)
 
+    @staticmethod
+    def _record_node_usage(user, instance, usage):
+        """Bill a node's LLM call. Never breaks the node over a metering failure."""
+        if not isinstance(usage, dict) or not usage.get("total_tokens"):
+            return
+        try:
+            from pricing.models import UsageRecord
+
+            UsageRecord.objects.create(
+                user=user,
+                workflow=instance.workflow,
+                kind=UsageRecord.Kind.REPORT
+                if instance.original_id == "report"
+                else UsageRecord.Kind.AI_ASSISTANT,
+                prompt_tokens=usage.get("prompt_tokens", 0),
+                completion_tokens=usage.get("completion_tokens", 0),
+                total_tokens=usage.get("total_tokens", 0),
+                model_name=usage.get("model_name", ""),
+            )
+        except Exception:
+            logger.exception(
+                "Failed to record node LLM usage node_item_id=%s", getattr(instance, "id", None)
+            )
+
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
         instance = self.get_object()
@@ -245,6 +269,13 @@ class NodeItemUpdateFormData(generics.RetrieveUpdateAPIView):
         except Exception:
             update_ctx.reader_failed()
             raise
+
+        # A node that called an LLM reports its token spend on `_usage`. Meter it
+        # against the same UsageRecord ledger the AI Assistant endpoint writes to,
+        # and strip it before the payload is stored — it is billing data, not part
+        # of the node's output.
+        if isinstance(reader_result, dict) and reader_result.get('_usage'):
+            self._record_node_usage(request.user, instance, reader_result.pop('_usage'))
 
         if isinstance(reader_result, dict) and reader_result.get('preserve_previous_output'):
             preserved = {
@@ -535,11 +566,18 @@ class ReadSqlListTables(APIView):
     POST /node_editor/node_item/<node_item_id>/read_sql/tables/
     Body: { db_type, host, port, database, username, password }
 
-    Lists tables (with columns/types where available) for the Read SQL node
-    panel's table picker — a lightweight probe against the connection
-    details currently in the panel, independent of the node's saved
-    formData/response_data and of running any query.
+    Lists tables (with columns/types where available) for the Read SQL and
+    Write SQL node panels' table pickers — a lightweight probe against the
+    connection details currently in the panel, independent of the node's saved
+    formData/response_data and of running any query or write. Both nodes share
+    the same connection fields and the same list, so they share this endpoint
+    (and its original read_sql URL) rather than duplicating it; the write side
+    picks an existing table to append to or replace.
     """
+
+    #: original_id values allowed to probe. Anything else has no table picker
+    #: and no business handing us database credentials.
+    SQL_NODE_IDS = frozenset({"read_sql", "write_sql"})
 
     permission_classes = [IsAuthenticated]
 
@@ -557,15 +595,17 @@ class ReadSqlListTables(APIView):
             return Response({"detail": "Node item not found."}, status=status.HTTP_404_NOT_FOUND)
         if node_item.workflow.user_id != request.user.id:
             return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
-        if node_item.original_id != "read_sql":
+        if node_item.original_id not in self.SQL_NODE_IDS:
             return Response(
-                {"detail": "Table listing is only available for Read SQL nodes."},
+                {"detail": "Table listing is only available for Read SQL and Write SQL nodes."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         from pricing.entitlements import assert_node_allowed
 
-        assert_node_allowed(request.user, "read_sql")
+        # Gate on the node actually being probed, not on read_sql — otherwise a
+        # plan that disables write_sql would still let its panel connect.
+        assert_node_allowed(request.user, node_item.original_id)
 
         try:
             payload = list_tables(request.data)
@@ -574,7 +614,9 @@ class ReadSqlListTables(APIView):
         except SQLAlchemyError as exc:
             return Response({"detail": f"Connection failed: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
         except Exception as exc:
-            logger.exception("Read SQL list_tables failed node_item_id=%s", pk)
+            logger.exception(
+                "SQL list_tables failed node_item_id=%s original_id=%s", pk, node_item.original_id
+            )
             return Response({"detail": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         return Response(payload, status=status.HTTP_200_OK)

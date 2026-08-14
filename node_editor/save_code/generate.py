@@ -22,13 +22,13 @@ _TYPING_NAMES = ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tup
 def requirements_for_types(node_types: Sequence[str]) -> List[str]:
     types = {normalize_type(t) for t in node_types}
     req = {"pandas>=2.0.0", "numpy>=1.24.0"}
-    if {"read_excel", "save_file"} & types:
+    if {"read_excel", "save_file", "send_mail"} & types:
         req.add("openpyxl>=3.1.0")
     if {"read_csv", "save_file", "python_code"} & types:
         req.add("pyarrow>=12.0.0")
     if {"rest_api", "get_api"} & types:
         req.add("requests>=2.31.0")
-    if "read_sql" in types:
+    if {"read_sql", "write_sql"} & types:
         req.add("sqlalchemy>=2.0.0")
         req.add("psycopg2-binary>=2.9.0")
         req.add("pymysql>=1.1.0")
@@ -43,6 +43,12 @@ def requirements_for_types(node_types: Sequence[str]) -> List[str]:
         req.add("lightgbm>=4.0.0")
     if "fuzzy_join" in types:
         req.add("rapidfuzz>=3.0.0")
+    if "report" in types:
+        # The emitted report step writes the document itself; which library it
+        # needs depends on the format that node was configured with, and the
+        # type list alone doesn't carry that — so both are listed.
+        req.add("reportlab>=4.0.0")
+        req.add("python-docx>=1.1.0")
     if "aggregation" in types:
         req.add("numexpr>=2.8.0")
     return sorted(req)
@@ -161,10 +167,18 @@ def _import_specs(
     i = first_type("rest_api", "get_api")
     if i is not None:
         specs.append((i, "import requests"))
-    i = first_type("read_sql")
+    i = first_type("read_sql", "write_sql")
     if i is not None:
         specs.append((i, "from sqlalchemy import create_engine"))
         specs.append((i, "from sqlalchemy.engine import URL"))
+    i = first_type("send_mail")
+    if i is not None:
+        # smtplib/EmailMessage are the export's stand-in for the node's Gmail
+        # API transport (see the send_mail emitter); os is for the SMTP
+        # credentials, which are read from the environment rather than emitted.
+        specs.append((i, "import os"))
+        specs.append((i, "import smtplib"))
+        specs.append((i, "from email.message import EmailMessage"))
     for pattern, line in ((r"\bre\.", "import re"), (r"\bast\.", "import ast")):
         i = first_ref(pattern)
         if i is not None:

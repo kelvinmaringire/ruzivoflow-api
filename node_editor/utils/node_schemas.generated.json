@@ -2396,6 +2396,317 @@
       }
     },
     {
+      "id": "write_sql",
+      "name": "Write SQL",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "db_type": {
+            "type": "string",
+            "enum": [
+              "postgresql",
+              "mysql"
+            ],
+            "default": "postgresql",
+            "description": "The database dialect to connect with."
+          },
+          "host": {
+            "type": "string",
+            "description": "Server address — a bare hostname/IP (localhost, 192.168.1.100), a \"host:port\" pair, or a full URL (e.g. https://ruzivoflow.com/). A port embedded here takes priority over the separate port field. Same parsing as read_sql."
+          },
+          "port": {
+            "type": "integer",
+            "default": null,
+            "description": "Falls back to the dialect default (5432 for PostgreSQL, 3306 for MySQL) when omitted; auto-filled with that default in the UI when db_type changes."
+          },
+          "database": {
+            "type": "string",
+            "description": "Database/schema name."
+          },
+          "username": {
+            "type": "string",
+            "description": "Database user. Needs INSERT (and CREATE, for a table that does not exist yet, or DROP for if_exists=\"replace\") — unlike read_sql, a read-only user is not enough."
+          },
+          "password": {
+            "type": "string",
+            "default": "",
+            "description": "Database user's password, stored as plain text on the node (same as this app's other credential fields)."
+          },
+          "table": {
+            "type": "string",
+            "default": "",
+            "description": "Destination table the upstream rows are written to. Created automatically if it does not exist."
+          },
+          "if_exists": {
+            "type": "string",
+            "enum": [
+              "append",
+              "replace",
+              "fail"
+            ],
+            "default": "append",
+            "description": "What to do when the destination table already exists: append adds the rows, replace DROPS the table and recreates it from the upstream columns (destructive — existing rows are lost), fail aborts with an inline error and writes nothing."
+          },
+          "chunksize": {
+            "type": "integer",
+            "default": null,
+            "description": "Rows per INSERT batch. Leave unset to send them in one batch; set it for a large table to bound memory and statement size."
+          },
+          "return_full_table": {
+            "type": "boolean",
+            "default": true,
+            "description": "After writing, re-read the whole destination table and pass THAT downstream (so a downstream node sees the table as it now stands, history included). Set false to pass only the rows just written — cheaper against a very large table."
+          },
+          "execute_write": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually write to the database. Off by default because every panel save runs this node, and an append that fired on each save would duplicate rows — the panel's Write button and a workflow run set it. A node created any other way (e.g. by the AI assistant) must set this to true or it never writes anything."
+          }
+        },
+        "required": [
+          "db_type",
+          "host",
+          "database",
+          "username",
+          "table"
+        ]
+      }
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "document"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "docx"
+            ],
+            "default": "pdf",
+            "description": "PDF for a finished, fixed-layout document; DOCX when the reader needs to edit it (real Word headings, styled tables, reflowing text)."
+          },
+          "title": {
+            "type": "string",
+            "default": "",
+            "description": "Cover title. Defaults to \"<workflow name> Report\"."
+          },
+          "subtitle": {
+            "type": "string",
+            "default": "",
+            "description": "Optional line under the cover title, e.g. the reporting period."
+          },
+          "author": {
+            "type": "string",
+            "default": "",
+            "description": "Shown on the cover and written into the document properties."
+          },
+          "file_name": {
+            "type": "string",
+            "default": "",
+            "description": "Saved filename stem (no extension). Defaults to the title, then the node id."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "workflow",
+              "upstream"
+            ],
+            "default": "workflow",
+            "description": "workflow covers every node on the canvas. upstream narrows to this node's ancestry plus the charts branching off it — use it when one canvas holds two independent pipelines with a Report each."
+          },
+          "sections": {
+            "type": "object",
+            "properties": {
+              "cover": {
+                "type": "boolean",
+                "default": true
+              },
+              "executive_summary": {
+                "type": "boolean",
+                "default": true
+              },
+              "introduction": {
+                "type": "boolean",
+                "default": true
+              },
+              "data_sources": {
+                "type": "boolean",
+                "default": true
+              },
+              "methodology": {
+                "type": "boolean",
+                "default": true
+              },
+              "charts": {
+                "type": "boolean",
+                "default": true
+              },
+              "tables": {
+                "type": "boolean",
+                "default": true
+              },
+              "metrics": {
+                "type": "boolean",
+                "default": true
+              },
+              "findings": {
+                "type": "boolean",
+                "default": true
+              },
+              "conclusion": {
+                "type": "boolean",
+                "default": true
+              },
+              "appendix": {
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "default": {
+              "cover": true,
+              "executive_summary": true,
+              "introduction": true,
+              "data_sources": true,
+              "methodology": true,
+              "charts": true,
+              "tables": true,
+              "metrics": true,
+              "findings": true,
+              "conclusion": true,
+              "appendix": true
+            },
+            "description": "Which sections the document contains. Every section is on unless turned off."
+          },
+          "chart_theme": {
+            "type": "string",
+            "enum": [
+              "print",
+              "canvas"
+            ],
+            "default": "print",
+            "description": "How the charts are styled in the document. Either way they are rendered by Plotly from the chart node's own saved figure, and keep their own series colours. print re-themes the surrounding chrome (white background, dark text and axes) so it reads on paper; canvas keeps the editor's dark styling verbatim."
+          },
+          "table_max_rows": {
+            "type": "integer",
+            "default": 15,
+            "description": "Rows shown per result table (1-100). Tables are previews; the full data stays in the pipeline."
+          },
+          "include_all_tables": {
+            "type": "boolean",
+            "default": false,
+            "description": "Off: print only result tables — the ones no other data node consumes — so the answer is not buried under its own working. On: print every intermediate table too."
+          },
+          "use_ai": {
+            "type": "boolean",
+            "default": true,
+            "description": "Have Gemini write the executive summary, findings and conclusion from the report's own numbers. When off (or when the model is unavailable) those sections are written deterministically from the same facts, so the report is never blocked on it."
+          },
+          "ai_instructions": {
+            "type": "string",
+            "default": "",
+            "description": "Optional steer for the narrative, e.g. \"focus on regional performance and call out anything that dropped quarter on quarter\"."
+          },
+          "execute_report": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually render the document. Off by default because every panel save runs this node, and re-rendering (and re-billing the Gemini call) on each save would be slow and expensive — the panel's Generate button and a workflow run set it. A node created any other way (e.g. by the AI assistant) must set this to true or it never produces a file."
+          }
+        },
+        "required": [
+          "format",
+          "execute_report"
+        ]
+      }
+    },
+    {
+      "id": "send_mail",
+      "name": "Send Mail",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "attachment"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Recipient address(es), comma separated."
+          },
+          "cc": {
+            "type": "string",
+            "default": "",
+            "description": "Copied recipients, comma separated."
+          },
+          "bcc": {
+            "type": "string",
+            "default": "",
+            "description": "Blind-copied recipients, comma separated."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line."
+          },
+          "body": {
+            "type": "string",
+            "default": "",
+            "description": "The message. Sent as plain text with an HTML alternative; the Ruzivoflow contact signature is appended automatically, so do not write one."
+          },
+          "attach_output": {
+            "type": "boolean",
+            "default": true,
+            "description": "Attach the upstream output. Turn off to send a plain notification message (\"the pipeline finished\") with no file."
+          },
+          "attachment_format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "json",
+              "excel"
+            ],
+            "default": "csv",
+            "description": "How a table upstream is serialized. Ignored when the upstream is a Report — that file is attached as the PDF or Word document it already is."
+          },
+          "attachment_name": {
+            "type": "string",
+            "default": "",
+            "description": "Attachment filename stem (no extension). Defaults to the node id. Ignored for a Report attachment, which keeps its own file name."
+          },
+          "execute_send": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually send. Off by default because every panel save runs this node, and a delivered email cannot be recalled — the panel's Send button and a workflow run set it. A node created any other way (e.g. by the AI assistant) must set this to true or nothing is ever sent."
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "execute_send"
+        ]
+      }
+    },
+    {
       "id": "condition_router",
       "name": "Condition Router",
       "version": 1,

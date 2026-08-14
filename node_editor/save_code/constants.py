@@ -35,6 +35,7 @@ TYPE_ALIASES = {
     "join_merge": "merge",
     "REST_API": "rest_api",
     "saveCode": "save_code",
+    "SendMail": "send_mail",
     "conditional": "condition_router",
     "if_else": "condition_router",
     "branch": "condition_router",

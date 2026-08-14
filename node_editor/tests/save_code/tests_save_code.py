@@ -13,6 +13,7 @@ from node_editor.save_code.generate import (
 
 ALL_TYPES = [
     "read_csv", "read_json", "read_excel", "save_file", "python_code", "get_api",
+    "read_sql", "write_sql", "report", "send_mail",
     "filter", "cleaning", "aggregation", "bar_chart", "line_chart", "scatter_plot",
     "pie_chart", "heatmap", "time_series", "box_plot", "treemap", "flatten", "inspect",
     "schema_editor", "merge", "fuzzy_join", "rest_api", "save_code", "condition_router",
@@ -2554,6 +2555,199 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("lightgbm", joined)
         self.assertIn("rapidfuzz", joined)
         self.assertEqual(normalize_type("if_else"), "condition_router")
+
+    def test_write_sql_export_writes_then_rereads_the_table(self):
+        ir = {
+            "workflow_id": 7,
+            "workflow_name": "load warehouse",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "read_csv1", "type": "read_csv", "name": "Orders",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "write_sql1", "type": "write_sql", "name": "Load",
+                        "node_id": 2, "node_type": "sourceTargetAnchor",
+                        "position": {"x": 200, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "read_csv1", "target": "write_sql1"}],
+            },
+            "order": ["read_csv1", "write_sql1"],
+            "parameters": {
+                "read_csv1": {"filepath": "orders.csv"},
+                "write_sql1": {
+                    "db_type": "postgresql",
+                    "host": "db.example.com:6543",
+                    "database": "warehouse",
+                    "username": "loader",
+                    "password": "${ENV:password}",
+                    "table": "orders_daily",
+                    "if_exists": "append",
+                },
+            },
+            "incoming": {"write_sql1": ["read_csv1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("from sqlalchemy import create_engine", code)
+        self.assertIn("from sqlalchemy.engine import URL", code)
+        # A port embedded in the Host field wins over the (absent) port field,
+        # same as _build_engine does at run time.
+        self.assertIn('load_host = "db.example.com"', code)
+        self.assertIn("load_port = 6543", code)
+        self.assertIn('load_table = "orders_daily"', code)
+        # The upstream frame is what gets written, and the destination table
+        # (not those rows) is what the next step would consume.
+        self.assertIn("orders_df.to_sql(", code)
+        self.assertIn('if_exists="append"', code)
+        self.assertIn("load_df = pd.read_sql_table(load_table, con=load_engine)", code)
+
+        reqs = requirements_for_types(["write_sql"])
+        joined = "\n".join(reqs)
+        self.assertIn("sqlalchemy", joined)
+        self.assertIn("psycopg2-binary", joined)
+
+    def test_write_sql_export_flags_the_destructive_replace_mode(self):
+        node = {"id": "write_sql1", "type": "write_sql", "name": "Load"}
+        params = {"table": "orders", "if_exists": "replace", "host": "localhost"}
+        lines = emit_step(node, params=params, incoming=["u"], in_var="orders_df", out_var="load_df")
+        joined = "\n".join(lines)
+
+        self.assertIn("DROPS", joined)
+        self.assertIn('if_exists="replace"', joined)
+
+    def test_write_sql_export_honors_return_full_table_off(self):
+        node = {"id": "write_sql1", "type": "write_sql", "name": "Load"}
+        params = {"table": "orders", "return_full_table": False}
+        lines = emit_step(node, params=params, incoming=["u"], in_var="orders_df", out_var="load_df")
+        joined = "\n".join(lines)
+
+        self.assertIn("orders_df.to_sql(", joined)
+        self.assertNotIn("read_sql_table", joined)
+        self.assertIn("load_df = orders_df", joined)
+
+    def test_report_export_writes_a_real_document(self):
+        node = {"id": "report1", "type": "report", "name": "Q1 Report"}
+        params = {"format": "pdf", "title": "Q1 Report", "author": "Analytics", "file_name": "q1"}
+        joined = "\n".join(
+            emit_step(node, params=params, incoming=["u"], in_var="orders_df", out_var="q1_report_df")
+        )
+
+        self.assertIn("from reportlab.lib.pagesizes import A4", joined)
+        self.assertIn('q1_report_path = "q1.pdf"', joined)
+        self.assertIn("SimpleDocTemplate(q1_report_path", joined)
+        # The canvas report embeds chart figures and an LLM narrative, neither
+        # of which exists outside the app — the export must say so rather than
+        # look like it reproduced the whole thing.
+        self.assertIn("#", joined)
+        self.assertIn("orders_df", joined)
+
+    def test_report_export_switches_library_with_the_format(self):
+        node = {"id": "report1", "type": "report", "name": "Q1 Report"}
+        joined = "\n".join(
+            emit_step(
+                node,
+                params={"format": "docx", "file_name": "q1"},
+                incoming=["u"],
+                in_var="orders_df",
+                out_var="q1_report_df",
+            )
+        )
+        self.assertIn("from docx import Document as _DocxDocument", joined)
+        self.assertIn('q1_report_path = "q1.docx"', joined)
+        self.assertNotIn("reportlab", joined)
+
+    def test_report_requirements_cover_both_writers(self):
+        joined = "\n".join(requirements_for_types(["report"]))
+        self.assertIn("reportlab", joined)
+        self.assertIn("python-docx", joined)
+
+    def test_send_mail_export_sends_over_smtp_with_the_table_attached(self):
+        """
+        The live node sends through the Gmail API on a refresh token that
+        belongs to the Ruzivoflow deployment, not to whoever downloads this
+        script — so the export emits the standard-library equivalent, with
+        credentials read from the environment rather than baked in.
+        """
+        node = {"id": "mail1", "type": "send_mail", "name": "Email Client"}
+        params = {
+            "to": "client@example.com, ops@example.com",
+            "cc": "manager@example.com",
+            "subject": "Q1 numbers",
+            "body": "Here you go.",
+            "attach_output": True,
+            "attachment_format": "excel",
+            "attachment_name": "q1 signups",
+        }
+        joined = "\n".join(
+            emit_step(node, params=params, incoming=["agg1"], in_var="agg_df", out_var="mail_df")
+        )
+
+        self.assertIn("mail_to = ['client@example.com', 'ops@example.com']", joined)
+        self.assertIn("mail_cc = ['manager@example.com']", joined)
+        self.assertIn('mail_subject = "Q1 numbers"', joined)
+        self.assertIn('mail_attachment_path = "q1_signups.xlsx"', joined)
+        self.assertIn("mail_df.to_excel(mail_attachment_path, index=False)", joined)
+        self.assertIn("smtplib.SMTP(", joined)
+        self.assertIn("mail_smtp.send_message(mail_message)", joined)
+        # No secret is emitted — the credentials are environment lookups.
+        self.assertIn("os.environ['SMTP_PASSWORD']", joined)
+        # The table still flows on: the send does not truncate the pipeline.
+        self.assertIn("mail_df = agg_df", joined)
+
+    def test_send_mail_export_omits_the_attachment_when_it_is_turned_off(self):
+        node = {"id": "mail1", "type": "send_mail", "name": "Notify"}
+        joined = "\n".join(
+            emit_step(
+                node,
+                params={"to": "ops@example.com", "subject": "Run finished", "attach_output": False},
+                incoming=["agg1"],
+                in_var="agg_df",
+                out_var="notify_df",
+            )
+        )
+
+        self.assertNotIn("add_attachment", joined)
+        self.assertNotIn("attachment_path", joined)
+        self.assertIn("smtplib.SMTP(", joined)
+
+    def test_send_mail_export_defaults_to_the_no_reply_from_address(self):
+        node = {"id": "mail1", "type": "send_mail", "name": "Notify"}
+        joined = "\n".join(
+            emit_step(
+                node,
+                params={"to": "ops@example.com", "subject": "Hi"},
+                incoming=["a"],
+                in_var="a_df",
+                out_var="notify_df",
+            )
+        )
+        self.assertIn("noreply@ruzivoflow.com", joined)
+        self.assertIn("notify_message['Reply-To'] = notify_from", joined)
+
+    def test_send_mail_export_is_valid_python(self):
+        """The emitted lines have to parse — they are handed to the user as a script."""
+        import ast
+
+        lines = emit_step(
+            {"id": "mail1", "type": "send_mail", "name": "Mail"},
+            params={
+                "to": "a@b.com", "subject": "Hi", "body": "Line one\nLine two",
+                "attach_output": True, "attachment_format": "csv",
+            },
+            incoming=["agg1"], in_var="agg_df", out_var="mail_df",
+        )
+        preamble = (
+            "import os\nimport smtplib\nfrom email.message import EmailMessage\n"
+            "import pandas as pd\nagg_df = pd.DataFrame()\n"
+        )
+        ast.parse(preamble + "\n".join(lines))
+
+    def test_send_mail_requirements_cover_the_excel_writer(self):
+        self.assertIn("openpyxl", "\n".join(requirements_for_types(["send_mail"])))
 
     def test_pick_and_truthy(self):
         self.assertEqual(pick({"a": 1}, "missing", "a"), 1)

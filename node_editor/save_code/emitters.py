@@ -49,6 +49,39 @@ def _filepath(params: dict, *, default: str = "data.json") -> str:
     return str(path or default)
 
 
+def _mail_recipients(raw: Any) -> List[str]:
+    """send_mail's To/Cc as a plain list, via the node's own parser."""
+    from node_editor.utils.mail.gmail import parse_recipients
+
+    return parse_recipients(raw)
+
+
+def _mail_from_default() -> str:
+    from node_editor.utils.mail.gmail import DEFAULT_FROM_ADDRESS
+
+    return DEFAULT_FROM_ADDRESS
+
+
+def _normalize_mail_attachment_format(raw: Any) -> str:
+    from node_editor.utils.miscellaneous.send_mail import normalize_attachment_format
+
+    return normalize_attachment_format(raw)
+
+
+def _mail_attachment_lines(fmt: str, stem: str, prefix: str, out_var: str) -> Tuple[str, str, str]:
+    """(filename, mime_type, the pandas line that writes it) for a send_mail export."""
+    from node_editor.utils.miscellaneous.send_mail import TABLE_EXTENSIONS, TABLE_MIME_TYPES
+
+    filename = f"{stem}{TABLE_EXTENSIONS[fmt]}"
+    if fmt == "excel":
+        write = f"{out_var}.to_excel({prefix}_attachment_path, index=False)"
+    elif fmt == "json":
+        write = f"{out_var}.to_json({prefix}_attachment_path, orient='records')"
+    else:
+        write = f"{out_var}.to_csv({prefix}_attachment_path, index=False)"
+    return filename, TABLE_MIME_TYPES[fmt], write
+
+
 def _pairs_to_dict(pairs: Any) -> Dict[str, str]:
     result: Dict[str, str] = {}
     if not isinstance(pairs, list):
@@ -663,6 +696,66 @@ def emit_step(
             lines.append(f"{OUT} = pd.read_sql({_py(query)}, con={STEM}_engine)")
         else:
             lines.append(f"{OUT} = pd.read_sql_table({_py(table or 'table_name')}, con={STEM}_engine)")
+    elif ntype == "write_sql":
+        # Same connection block as read_sql above (identical fields, same
+        # _parse_host handling), then to_sql instead of read_sql. The
+        # re-read afterwards is the node's actual output contract, not a
+        # convenience: downstream steps consume the destination table as it
+        # stands after the write, not just the rows this step sent.
+        db_type = pick(params, "db_type", default="postgresql")
+        drivername = {"postgresql": "postgresql+psycopg2", "mysql": "mysql+pymysql"}.get(
+            db_type, "postgresql+psycopg2"
+        )
+        default_port = {"postgresql": 5432, "mysql": 3306}.get(db_type, 5432)
+        raw_host = pick(params, "host", default="localhost")
+        host, embedded_port = _parse_host(raw_host)
+        host = host or "localhost"
+        port = embedded_port or pick(params, "port", default=default_port)
+        database = pick(params, "database", default="")
+        username = pick(params, "username", default="")
+        password = pick(params, "password", default="")
+        table = str(pick(params, "table", "target_table", default="") or "table_name")
+        if_exists = str(pick(params, "if_exists", default="append") or "append").lower()
+        if if_exists not in {"append", "replace", "fail"}:
+            if_exists = "append"
+        chunksize = pick(params, "chunksize", default=None) or None
+        lines += [
+            f"{STEM}_host = {_py(host)}",
+            f"{STEM}_port = {_py(port)}",
+            f"{STEM}_database = {_py(database)}",
+            f"{STEM}_username = {_py(username)}",
+            f"{STEM}_password = {_py(password)}  # fill in your password",
+            f"{STEM}_table = {_py(table)}",
+            f"{STEM}_engine = create_engine(",
+            "    URL.create(",
+            f"        drivername={_py(drivername)},",
+            f"        username={STEM}_username,",
+            f"        password={STEM}_password,",
+            f"        host={STEM}_host,",
+            f"        port={STEM}_port,",
+            f"        database={STEM}_database,",
+            "    )",
+            ")",
+        ]
+        if if_exists == "replace":
+            lines.append(
+                f"# if_exists={_py(if_exists)} DROPS {STEM}_table and recreates it — "
+                "every row already in it is lost."
+            )
+        lines += [
+            f"{IN}.to_sql(",
+            f"    {STEM}_table,",
+            f"    con={STEM}_engine,",
+            f"    if_exists={_py(if_exists)},",
+            "    index=False,",
+            f"    chunksize={_py(chunksize)},",
+            ")",
+            f"print('write_sql wrote', len({IN}), 'row(s) to', {STEM}_table)",
+        ]
+        if truthy(pick(params, "return_full_table", default=True)):
+            lines.append(f"{OUT} = pd.read_sql_table({STEM}_table, con={STEM}_engine)")
+        else:
+            lines.append(f"{OUT} = {IN}  # return_full_table is off — pass the written rows through")
     elif ntype == "get_api":
         # get_api is GET-only (see get_api._build_get_request_kwargs) — replay
         # the live request instead of dumping the last cached response, so
@@ -827,6 +920,138 @@ def emit_step(
                 lines.append(f"{OUT}.to_json({_py(stem + '.json')}, orient='records')")
             else:
                 lines.append(f"{OUT}.to_csv({_py(stem + '.csv')}, index=False)")
+    elif ntype == "report":
+        # The live node reports on the whole canvas — every node's saved stats,
+        # tables and Plotly figures. A flat script has none of that: there is no
+        # canvas, no response_data, and the charts were rendered by chart nodes
+        # that this export turns into pass-through steps. What IS reproducible
+        # is the report's subject (the incoming frame) and its configuration, so
+        # the export writes a real, self-contained document of that table rather
+        # than pretending to rebuild the full workflow report.
+        fmt = str(pick(params, "format", default="pdf") or "pdf").lower()
+        if fmt not in {"pdf", "docx"}:
+            fmt = "pdf"
+        title = pick(params, "title", default="") or "Workflow Report"
+        author = pick(params, "author", default="") or ""
+        stem = str(pick(params, "file_name", default="") or "report")
+        for ext in (".pdf", ".docx"):
+            if stem.lower().endswith(ext):
+                stem = stem[: -len(ext)]
+                break
+        lines += [
+            f"{OUT} = {IN}",
+            f"{STEM}_title = {_py(str(title))}",
+            f"{STEM}_author = {_py(str(author))}",
+            f"{STEM}_path = {_py(f'{stem}.{fmt}')}",
+            "# The canvas report also embeds each chart node's figure and an",
+            "# LLM-written summary; neither exists outside the app, so this",
+            "# export documents the incoming table instead.",
+        ]
+        if fmt == "docx":
+            lines += [
+                "from docx import Document as _DocxDocument",
+                f"{STEM}_doc = _DocxDocument()",
+                f"{STEM}_doc.add_heading({STEM}_title, 0)",
+                f"if {STEM}_author:",
+                f"    {STEM}_doc.add_paragraph(f'Prepared by: {{{STEM}_author}}')",
+                f"{STEM}_doc.add_paragraph(",
+                f"    f'{{len({OUT}):,}} rows x {{len({OUT}.columns)}} columns: '",
+                f"    + ', '.join(str(c) for c in {OUT}.columns)",
+                ")",
+                f"{STEM}_table = {STEM}_doc.add_table(rows=1, cols=len({OUT}.columns))",
+                f"{STEM}_table.style = 'Light Grid Accent 1'",
+                f"for {STEM}_i, {STEM}_col in enumerate({OUT}.columns):",
+                f"    {STEM}_table.rows[0].cells[{STEM}_i].text = str({STEM}_col)",
+                f"for _, {STEM}_row in {OUT}.head(15).iterrows():",
+                f"    {STEM}_cells = {STEM}_table.add_row().cells",
+                f"    for {STEM}_i, {STEM}_col in enumerate({OUT}.columns):",
+                f"        {STEM}_cells[{STEM}_i].text = str({STEM}_row[{STEM}_col])",
+                f"{STEM}_doc.save({STEM}_path)",
+            ]
+        else:
+            lines += [
+                "from reportlab.lib.pagesizes import A4",
+                "from reportlab.lib.styles import getSampleStyleSheet",
+                "from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table",
+                f"{STEM}_styles = getSampleStyleSheet()",
+                f"{STEM}_story = [Paragraph({STEM}_title, {STEM}_styles['Title'])]",
+                f"if {STEM}_author:",
+                f"    {STEM}_story.append(Paragraph(f'Prepared by: {{{STEM}_author}}', {STEM}_styles['Normal']))",
+                f"{STEM}_story.append(Spacer(1, 18))",
+                f"{STEM}_story.append(Paragraph(",
+                f"    f'{{len({OUT}):,}} rows x {{len({OUT}.columns)}} columns',",
+                f"    {STEM}_styles['Normal'],",
+                "))",
+                f"{STEM}_story.append(Spacer(1, 12))",
+                f"{STEM}_story.append(Table(",
+                f"    [[str(c) for c in {OUT}.columns]]",
+                f"    + {OUT}.head(15).astype(str).values.tolist()",
+                "))",
+                f"SimpleDocTemplate({STEM}_path, pagesize=A4).build({STEM}_story)",
+            ]
+        lines.append(f"print('report written to', {STEM}_path)")
+    elif ntype == "send_mail":
+        # The live node sends through the Gmail API on a refresh token that
+        # belongs to the Ruzivoflow deployment — it is not the script author's
+        # to use, and ir.py redacts it out of the export anyway. So this emits
+        # the equivalent every Python install can actually run: smtplib with
+        # the standard library's EmailMessage, reading credentials from the
+        # environment so nothing secret is baked into the file.
+        to = _mail_recipients(pick(params, "to", default=""))
+        cc = _mail_recipients(pick(params, "cc", default=""))
+        subject = str(pick(params, "subject", default="") or "Ruzivoflow export")
+        body = str(pick(params, "body", default="") or "")
+        attach = truthy(pick(params, "attach_output", default=True))
+
+        lines.append(f"{OUT} = {IN}")
+        lines += [
+            f"{STEM}_to = {_py(to)}",
+            f"{STEM}_cc = {_py(cc)}",
+            f"{STEM}_subject = {_py(subject)}",
+            f"{STEM}_body = {_py(body)}",
+            f"{STEM}_from = os.environ.get('MAIL_FROM_ADDRESS', {_py(_mail_from_default())})",
+            f"{STEM}_message = EmailMessage()",
+            f"{STEM}_message['From'] = {STEM}_from",
+            f"{STEM}_message['To'] = ', '.join({STEM}_to)",
+            f"if {STEM}_cc:",
+            f"    {STEM}_message['Cc'] = ', '.join({STEM}_cc)",
+            f"{STEM}_message['Subject'] = {STEM}_subject",
+            f"{STEM}_message['Reply-To'] = {STEM}_from",
+            f"{STEM}_message.set_content({STEM}_body)",
+        ]
+
+        if attach:
+            fmt = "csv"
+            try:
+                fmt = _normalize_mail_attachment_format(pick(params, "attachment_format", default="csv"))
+            except ValueError:
+                pass
+            stem = _slugify_identifier(str(pick(params, "attachment_name", default="") or "attachment"))
+            filename, mime_type, write_line = _mail_attachment_lines(fmt, stem, STEM, OUT)
+            lines += [
+                f"{STEM}_attachment_path = {_py(filename)}",
+                write_line,
+                f"with open({STEM}_attachment_path, 'rb') as {STEM}_fh:",
+                f"    {STEM}_message.add_attachment(",
+                f"        {STEM}_fh.read(),",
+                f"        maintype={_py(mime_type.split('/')[0])},",
+                f"        subtype={_py(mime_type.split('/')[1])},",
+                f"        filename={STEM}_attachment_path,",
+                "    )",
+            ]
+
+        lines += [
+            "# SMTP_HOST/SMTP_PORT/SMTP_USER/SMTP_PASSWORD come from the",
+            "# environment - an app password, not your account password.",
+            f"with smtplib.SMTP(",
+            "    os.environ.get('SMTP_HOST', 'smtp.gmail.com'),",
+            "    int(os.environ.get('SMTP_PORT', '587')),",
+            f") as {STEM}_smtp:",
+            f"    {STEM}_smtp.starttls()",
+            f"    {STEM}_smtp.login(os.environ['SMTP_USER'], os.environ['SMTP_PASSWORD'])",
+            f"    {STEM}_smtp.send_message({STEM}_message)",
+            f"print('send_mail sent to', ', '.join({STEM}_to))",
+        ]
     elif ntype == "python_code":
         # input_df / output_df are fixed names from the node's own contract
         # (user-written code and AI-generated snippets reference them
@@ -1338,10 +1563,10 @@ def emit_step(
 #: has nothing worth exporting — emit_plan drops those entirely rather than
 #: emitting a dead "# Unsupported node type" placeholder cell/line.
 _KNOWN_TYPES = frozenset({
-    "read_csv", "read_excel", "read_json", "read_sql", "get_api",
+    "read_csv", "read_excel", "read_json", "read_sql", "write_sql", "get_api",
     "filter", "cleaning", "aggregation", "flatten", "inspect",
     "schema_editor", "merge", "fuzzy_join", "save_file", "python_code",
-    "rest_api", "condition_router",
+    "rest_api", "condition_router", "report", "send_mail",
     "bar_chart", "line_chart", "scatter_plot", "pie_chart",
     "heatmap", "time_series", "box_plot", "treemap",
     "feature_select", "split_data",

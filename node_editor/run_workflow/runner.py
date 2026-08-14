@@ -100,6 +100,25 @@ def _prepare_form_data(node_item: NodeItem, graph: Dict[str, Any], node_map: Dic
     ):
         form_data["execute_request"] = True
 
+    # Write SQL only touches the database when asked to (see write_sql.py) —
+    # every panel save runs the handler too, and an append that fired on those
+    # would duplicate rows. A workflow run IS the ask, so set the flag here.
+    if node_item.original_id == "write_sql" and form_data.get("table"):
+        form_data["execute_write"] = True
+
+    # Report is opt-in for the same reason (a panel save must not re-render the
+    # document, or re-bill its Gemini call) — and a run is the ask.
+    if node_item.original_id == "report":
+        form_data["execute_report"] = True
+
+    # Send Mail is opt-in for the strongest version of the same reason: a panel
+    # save that mailed the report to a client is not something an undo can take
+    # back. A run is the ask — but only for a node that actually has somewhere
+    # to send to, so an unconfigured Send Mail sitting on the canvas stays inert
+    # instead of failing the run.
+    if node_item.original_id in ("send_mail", "SendMail") and form_data.get("to"):
+        form_data["execute_send"] = True
+
     return form_data
 
 

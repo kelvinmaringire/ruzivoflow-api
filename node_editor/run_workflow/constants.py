@@ -16,3 +16,10 @@ SKIP_EXECUTION_IDS = frozenset({
 CONDITION_ROUTER_IDS = frozenset({
     "condition_router", "conditional", "if_else", "branch",
 })
+
+# Nodes deferred to the end of the execution order (see graph._defer_trailing_nodes).
+# Report reads every other node's finished response_data — including chart
+# figures, and charts are leaves that a topological sort places alongside it,
+# not before it. Safe to defer because these are graph sinks: nothing consumes
+# their output, so no other node's ordering depends on them.
+RUN_LAST_IDS = frozenset({"report"})

@@ -81,6 +81,12 @@ NODE_NAME_ALIASES: Dict[str, str] = {
     "python_code": "Python Code",
     "rest_api": "Rest API",
     "REST_API": "Rest API",
+    "write_sql": "Write SQL",
+    "WriteSQL": "Write SQL",
+    "report": "Report",
+    "Report": "Report",
+    "send_mail": "Send Mail",
+    "SendMail": "Send Mail",
     "condition_router": "Condition Router",
     "ConditionRouter": "Condition Router",
     "fuzzy_join": "Fuzzy Join",
@@ -148,6 +154,12 @@ def evaluate_connection(
     if not target_ports:
         return False, "Target node does not accept incoming connections."
 
+    # The slot match widens types exactly as the acceptance check below does —
+    # an already-connected source has to consume the same slot it was allowed
+    # through. Comparing raw output types here instead let a second source into
+    # Send Mail, whose one port is typed "attachment" while its sources output
+    # "table"/"document": nothing was seen as occupying the slot, so the port
+    # never filled up. Mirrors the same fix in nodeConnectionEngine.js.
     remaining = list(target_ports)
     for existing_type in existing_source_types:
         existing_rule = _rule_for(existing_type)
@@ -155,7 +167,7 @@ def evaluate_connection(
             continue
         existing_outputs = _output_types(existing_rule)
         for idx, slot in enumerate(remaining):
-            if slot in existing_outputs:
+            if any(slot in _expand_compatible_types(t) for t in existing_outputs):
                 del remaining[idx]
                 break
 

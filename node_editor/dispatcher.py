@@ -5,6 +5,9 @@ from node_editor.utils.data.save_file import save_file
 from node_editor.utils.miscellaneous.python_code.node import python_code
 from node_editor.utils.miscellaneous.fuzzy_join import fuzzy_join
 from node_editor.utils.miscellaneous.rest_api import rest_api
+from node_editor.utils.miscellaneous.write_sql import write_sql
+from node_editor.utils.miscellaneous.report import report
+from node_editor.utils.miscellaneous.send_mail import send_mail
 from node_editor.save_code import save_code
 from node_editor.scheduler import scheduler_noop
 from node_editor.ai_assistant import ai_assistant_noop
@@ -44,6 +47,10 @@ READER_FUNCTIONS = {
     "get_api": get_api,
     "api": get_api,
     "read_sql": read_sql,
+    "write_sql": write_sql,
+    "report": report,
+    "send_mail": send_mail,
+    "SendMail": send_mail,
     "filter": filter_dataframe,
     "cleaning": cleaning,
     "aggregation": aggregation,

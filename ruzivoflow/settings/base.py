@@ -207,6 +207,11 @@ MIDDLEWARE = [
     "wagtail.contrib.redirects.middleware.RedirectMiddleware",
 ]
 
+# Everything logs to stdout through the root handler; the container runtime
+# collects it. Human-readable format locally, one JSON object per line in
+# production (DJANGO_DEBUG=False).
+LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO").upper()
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -215,15 +220,39 @@ LOGGING = {
             "format": "[{levelname}] {name}: {message}",
             "style": "{",
         },
+        "json": {
+            "()": "ruzivoflow.log_formatters.JsonFormatter",
+        },
     },
     "handlers": {
         "console": {
             "class": "logging.StreamHandler",
-            "formatter": "dev",
+            # stdout, not the StreamHandler default of stderr: log collectors
+            # tend to tag anything on stderr as an error regardless of the
+            # record's own level.
+            "stream": "ext://sys.stdout",
+            "formatter": "dev" if DEBUG else "json",
         },
     },
+    # The root handler is what makes logging.getLogger(__name__) work in
+    # node_editor.*, pricing.*, accounts.* etc. Without it those loggers have
+    # no handler anywhere on their chain and fall through to logging's
+    # lastResort handler (stderr, WARNING+, no timestamp/logger/level).
+    "root": {
+        "handlers": ["console"],
+        "level": LOG_LEVEL,
+    },
     "loggers": {
+        # Explicit level so raising DJANGO_LOG_LEVEL for noise control doesn't
+        # silently drop the request access log.
         "ruzivoflow.request": {
+            "level": "INFO",
+        },
+        # Django's own DEFAULT_LOGGING attaches a console handler to "django"
+        # that is filtered to DEBUG-only. Take it over so django.request 5xx
+        # logs reach the root handler in production, without double-printing
+        # locally.
+        "django": {
             "handlers": ["console"],
             "level": "INFO",
             "propagate": False,
@@ -235,6 +264,11 @@ LOGGING = {
             "level": "WARNING",
         },
         "celery.beat": {
+            "level": "WARNING",
+        },
+        # Chatty at INFO on every management command now that root has a
+        # handler ("NumExpr defaulting to N threads.").
+        "numexpr": {
             "level": "WARNING",
         },
     },
@@ -297,6 +331,10 @@ CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
+# Celery replaces the root logger's handlers with its own on worker startup
+# unless this is off - which would undo the LOGGING config above inside the
+# worker, exactly where pricing/tasks.py and the node_editor tasks log.
+CELERY_WORKER_HIJACK_ROOT_LOGGER = False
 CELERY_BEAT_SCHEDULE = {
     "dispatch-due-workflow-schedules": {
         "task": "node_editor.scheduler.tasks.dispatch_due_schedules",

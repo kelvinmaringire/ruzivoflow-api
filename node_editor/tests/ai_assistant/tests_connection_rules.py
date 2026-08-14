@@ -77,6 +77,32 @@ class EvaluateConnectionTestCase(SimpleTestCase):
         self.assertTrue(model_allowed)
         self.assertTrue(data_allowed)
 
+    def test_send_mail_accepts_either_a_table_or_a_document(self):
+        """
+        Its one input port is typed "attachment", which both "table" and
+        "document" widen into — so a Report and an Aggregation are equally
+        valid sources for it.
+        """
+        table_allowed, _ = evaluate_connection("aggregation", "send_mail")
+        document_allowed, _ = evaluate_connection("report", "send_mail")
+        self.assertTrue(table_allowed)
+        self.assertTrue(document_allowed)
+
+    def test_send_mail_rejects_a_second_input(self):
+        """
+        One port, so one source. This is the case that caught the port
+        accounting comparing raw output types against the slot without the
+        same widening the acceptance check uses: a connected table did not
+        register as occupying an "attachment" slot, and a Report got in too.
+        """
+        allowed, reason = evaluate_connection("report", "send_mail", ["aggregation"])
+        self.assertFalse(allowed)
+        self.assertIn("only one incoming connection", reason)
+
+    def test_send_mail_passes_its_table_onward(self):
+        allowed, _ = evaluate_connection("send_mail", "save_file")
+        self.assertTrue(allowed)
+
     def test_self_connection_rejected(self):
         allowed, reason = evaluate_connection("filter", "filter")
         self.assertFalse(allowed)

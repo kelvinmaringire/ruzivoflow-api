@@ -56,6 +56,25 @@ NODE_FIELD_SCHEMA: Dict[str, Dict[str, List]] = {
         "required": ["db_type", "host", "database", "username"],
         "required_one_of": [["query", "table"]],
     },
+    # execute_write is to write_sql what execute_request is to get_api: the
+    # node deliberately refuses to touch the database without it (every panel
+    # save runs the handler, and an append firing on each save would duplicate
+    # rows), so an AI-created node that omits it silently writes nothing.
+    "write_sql": {
+        "required": ["db_type", "host", "database", "username", "table", "execute_write"],
+    },
+    # Same opt-in guard as write_sql/get_api: without execute_report the node
+    # saves its config and produces no document. format is listed so the
+    # Planner picks pdf/docx deliberately rather than leaving it to the default
+    # when the user asked for a Word file.
+    "report": {"required": ["format", "execute_report"]},
+    # execute_send is the same opt-in guard again, and the one with the least
+    # forgiving failure mode: without it the node saves its config and mails
+    # nothing, and with it wrongly set an ordinary config save would deliver a
+    # real email that cannot be recalled. to/subject are listed because an
+    # AI-created node missing either fails at run time rather than sending
+    # something blank.
+    "send_mail": {"required": ["to", "subject", "execute_send"]},
 
     "flatten": {"required": ["nested_columns"]},
     "filter": {"required_one_of": [["filter_pipeline", "filter_column"]]},
