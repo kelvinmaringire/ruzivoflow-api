@@ -7,6 +7,7 @@ from celery import shared_task
 from django.utils import timezone
 
 from node_editor.models import WorkflowRun
+from node_editor.run_log import classify_error, log_run_event
 from node_editor.run_workflow import make_run_event_callback, run_workflow
 
 # Register nested scheduler beat task with the worker/beat process.
@@ -69,6 +70,18 @@ def run_workflow_task(
         workflow_run.error_message = str(exc)
         workflow_run.finished_at = timezone.now()
         workflow_run.save(update_fields=["status", "error_message", "finished_at"])
+
+        # The runner logs its own run_failed for a run that fails *inside* the
+        # graph walk. This path is the other kind: the executor itself broke
+        # (graph build, DB, worker), so nothing downstream would report it.
+        log_run_event(
+            "run_failed",
+            workflow_run,
+            error_summary=str(exc)[:500],
+            error_type=classify_error(exc),
+            failed_in="executor",
+            exc_info=exc,
+        )
         from node_editor.run_workflow import WS_RUN_COMPLETED, publish_workflow_run_event
 
         publish_workflow_run_event(

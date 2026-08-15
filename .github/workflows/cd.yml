@@ -25,7 +25,25 @@ jobs:
 
             echo "🔄 Updating code"
             git fetch origin
+
+            # The deployed Vue SPA lives in www/ and is written here by the
+            # frontend build, not by this repo (www/ is gitignored). Untracked
+            # files survive `git reset --hard`, so normally nothing to do - but
+            # the commit that untracked www/ still deletes the copies that were
+            # tracked before it, which would take index.html and the hashed
+            # assets down with it. Carry the directory across the reset.
+            if [ -d www ]; then
+              rm -rf /tmp/www-preserve
+              cp -a www /tmp/www-preserve
+            fi
+
             git reset --hard origin/main
+
+            if [ -d /tmp/www-preserve ]; then
+              mkdir -p www
+              cp -a /tmp/www-preserve/. www/
+              rm -rf /tmp/www-preserve
+            fi
 
             echo "🛑 Stopping containers"
             docker compose down

@@ -179,3 +179,15 @@ cython_debug/
 #  refer to https://docs.cursor.com/context/ignore-files
 .cursorignore
 .cursorindexingignore
+# Built Vue SPA, produced by the ruzivoflow-web build and deployed straight onto
+# the server. Deliberately NOT tracked: the CD job (.github/workflows/cd.yml)
+# runs `git reset --hard origin/main`, which would restore whatever stale build
+# happened to be committed over the one that is actually deployed. Untracked
+# files survive that reset, which is the whole point.
+/www/
+
+# Local env files and backups (only .env itself was ignored before, so a
+# stray .env.bak / .env.local would get committed and trip secret scanning).
+.env.*
+!.env.example
+*.bak

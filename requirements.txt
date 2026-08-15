@@ -1,3 +1,13 @@
+# WARNING: do not regenerate this file with `pipreqs`. It guesses distribution
+# names from import statements, which invents packages that don't belong here:
+# `from dotenv import ...` became a `dotenv` pin (a deprecated empty shim around
+# python-dotenv, which is already pinned below), and `import
+# rest_framework_simplejwt` became `rest-framework-simplejwt` - a squat on
+# djangorestframework_simplejwt whose own summary reads "PoC of pipreqs
+# dependency confusion", shipping stub TokenObtainPairView/TokenRefreshView
+# classes with an as_view() that returns None. Both are removed; add new
+# dependencies by hand instead.
+#
 # body in memory (unbounded put_nowait), so large uploads OOM-killed the
 # container. uvicorn applies read backpressure and keeps body memory bounded.
 # Serves HTTP + WebSockets. Replaces daphne, which queues the whole request
@@ -25,7 +35,6 @@ django-tasks==0.8.1
 django-treebeard==4.7.1
 djangorestframework==3.16.1
 djangorestframework_simplejwt==5.5.1
-dotenv==0.9.9
 draftjs_exporter==5.1.0
 drf-spectacular==0.30.0
 et_xmlfile==2.0.0
@@ -68,7 +77,6 @@ redis==6.2.0
 referencing==0.37.0
 reportlab==5.0.0
 requests==2.32.5
-rest-framework-simplejwt==0.0.2
 rpds-py==2026.6.3
 scikit-learn==1.9.0
 scipy==1.17.1

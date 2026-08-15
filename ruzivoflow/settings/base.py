@@ -254,6 +254,17 @@ LOGGING = {
         "accounts.auth": {
             "level": "INFO",
         },
+        # Same again for the node editor's execution and audit trails
+        # (node_editor\run_log.py), behind the "Node Editor / Workflow Runs"
+        # dashboard. node_editor.runs is written from the Celery worker, where
+        # `celery -l warning` sets Celery's own loggers but leaves these alone
+        # (CELERY_WORKER_HIJACK_ROOT_LOGGER is off, see below).
+        "node_editor.runs": {
+            "level": "INFO",
+        },
+        "node_editor.activity": {
+            "level": "INFO",
+        },
         # Django's own DEFAULT_LOGGING attaches a console handler to "django"
         # that is filtered to DEBUG-only. Take it over so django.request 5xx
         # logs reach the root handler in production, without double-printing

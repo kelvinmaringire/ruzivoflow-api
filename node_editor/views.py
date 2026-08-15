@@ -36,6 +36,7 @@ from .serializers import (
 )
 
 from .dispatcher import get_reader_function
+from .run_log import log_workflow_activity
 from node_editor.utils.visualization.form_data_hooks import form_data_update_context
 
 logger = logging.getLogger(__name__)
@@ -132,6 +133,10 @@ class WorkflowListCreate(generics.ListCreateAPIView):
     def get_queryset(self):
         return Workflow.objects.filter(user=self.request.user)
 
+    def perform_create(self, serializer):
+        workflow = serializer.save()
+        log_workflow_activity("workflow_created", workflow=workflow, request=self.request)
+
 
 class WorkflowDetail(generics.RetrieveUpdateDestroyAPIView):
     queryset = Workflow.objects.all()
@@ -140,6 +145,28 @@ class WorkflowDetail(generics.RetrieveUpdateDestroyAPIView):
 
     def get_queryset(self):
         return Workflow.objects.filter(user=self.request.user)
+
+    def perform_update(self, serializer):
+        previous_name = serializer.instance.name
+        workflow = serializer.save()
+        log_workflow_activity(
+            "workflow_updated",
+            workflow=workflow,
+            request=self.request,
+            # A rename is the edit worth spotting in an audit trail — it is how
+            # "Customer Import" in yesterday's run logs stops matching anything.
+            renamed_from=previous_name if previous_name != workflow.name else None,
+        )
+
+    def perform_destroy(self, instance):
+        workflow_id, workflow_name = instance.id, instance.name
+        instance.delete()
+        log_workflow_activity(
+            "workflow_deleted",
+            workflow_id=workflow_id,
+            workflow_name=workflow_name,
+            request=self.request,
+        )
 
 
 class WorkflowBulkDelete(generics.GenericAPIView):
@@ -179,10 +206,22 @@ class WorkflowBulkDelete(generics.GenericAPIView):
 
         workflows = list(Workflow.objects.filter(id__in=cleaned_ids, user=request.user))
         deleted_ids = [workflow.id for workflow in workflows]
+        deleted_names = {workflow.id: workflow.name for workflow in workflows}
 
         with transaction.atomic():
             for workflow in workflows:
                 workflow.delete()
+
+        # After the transaction commits, so the audit trail never claims a
+        # deletion that rolled back.
+        for workflow_id in deleted_ids:
+            log_workflow_activity(
+                "workflow_deleted",
+                workflow_id=workflow_id,
+                workflow_name=deleted_names[workflow_id],
+                request=request,
+                bulk=True,
+            )
 
         return Response({"deleted": deleted_ids}, status=status.HTTP_200_OK)
 
@@ -680,6 +719,18 @@ class WorkflowScheduler(APIView):
                 {"detail": str(exc)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+        log_workflow_activity(
+            "workflow_schedule_changed",
+            workflow=workflow,
+            request=request,
+            enabled=bool(payload.get("enabled")),
+            schedule_type=payload.get("schedule_type"),
+            interval_seconds=payload.get("interval_seconds"),
+            cron=payload.get("cron") or "",
+            timezone_name=payload.get("timezone_name"),
+            next_run_at=payload.get("next_run_at"),
+        )
         return Response(payload, status=status.HTTP_200_OK)
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
@@ -698,6 +749,14 @@ class WorkflowScheduler(APIView):
                 {"detail": str(exc)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+        log_workflow_activity(
+            "workflow_schedule_changed",
+            workflow=workflow,
+            request=request,
+            enabled=False,
+            cleared=True,
+        )
         return Response(payload, status=status.HTTP_200_OK)
 
 

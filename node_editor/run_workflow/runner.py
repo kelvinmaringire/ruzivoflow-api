@@ -27,6 +27,13 @@ from node_editor.run_workflow.graph import (
     execution_order,
     persist_workflow_graph_document,
 )
+from node_editor.run_log import (
+    classify_error,
+    log_node_finished,
+    log_node_started,
+    log_run_event,
+    summarize_node_logs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -127,13 +134,39 @@ def _emit(on_node_event: Optional[NodeEventCallback], event: str, payload: Dict[
         on_node_event(event, payload)
 
 
-def _append_log(workflow_run: WorkflowRun, logs: List[Dict[str, Any]], entry: dict) -> None:
+def _append_log(
+    workflow_run: WorkflowRun,
+    logs: List[Dict[str, Any]],
+    entry: dict,
+    *,
+    node_item: Optional[NodeItem] = None,
+    workflow: Optional[Workflow] = None,
+    result: Any = None,
+    exc: Optional[BaseException] = None,
+) -> None:
+    """Persist one node outcome to node_logs, and mirror it to node_editor.runs.
+
+    Every terminal node outcome already funnels through here, so this is the
+    one place the structured log has to be wired up to stay complete.
+    """
     logs.append(entry)
     workflow_run.node_logs = logs
     workflow_run.save(update_fields=["node_logs"])
+    log_node_finished(
+        workflow_run,
+        entry,
+        node_item=node_item,
+        workflow=workflow,
+        result=result,
+        exc=exc,
+    )
 
 
-def _check_pause(workflow_run: WorkflowRun, on_node_event: Optional[NodeEventCallback]) -> bool:
+def _check_pause(
+    workflow_run: WorkflowRun,
+    on_node_event: Optional[NodeEventCallback],
+    workflow: Optional[Workflow] = None,
+) -> bool:
     """Return True if run should stop (paused)."""
     workflow_run.refresh_from_db(fields=["pause_requested", "status", "current_node_html_id"])
     if not workflow_run.pause_requested:
@@ -145,6 +178,12 @@ def _check_pause(workflow_run: WorkflowRun, on_node_event: Optional[NodeEventCal
         "html_id": workflow_run.current_node_html_id,
         "status": "paused",
     })
+    log_run_event(
+        "run_paused",
+        workflow_run,
+        workflow=workflow,
+        paused_before_node=workflow_run.current_node_html_id,
+    )
     return True
 
 
@@ -211,9 +250,17 @@ def run_workflow(
         "node_count": len(order),
         "start_node_html_id": start_node_html_id,
     })
+    log_run_event(
+        "run_started",
+        workflow_run,
+        workflow=workflow,
+        node_count=len(order),
+        start_node_html_id=start_node_html_id,
+        on_failure=on_failure,
+    )
 
     for html_id in order:
-        if _check_pause(workflow_run, on_node_event):
+        if _check_pause(workflow_run, on_node_event, workflow):
             workflow_run.finished_at = None
             workflow_run.save(update_fields=["finished_at"])
             return workflow_run
@@ -239,7 +286,7 @@ def run_workflow(
                 "message": "Skipped: inactive condition-router branch.",
                 "elapsed_ms": 0,
             }
-            _append_log(workflow_run, logs, entry)
+            _append_log(workflow_run, logs, entry, node_item=node_item, workflow=workflow)
             _emit(on_node_event, WS_NODE_SKIPPED, entry)
             continue
 
@@ -250,7 +297,7 @@ def run_workflow(
                 "message": "Node type excluded from automated execution.",
                 "elapsed_ms": 0,
             }
-            _append_log(workflow_run, logs, entry)
+            _append_log(workflow_run, logs, entry, node_item=node_item, workflow=workflow)
             _emit(on_node_event, WS_NODE_SKIPPED, entry)
             continue
 
@@ -266,8 +313,9 @@ def run_workflow(
                     "Upgrade to Pro to unlock it."
                 ),
                 "elapsed_ms": 0,
+                "error_type": "PERMISSION_ERROR",
             }
-            _append_log(workflow_run, logs, entry)
+            _append_log(workflow_run, logs, entry, node_item=node_item, workflow=workflow)
             _emit(on_node_event, WS_NODE_FAILED, entry)
             if on_failure == "stop":
                 break
@@ -281,11 +329,12 @@ def run_workflow(
                 "message": "No handler registered for node type.",
                 "elapsed_ms": 0,
             }
-            _append_log(workflow_run, logs, entry)
+            _append_log(workflow_run, logs, entry, node_item=node_item, workflow=workflow)
             _emit(on_node_event, WS_NODE_SKIPPED, entry)
             continue
 
         form_data = _prepare_form_data(node_item, graph, node_map)
+        log_node_started(workflow_run, node_item, workflow=workflow)
         t0 = time.perf_counter()
         try:
             result = reader(form_data) or {}
@@ -301,8 +350,15 @@ def run_workflow(
                     "status": "failed",
                     "message": result.get("error") or result.get("message") or "Node returned error status.",
                     "elapsed_ms": elapsed_ms,
+                    # A handler that classified its own failure keeps that
+                    # label; anything else is the handler declining to run,
+                    # not the runtime blowing up.
+                    "error_type": result.get("error_type") or "EXECUTION_ERROR",
                 }
-                _append_log(workflow_run, logs, entry)
+                _append_log(
+                    workflow_run, logs, entry,
+                    node_item=node_item, workflow=workflow, result=result,
+                )
                 _emit(on_node_event, WS_NODE_FAILED, entry)
                 if on_failure == "stop":
                     break
@@ -313,7 +369,7 @@ def run_workflow(
                     "message": "Node returned empty response (config-only).",
                     "elapsed_ms": elapsed_ms,
                 }
-                _append_log(workflow_run, logs, entry)
+                _append_log(workflow_run, logs, entry, node_item=node_item, workflow=workflow)
                 _emit(on_node_event, WS_NODE_SKIPPED, entry)
             else:
                 if node_item.original_id in CONDITION_ROUTER_IDS:
@@ -324,7 +380,10 @@ def run_workflow(
                     "message": result.get("status") or result.get("route") or "complete",
                     "elapsed_ms": elapsed_ms,
                 }
-                _append_log(workflow_run, logs, entry)
+                _append_log(
+                    workflow_run, logs, entry,
+                    node_item=node_item, workflow=workflow, result=result,
+                )
                 _emit(on_node_event, WS_NODE_DONE, entry)
         except Exception as exc:
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -334,8 +393,12 @@ def run_workflow(
                 "status": "failed",
                 "message": str(exc),
                 "elapsed_ms": elapsed_ms,
+                "error_type": classify_error(exc),
             }
-            _append_log(workflow_run, logs, entry)
+            _append_log(
+                workflow_run, logs, entry,
+                node_item=node_item, workflow=workflow, exc=exc,
+            )
             _emit(on_node_event, WS_NODE_FAILED, entry)
             if on_failure == "stop":
                 break
@@ -343,6 +406,7 @@ def run_workflow(
     workflow_run.node_logs = logs
     workflow_run.finished_at = timezone.now()
     workflow_run.current_node_html_id = ""
+    failed = None
     if had_failure:
         failed = next((l for l in logs if l.get("status") == "failed"), None)
         workflow_run.error_message = (failed or {}).get("message", "")
@@ -351,6 +415,21 @@ def run_workflow(
         workflow_run.status = "success"
         workflow_run.error_message = ""
     workflow_run.save()
+
+    # One summary line per run: the counts and duration a dashboard needs
+    # without having to stitch the individual node events back together.
+    log_run_event(
+        "run_failed" if workflow_run.status == "failed" else "run_completed",
+        workflow_run,
+        workflow=workflow,
+        level=logging.WARNING if workflow_run.status == "partial" else None,
+        node_count=len(order),
+        error_summary=workflow_run.error_message[:500],
+        error_type=(failed or {}).get("error_type"),
+        failed_node_html_id=(failed or {}).get("html_id"),
+        failed_node_type=(failed or {}).get("original_id"),
+        **summarize_node_logs(logs),
+    )
 
     graph_document = None
     if workflow_run.status in ("success", "partial"):
