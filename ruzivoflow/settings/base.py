@@ -248,6 +248,12 @@ LOGGING = {
         "ruzivoflow.request": {
             "level": "INFO",
         },
+        # Same reasoning for the auth audit trail (accounts/auth_log.py): it is
+        # what the "Accounts / Auth" Grafana dashboard reads, so raising
+        # DJANGO_LOG_LEVEL to quieten the app must not blind the dashboard.
+        "accounts.auth": {
+            "level": "INFO",
+        },
         # Django's own DEFAULT_LOGGING attaches a console handler to "django"
         # that is filtered to DEBUG-only. Take it over so django.request 5xx
         # logs reach the root handler in production, without double-printing

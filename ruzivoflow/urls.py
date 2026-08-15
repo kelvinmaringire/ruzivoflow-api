@@ -8,9 +8,9 @@ import os  # Add this import
 from wagtail.admin import urls as wagtailadmin_urls
 from wagtail.documents import urls as wagtaildocs_urls
 
-from rest_framework_simplejwt.views import (
-    TokenObtainPairView,
-    TokenRefreshView,
+from accounts.views import (
+    LoggingTokenObtainPairView,
+    LoggingTokenRefreshView,
 )
 from drf_spectacular.views import (
     SpectacularAPIView,
@@ -23,8 +23,10 @@ from home.views import serve_spa  # Import the SPA view
 urlpatterns = [
     # API routes (must come before SPA catch-all)
     path('api/v2/', api_router.urls),
-    path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    # SimpleJWT's stock views, subclassed only to write the auth audit log
+    # (accounts/auth_log.py) - the token behaviour itself is unchanged.
+    path('api/token/', LoggingTokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/token/refresh/', LoggingTokenRefreshView.as_view(), name='token_refresh'),
 
     # OpenAPI schema + Swagger UI
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),

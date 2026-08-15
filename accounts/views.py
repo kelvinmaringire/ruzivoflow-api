@@ -8,11 +8,14 @@ from django.http import HttpResponseRedirect
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
-from rest_framework import generics, permissions, status
+from rest_framework import exceptions, generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from .auth_log import FAILURE, log_auth_event
 from .models import ExtendedUser
 from .serializers import (
     UserSerializer,
@@ -21,6 +24,68 @@ from .serializers import (
     PasswordResetRequestSerializer,
     PasswordResetConfirmSerializer,
 )
+
+
+class LoggingTokenObtainPairView(TokenObtainPairView):
+    """/api/token/ with an audit line on the way out.
+
+    SimpleJWT mints tokens without calling django.contrib.auth.login(), so no
+    user_logged_in signal is ever sent for the SPA's main login path - without
+    this subclass successful password logins would be the one auth event
+    missing from the dashboard. Rejected *credentials* still come from the
+    user_login_failed signal (accounts/signals.py), because authenticate()
+    fires it; only the malformed-request case is logged here, and the two
+    can't overlap: SimpleJWT raises AuthenticationFailed for bad credentials
+    and ValidationError for a body missing username/password.
+    """
+
+    def post(self, request, *args, **kwargs):
+        try:
+            response = super().post(request, *args, **kwargs)
+        except exceptions.ValidationError as exc:
+            log_auth_event(
+                "login_failed",
+                request=request,
+                username=request.data.get("username") if hasattr(request, "data") else None,
+                outcome=FAILURE,
+                auth_method="password",
+                reason="invalid_request",
+                # Field names only - the submitted values include the password.
+                invalid_fields=sorted(exc.detail) if isinstance(exc.detail, dict) else None,
+            )
+            raise
+
+        if response.status_code == status.HTTP_200_OK:
+            log_auth_event(
+                "login_success",
+                request=request,
+                username=request.data.get("username") if hasattr(request, "data") else None,
+                auth_method="password",
+            )
+        return response
+
+
+class LoggingTokenRefreshView(TokenRefreshView):
+    """/api/token/refresh/, logging rejections only.
+
+    A successful refresh happens on a timer for every open tab, so logging it
+    would drown the audit trail in noise. A *rejected* refresh is the
+    interesting one: an expired session, a revoked token, or someone replaying
+    a stolen one.
+    """
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return super().post(request, *args, **kwargs)
+        except (InvalidToken, TokenError, exceptions.ValidationError) as exc:
+            log_auth_event(
+                "token_refresh_failed",
+                request=request,
+                outcome=FAILURE,
+                auth_method="jwt",
+                reason=type(exc).__name__,
+            )
+            raise
 
 
 class UserListCreate(generics.ListCreateAPIView):
@@ -41,6 +106,28 @@ class UserListCreate(generics.ListCreateAPIView):
         if not getattr(user, 'is_authenticated', False):
             return User.objects.none()
         return User.objects.filter(pk=user.id)
+
+    def create(self, request, *args, **kwargs):
+        try:
+            return super().create(request, *args, **kwargs)
+        except exceptions.ValidationError as exc:
+            log_auth_event(
+                "signup_failed",
+                request=request,
+                username=request.data.get("username"),
+                outcome=FAILURE,
+                auth_method="password",
+                reason="validation_error",
+                # Field names only: the values would include the password.
+                invalid_fields=sorted(exc.detail) if isinstance(exc.detail, dict) else None,
+            )
+            raise
+
+    def perform_create(self, serializer):
+        user = serializer.save()
+        log_auth_event(
+            "signup_success", request=self.request, user=user, auth_method="password"
+        )
 
 
 class UserUpdate(generics.RetrieveUpdateAPIView):
@@ -82,10 +169,18 @@ class ChangePasswordView(APIView):
 
         user: User = request.user
         if not user.check_password(serializer.validated_data["old_password"]):
+            log_auth_event(
+                "password_change_failed",
+                request=request,
+                user=user,
+                outcome=FAILURE,
+                reason="wrong_old_password",
+            )
             return Response({"detail": "Old password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
 
         user.set_password(serializer.validated_data["new_password"])
         user.save(update_fields=["password"])
+        log_auth_event("password_change_success", request=request, user=user)
         return Response({"detail": "Password updated successfully."})
 
 
@@ -98,6 +193,17 @@ class PasswordResetRequestView(APIView):
 
         email = serializer.validated_data["email"]
         user = User.objects.filter(email__iexact=email).first()
+
+        # The response never reveals whether the account exists, but the audit
+        # log records it - a burst of requests for addresses that don't exist
+        # is an enumeration attempt, and that's only visible from this side.
+        log_auth_event(
+            "password_reset_requested",
+            request=request,
+            user=user,
+            email=email,
+            account_exists=user is not None,
+        )
 
         # Always return success to avoid account enumeration.
         if not user:
@@ -141,14 +247,28 @@ class PasswordResetConfirmView(APIView):
             user_id = force_str(urlsafe_base64_decode(uid))
             user = User.objects.get(pk=user_id)
         except Exception:
+            log_auth_event(
+                "password_reset_failed",
+                request=request,
+                outcome=FAILURE,
+                reason="unknown_uid",
+            )
             return Response({"detail": "Invalid reset token."}, status=status.HTTP_400_BAD_REQUEST)
 
         token_generator = PasswordResetTokenGenerator()
         if not token_generator.check_token(user, token):
+            log_auth_event(
+                "password_reset_failed",
+                request=request,
+                user=user,
+                outcome=FAILURE,
+                reason="invalid_token",
+            )
             return Response({"detail": "Invalid reset token."}, status=status.HTTP_400_BAD_REQUEST)
 
         user.set_password(new_password)
         user.save(update_fields=["password"])
+        log_auth_event("password_reset_completed", request=request, user=user)
         return Response({"detail": "Password reset successfully."})
 
 
@@ -164,8 +284,23 @@ def social_jwt_redirect(request):
     frontend_url = settings.FRONTEND_URL.rstrip("/")
 
     if not request.user.is_authenticated:
+        # Allauth dropped the session somewhere in the OAuth dance. The user
+        # sees a generic error, so this log line is the only record of it.
+        log_auth_event(
+            "social_login_failed",
+            request=request,
+            outcome=FAILURE,
+            auth_method="google",
+            reason="no_session_at_bridge",
+        )
         return HttpResponseRedirect(f"{frontend_url}/auth/login?error=google_auth_failed")
 
     refresh = RefreshToken.for_user(request.user)
+    log_auth_event(
+        "social_login_completed",
+        request=request,
+        user=request.user,
+        auth_method="google",
+    )
     fragment = urlencode({"access": str(refresh.access_token), "refresh": str(refresh)})
     return HttpResponseRedirect(f"{frontend_url}/auth/social/callback#{fragment}")
