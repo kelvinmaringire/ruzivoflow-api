@@ -11,10 +11,17 @@ from pathlib import Path
 
 import pandas as pd
 
+from node_editor.utils.miscellaneous.python_code.limits import apply_child_limits
 from node_editor.utils.miscellaneous.python_code.sandbox import SecurityError, execute_user_code
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Before anything reads or runs what the user wrote. Set here rather than
+    # in a preexec_fn because that hook is unsafe from the threaded parent —
+    # see limits.py. Deliberately after the imports above, so the CPU spent
+    # loading pandas is not billed to the user's budget.
+    apply_child_limits()
+
     argv = argv if argv is not None else sys.argv[1:]
     if len(argv) != 3:
         print(

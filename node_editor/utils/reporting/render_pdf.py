@@ -30,6 +30,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from node_editor.utils.reporting import branding
 from node_editor.utils.reporting import charts as chart_utils
 from node_editor.utils.reporting import sections as section_utils
 from node_editor.utils.reporting import theme
@@ -37,6 +38,17 @@ from node_editor.utils.reporting import theme
 PAGE_SIZE = A4
 MARGIN = 18 * mm
 CONTENT_WIDTH = PAGE_SIZE[0] - 2 * MARGIN
+
+#: Letterhead geometry. The mark is ~4.8:1, so 52 mm of width is about 11 mm
+#: tall — big enough to read the wordmark in print, small enough that the
+#: report title below it is still the first thing the eye lands on.
+LOGO_WIDTH = 52 * mm
+#: The mark repeated in the running header of pages 2+, at a size that reads
+#: as a watermark rather than competing with the section headings. Small
+#: enough that it clears the top of the sheet: the header band sits in the
+#: margin, so the mark's height is what decides how close to the paper edge
+#: the ink gets.
+RUNNING_LOGO_WIDTH = 24 * mm
 
 
 def _styles():
@@ -56,6 +68,16 @@ def _styles():
         ),
         "cover_meta": ParagraphStyle(
             "CoverMeta", parent=base["Normal"], fontSize=9.5, leading=15, textColor=soft,
+        ),
+        "letterhead_brand": ParagraphStyle(
+            "LetterheadBrand", parent=base["Normal"], fontSize=10, leading=13,
+            textColor=ink, fontName="Helvetica-Bold", alignment=2,
+        ),
+        "letterhead_contact": ParagraphStyle(
+            # Right-aligned against the right margin, so the block squares off
+            # with the logo on the left and the page edge on the right.
+            "LetterheadContact", parent=base["Normal"], fontSize=8, leading=11.5,
+            textColor=soft, alignment=2,
         ),
         "h1": ParagraphStyle(
             "H1", parent=base["Heading1"], fontSize=16, leading=20,
@@ -97,18 +119,99 @@ def _escape(text: Any) -> str:
     )
 
 
+def _letterhead(styles) -> List[Any]:
+    """
+    The logo and contact block that open the document.
+
+    Laid out as a two-column table rather than stacked paragraphs because the
+    two halves have to sit on one optical line — mark hard against the left
+    margin, contact details hard against the right — which is what makes it
+    read as a letterhead instead of as a heading with a caption. The brand rule
+    underneath ties the band together and separates it from the title.
+
+    Rendered even when the cover section is switched off: it is the letterhead,
+    not part of the cover, and a report that opens straight into an executive
+    summary still has to say who produced it.
+    """
+    details = branding.contact()
+    lines = branding.contact_lines(details)
+    logo = branding.logo_path()
+
+    contact_cell: List[Any] = []
+    if logo is not None:
+        left: Any = Image(
+            str(logo),
+            width=LOGO_WIDTH,
+            height=branding.logo_height_for(LOGO_WIDTH),
+        )
+        left.hAlign = "LEFT"
+    else:
+        # No mark on disk: set the brand as type rather than leaving a hole
+        # where the letterhead should be. The name is repeated over the
+        # contact block only in this case — when the mark is there it is
+        # already saying the same word, six centimetres to the left.
+        left = Paragraph(_escape(details.brand), styles["cover_title"])
+        contact_cell.append(Paragraph(_escape(details.brand), styles["letterhead_brand"]))
+
+    contact_cell.extend(
+        Paragraph(_escape(line), styles["letterhead_contact"]) for line in lines
+    )
+
+    band = Table(
+        [[left, contact_cell]],
+        colWidths=[CONTENT_WIDTH * 0.45, CONTENT_WIDTH * 0.55],
+        hAlign="LEFT",
+    )
+    band.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (0, 0), "MIDDLE"),
+                ("VALIGN", (1, 0), (1, 0), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
+
+    rule = Table([[""]], colWidths=[CONTENT_WIDTH], rowHeights=[1.5])
+    rule.setStyle(
+        TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(theme.BRAND))])
+    )
+
+    return [band, Spacer(1, 4 * mm), rule]
+
+
 def _draw_page_furniture(canvas, doc) -> None:
-    """Header rule and footer page number — everything except the cover."""
+    """Running header and footer page number — everything except the cover."""
     if doc.page == 1:
         return
     canvas.saveState()
+    top = PAGE_SIZE[1] - MARGIN + 5 * mm
+
+    # The mark sits above the rule on the left, the report title beside it, so
+    # a page torn out of the middle of the report still identifies itself.
+    logo = branding.logo_path()
+    title_x = MARGIN
+    if logo is not None:
+        height = branding.logo_height_for(RUNNING_LOGO_WIDTH)
+        canvas.drawImage(
+            str(logo),
+            MARGIN,
+            top + 1.5 * mm,
+            width=RUNNING_LOGO_WIDTH,
+            height=height,
+            mask="auto",
+        )
+        title_x = MARGIN + RUNNING_LOGO_WIDTH + 4 * mm
+
     canvas.setStrokeColor(colors.HexColor(theme.INK_FAINT))
     canvas.setLineWidth(0.4)
-    top = PAGE_SIZE[1] - MARGIN + 6 * mm
     canvas.line(MARGIN, top, PAGE_SIZE[0] - MARGIN, top)
     canvas.setFont("Helvetica", 7.5)
     canvas.setFillColor(colors.HexColor(theme.INK_SOFT))
-    canvas.drawString(MARGIN, top + 2.5 * mm, doc.report_title[:90])
+    canvas.drawString(title_x, top + 2.5 * mm, doc.report_title[:80])
     canvas.drawRightString(
         PAGE_SIZE[0] - MARGIN, MARGIN - 8 * mm, f"Page {doc.page}"
     )
@@ -215,8 +318,11 @@ def _table_section(table, styles) -> List[Any]:
 
 
 def _cover(model, styles, sections) -> List[Any]:
+    # Less air above the title than a bare cover would want: the letterhead
+    # already occupies the top of the sheet, and the title needs to sit close
+    # enough to it to read as the same block.
     story: List[Any] = [
-        Spacer(1, 45 * mm),
+        Spacer(1, 26 * mm),
         Paragraph(_escape(model.title), styles["cover_title"]),
     ]
     rule = Table([[""]], colWidths=[CONTENT_WIDTH], rowHeights=[2])
@@ -257,10 +363,14 @@ def render_pdf(model, narrative, *, sections=None, chart_theme: str = "print") -
     """Render the report and return the PDF bytes."""
     sections = sections or section_utils.DEFAULT_SECTIONS
     styles = _styles()
-    story: List[Any] = []
+    story: List[Any] = _letterhead(styles)
 
     if sections.get("cover"):
         story.extend(_cover(model, styles, sections))
+    else:
+        # Without a cover the letterhead would butt straight into the first
+        # heading, which reads as a header rule rather than a letterhead.
+        story.append(Spacer(1, 8 * mm))
 
     if sections.get("executive_summary") and narrative.executive_summary:
         story.append(Paragraph("Executive Summary", styles["h1"]))

@@ -23,6 +23,7 @@ from node_editor.utils.reporting.collect import (
     ReportStep,
     ReportTable,
 )
+from node_editor.utils.reporting import branding, theme
 from node_editor.utils.reporting.narrative import Narrative
 from node_editor.utils.reporting.render_docx import render_docx
 from node_editor.utils.reporting.render_pdf import render_pdf
@@ -282,6 +283,119 @@ class DocxRenderTestCase(SimpleTestCase):
         )
         content = render_docx(bare, Narrative(executive_summary="No data."))
         self.assertTrue(content.startswith(b"PK\x03\x04"))
+
+
+class LetterheadTestCase(SimpleTestCase):
+    """
+    The logo and contact block at the top of every generated report.
+
+    No database here, so footer_contact() falls back to its defaults — which
+    is the point: these assert the letterhead is laid out and populated, and
+    the defaults mirror the site footer's own, so they are the same strings a
+    reader would see either way.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from reportlab import rl_config
+
+        cls._page_compression = rl_config.pageCompression
+        rl_config.pageCompression = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        from reportlab import rl_config
+
+        rl_config.pageCompression = cls._page_compression
+        super().tearDownClass()
+
+    # -- the shipped asset -------------------------------------------------
+
+    def test_the_logo_ships_with_the_package(self):
+        """
+        Guards the asset itself. The web app's copy is not on the API
+        container's filesystem, so a report can only draw the mark that is
+        checked in beside this code.
+        """
+        self.assertIsNotNone(branding.logo_path())
+        self.assertTrue(branding.LOGO_FILE.is_file())
+
+    def test_the_logo_keeps_its_aspect_ratio_when_scaled(self):
+        self.assertAlmostEqual(branding.logo_height_for(802), 166, places=4)
+
+    def test_the_website_is_shown_without_its_scheme(self):
+        lines = branding.contact_lines()
+        self.assertIn("ruzivoflow.com", lines)
+        self.assertNotIn("https://ruzivoflow.com", lines)
+
+    def test_contact_details_come_from_the_footer_record(self):
+        """The same source as the site footer and the mail signature."""
+        lines = branding.contact_lines()
+        for expected in ("ruzivoflow@gmail.com", "065 826 1000"):
+            with self.subTest(detail=expected):
+                self.assertIn(expected, lines)
+
+    # -- PDF ---------------------------------------------------------------
+
+    def test_the_pdf_prints_the_contact_block(self):
+        text = pdf_text(render_pdf(sample_model(), sample_narrative()))
+        for expected in ("ruzivoflow@gmail.com", "065 826 1000", "Beach Club"):
+            with self.subTest(detail=expected):
+                self.assertIn(expected, text)
+
+    def test_the_pdf_embeds_the_logo_even_with_no_charts(self):
+        """
+        Charts are the report's other source of images, so they are switched
+        off here — any image left on the page is the mark.
+        """
+        model = sample_model()
+        model.charts = []
+        content = render_pdf(model, sample_narrative(), sections={**DEFAULT_SECTIONS, "charts": False})
+        self.assertIn(b"/Image", content)
+
+    def test_the_pdf_letterhead_survives_the_cover_being_switched_off(self):
+        """
+        The letterhead is not part of the cover. A report that opens straight
+        into its executive summary still has to say who produced it.
+        """
+        sections = {**DEFAULT_SECTIONS, "cover": False}
+        text = pdf_text(render_pdf(sample_model(), sample_narrative(), sections=sections))
+        self.assertIn("ruzivoflow@gmail.com", text)
+
+    # -- DOCX --------------------------------------------------------------
+
+    def test_the_docx_prints_the_contact_block(self):
+        text = docx_text(render_docx(sample_model(), sample_narrative()))
+        for expected in ("ruzivoflow@gmail.com", "065 826 1000", "Beach Club"):
+            with self.subTest(detail=expected):
+                self.assertIn(expected, text)
+
+    def test_the_docx_letterhead_survives_the_cover_being_switched_off(self):
+        sections = {**DEFAULT_SECTIONS, "cover": False}
+        text = docx_text(render_docx(sample_model(), sample_narrative(), sections=sections))
+        self.assertIn("ruzivoflow@gmail.com", text)
+
+    def test_the_docx_repeats_the_mark_in_a_real_word_header(self):
+        """
+        Word's own header, not body content faking one: it is what repeats on
+        every page and what survives the reader adding pages of their own.
+        """
+        content = render_docx(sample_model(), sample_narrative())
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            names = archive.namelist()
+            headers = [n for n in names if re.fullmatch(r"word/header\d+\.xml", n)]
+            self.assertTrue(headers, "expected a Word header part")
+            xml = archive.read(headers[0]).decode("utf-8")
+
+        self.assertIn("<w:drawing>", xml)
+        self.assertIn("Ruzivoflow", xml)
+
+    def test_the_docx_draws_the_brand_rule_under_the_letterhead(self):
+        content = render_docx(sample_model(), sample_narrative())
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            xml = archive.read("word/document.xml").decode("utf-8")
+        self.assertIn(theme.BRAND.lstrip("#").upper(), xml)
 
 
 class SectionResolutionTestCase(SimpleTestCase):

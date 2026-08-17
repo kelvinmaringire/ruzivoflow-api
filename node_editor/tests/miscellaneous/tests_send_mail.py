@@ -2,7 +2,7 @@
 Coverage for the send_mail node: what actually leaves the building.
 
 Nothing here touches Google. The transport is patched at
-``gmail.send_message``, and what the tests assert on is the EmailMessage the
+``smtp.send_message``, and what the tests assert on is the EmailMessage the
 node handed it — recipients, headers, body parts, the attachment's bytes and
 filename. That is the whole contract of a delivery node: given this canvas and
 this config, exactly this message goes out to exactly these people.
@@ -14,6 +14,7 @@ rather than once.
 """
 import io
 import shutil
+import smtplib
 import tempfile
 from unittest.mock import patch
 
@@ -29,7 +30,7 @@ from wagtail.models import Collection
 
 from node_editor.models import Node, NodeCategory, NodeItem, Workflow
 from node_editor.utils.data.save_file import DATA_DOCUMENTS_COLLECTION_ID
-from node_editor.utils.mail import gmail
+from node_editor.utils.mail import smtp
 from node_editor.utils.miscellaneous.send_mail import (
     build_bodies,
     normalize_attachment_format,
@@ -39,8 +40,8 @@ from node_editor.utils.miscellaneous.send_mail import (
 )
 
 _LOADER = "node_editor.utils.miscellaneous.python_code.node._load_input_dataframe"
-_SEND = "node_editor.utils.mail.gmail.send_message"
-_ALIAS = "node_editor.utils.mail.gmail.verify_sender_alias"
+_SEND = "node_editor.utils.mail.smtp.send_message"
+_ALIAS = "node_editor.utils.mail.smtp.verify_sender_alias"
 
 
 # ==========================================================================
@@ -98,48 +99,59 @@ class SendMailFormValidationTestCase(SimpleTestCase):
 
 class RecipientParsingTestCase(SimpleTestCase):
     def test_a_single_address_parses(self):
-        self.assertEqual(gmail.parse_recipients("a@b.com"), ["a@b.com"])
+        self.assertEqual(smtp.parse_recipients("a@b.com"), ["a@b.com"])
 
     def test_commas_semicolons_and_newlines_all_separate(self):
-        parsed = gmail.parse_recipients("a@b.com, c@d.com; e@f.com\ng@h.com")
+        parsed = smtp.parse_recipients("a@b.com, c@d.com; e@f.com\ng@h.com")
         self.assertEqual(parsed, ["a@b.com", "c@d.com", "e@f.com", "g@h.com"])
 
     def test_a_list_is_accepted_as_well_as_a_string(self):
         """The panel sends one text field; the AI assistant tends to send a list."""
         self.assertEqual(
-            gmail.parse_recipients(["a@b.com", "c@d.com"]),
+            smtp.parse_recipients(["a@b.com", "c@d.com"]),
             ["a@b.com", "c@d.com"],
         )
 
     def test_display_names_are_dropped(self):
-        self.assertEqual(gmail.parse_recipients("Ada <ada@b.com>"), ["ada@b.com"])
+        self.assertEqual(smtp.parse_recipients("Ada <ada@b.com>"), ["ada@b.com"])
 
     def test_duplicates_are_collapsed_case_insensitively(self):
         self.assertEqual(
-            gmail.parse_recipients("a@b.com, A@B.com, a@b.com"),
+            smtp.parse_recipients("a@b.com, A@B.com, a@b.com"),
             ["a@b.com"],
         )
 
     def test_empty_input_is_an_empty_list(self):
         for value in (None, "", "  ", [], ",,"):
             with self.subTest(value=value):
-                self.assertEqual(gmail.parse_recipients(value), [])
+                self.assertEqual(smtp.parse_recipients(value), [])
 
     def test_an_address_without_a_domain_dot_is_rejected(self):
         with self.assertRaises(ValueError):
-            gmail.validate_recipients(["nope@localhost"])
+            smtp.validate_recipients(["nope@localhost"])
 
     def test_a_bare_word_is_rejected(self):
         with self.assertRaises(ValueError):
-            gmail.validate_recipients(["marketing"])
+            smtp.validate_recipients(["marketing"])
 
     def test_the_field_name_appears_in_the_error(self):
         with self.assertRaisesMessage(ValueError, "Bcc"):
-            gmail.validate_recipients(["bad"], field="Bcc")
+            smtp.validate_recipients(["bad"], field="Bcc")
 
 
+@override_settings(
+    MAIL_FROM_ADDRESS=smtp.DEFAULT_FROM_ADDRESS,
+    MAIL_FROM_NAME=smtp.DEFAULT_FROM_NAME,
+    EMAIL_HOST_USER=smtp.DEFAULT_SENDER,
+)
 class MessageHeaderTestCase(SimpleTestCase):
-    """The no-reply identity, which is the point of the whole transport."""
+    """
+    The no-reply identity, which is the point of the whole transport.
+
+    The addresses are pinned with override_settings rather than read from the
+    deployment's .env, so these assertions describe the code's behaviour and
+    not whichever mailbox this checkout happens to be configured for.
+    """
 
     def _message(self, **kwargs):
         defaults = {
@@ -148,12 +160,12 @@ class MessageHeaderTestCase(SimpleTestCase):
             "body_text": "Body",
         }
         defaults.update(kwargs)
-        return gmail.build_message(**defaults)
+        return smtp.build_message(**defaults)
 
     def test_from_is_the_no_reply_address_not_the_gmail_account(self):
         message = self._message()
-        self.assertIn(gmail.DEFAULT_FROM_ADDRESS, message["From"])
-        self.assertNotIn(gmail.DEFAULT_SENDER, message["From"])
+        self.assertIn(smtp.DEFAULT_FROM_ADDRESS, message["From"])
+        self.assertNotIn(smtp.DEFAULT_SENDER, message["From"])
 
     def test_reply_to_points_back_at_the_no_reply_address(self):
         """
@@ -162,8 +174,8 @@ class MessageHeaderTestCase(SimpleTestCase):
         mailbox rather than in a personal inbox.
         """
         message = self._message()
-        self.assertIn(gmail.DEFAULT_FROM_ADDRESS, message["Reply-To"])
-        self.assertNotIn(gmail.DEFAULT_SENDER, message["Reply-To"])
+        self.assertIn(smtp.DEFAULT_FROM_ADDRESS, message["Reply-To"])
+        self.assertNotIn(smtp.DEFAULT_SENDER, message["Reply-To"])
 
     def test_auto_reply_suppression_headers_are_set(self):
         message = self._message()
@@ -181,14 +193,104 @@ class MessageHeaderTestCase(SimpleTestCase):
         self.assertIsNone(message["Bcc"])
 
     def test_an_oversized_message_is_refused_before_the_request(self):
-        big = b"x" * (gmail.MAX_MESSAGE_BYTES + 1024)
+        big = b"x" * (smtp.MAX_MESSAGE_BYTES + 1024)
         message = self._message(
             attachments=[{"filename": "big.csv", "content": big, "mime_type": "text/csv"}],
         )
-        with patch("node_editor.utils.mail.gmail._authorized_post") as post:
-            with self.assertRaisesMessage(gmail.GmailError, "over Gmail's"):
-                gmail.send_message(message)
-        post.assert_not_called()
+        with patch("node_editor.utils.mail.smtp.get_connection") as connect:
+            with self.assertRaisesMessage(smtp.MailError, "over Gmail's"):
+                smtp.send_message(message)
+        connect.assert_not_called()
+
+    def test_bcc_is_delivered_to_but_stripped_from_the_sent_headers(self):
+        """
+        Django's backends transmit the message verbatim, so the Bcc header has
+        to be removed by hand — otherwise every blind recipient is printed in
+        the delivered copy, which is the one thing Bcc must never do.
+        """
+        message = self._message(cc=["c@d.com"], bcc=["blind@e.com"])
+
+        with patch("node_editor.utils.mail.smtp.get_connection") as connect:
+            connect.return_value.send_messages.return_value = 1
+            smtp.send_message(message)
+
+        payload = connect.return_value.send_messages.call_args[0][0][0]
+        self.assertIn("blind@e.com", payload.recipients())
+        self.assertIn("someone@example.com", payload.recipients())
+        self.assertIsNone(payload.message()["Bcc"])
+
+    def test_the_envelope_sender_is_the_authenticated_account(self):
+        """Gmail rejects a MAIL FROM it has not verified, whatever From says."""
+        message = self._message()
+
+        with patch("node_editor.utils.mail.smtp.get_connection") as connect:
+            connect.return_value.send_messages.return_value = 1
+            smtp.send_message(message)
+
+        payload = connect.return_value.send_messages.call_args[0][0][0]
+        self.assertEqual(payload.from_email, smtp.DEFAULT_SENDER)
+
+    def test_a_refused_login_names_the_app_password(self):
+        """
+        The overwhelmingly likely cause is the account password being used
+        where an app password is required, so the error says so rather than
+        repeating Google's opaque 535.
+        """
+        message = self._message()
+        failure = smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted")
+
+        with patch("node_editor.utils.mail.smtp.get_connection") as connect:
+            connect.return_value.send_messages.side_effect = failure
+            with self.assertRaisesMessage(smtp.MailError, "app password"):
+                smtp.send_message(message)
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+        EMAIL_HOST="smtp.gmail.com",
+        EMAIL_PORT=587,
+        EMAIL_USE_TLS=True,
+        EMAIL_HOST_USER=smtp.DEFAULT_SENDER,
+        EMAIL_HOST_PASSWORD="app-password",
+    )
+    def test_the_real_django_smtp_backend_can_serialize_the_message(self):
+        """
+        The one path a mocked connection cannot check.
+
+        Django's SMTP backend serializes with as_bytes(linesep="\\r\\n"), a
+        keyword the standard library's EmailMessage does not accept — so every
+        send died with TypeError while every test that patched get_connection
+        passed. This drives the real backend and mocks only the socket.
+        """
+        message = self._message(cc=["c@d.com"], bcc=["blind@e.com"])
+
+        # Django derives the SMTP EHLO name from socket.getfqdn(), which is
+        # broken on some dev machines (a doubled dot is an empty DNS label and
+        # the idna encode raises). Pinned so this asserts on serialization
+        # rather than on whatever the host calls itself.
+        class _FixedName:
+            def get_fqdn(self):
+                return "ruzivoflow.test"
+
+        with patch("django.core.mail.backends.smtp.smtplib.SMTP") as server, \
+                patch("django.core.mail.backends.smtp.DNS_NAME", _FixedName()):
+            smtp.send_message(message)
+
+        from_addr, recipients, raw = server.return_value.sendmail.call_args[0]
+
+        self.assertEqual(from_addr, smtp.DEFAULT_SENDER)
+        self.assertIn("blind@e.com", recipients)
+        # SMTP requires CRLF, which is the whole reason for the linesep kwarg.
+        self.assertIn(b"\r\n", raw)
+        self.assertNotIn(b"Bcc:", raw)
+        self.assertIn(b"Q1 numbers", raw)
+
+    def test_an_unreachable_server_is_reported_as_such(self):
+        message = self._message()
+
+        with patch("node_editor.utils.mail.smtp.get_connection") as connect:
+            connect.return_value.send_messages.side_effect = OSError("timed out")
+            with self.assertRaisesMessage(smtp.MailError, "Could not reach the mail server"):
+                smtp.send_message(message)
 
 
 class BodyCompositionTestCase(TestCase):
@@ -584,7 +686,7 @@ class SendMailNodeTestCase(TestCase):
         """
         self._report_parent(html_id="rep8")
 
-        with patch(_SEND, side_effect=gmail.GmailError("Recipient address rejected")), \
+        with patch(_SEND, side_effect=smtp.MailError("Recipient address rejected")), \
                 patch(_ALIAS, return_value={"ok": True}):
             result = send_mail(self._form_data())
 
@@ -615,95 +717,100 @@ class SendMailNodeTestCase(TestCase):
 
 
 class SenderAliasTestCase(SimpleTestCase):
-    """The check that catches recipients seeing the raw Gmail address."""
+    """
+    The check that catches recipients seeing the raw Gmail address.
 
-    def test_an_unlisted_alias_is_reported_as_not_ok(self):
-        with patch(
-            "node_editor.utils.mail.gmail._authorized_request"
-        ) as request:
-            request.return_value.json.return_value = {
-                "sendAs": [{"sendAsEmail": "ringazm@gmail.com", "isPrimary": True}]
-            }
-            status = gmail.verify_sender_alias()
+    Over SMTP the alias list cannot be read back (that was a Gmail API call),
+    so this is a comparison of the two configured addresses: it reports what
+    has to be true, and the node shows that as a warning.
+    """
+
+    @override_settings(
+        MAIL_FROM_ADDRESS=smtp.DEFAULT_FROM_ADDRESS,
+        EMAIL_HOST_USER=smtp.DEFAULT_SENDER,
+    )
+    def test_a_from_address_other_than_the_account_is_reported_as_not_ok(self):
+        status = smtp.verify_sender_alias()
 
         self.assertIs(status["ok"], False)
         self.assertIn("rewrite the From header", status["detail"])
+        self.assertIn(smtp.DEFAULT_SENDER, status["detail"])
 
-    def test_a_verified_alias_is_ok(self):
-        with patch(
-            "node_editor.utils.mail.gmail._authorized_request"
-        ) as request:
-            request.return_value.json.return_value = {
-                "sendAs": [
-                    {"sendAsEmail": "ringazm@gmail.com", "isPrimary": True},
-                    {
-                        "sendAsEmail": gmail.DEFAULT_FROM_ADDRESS,
-                        "verificationStatus": "accepted",
-                    },
-                ]
-            }
-            status = gmail.verify_sender_alias()
+    @override_settings(
+        MAIL_FROM_ADDRESS=smtp.DEFAULT_SENDER,
+        EMAIL_HOST_USER=smtp.DEFAULT_SENDER,
+    )
+    def test_sending_as_the_account_itself_is_ok(self):
+        status = smtp.verify_sender_alias()
 
         self.assertIs(status["ok"], True)
 
-    def test_a_registered_but_unconfirmed_alias_is_reported_as_not_ok(self):
-        with patch(
-            "node_editor.utils.mail.gmail._authorized_request"
-        ) as request:
-            request.return_value.json.return_value = {
-                "sendAs": [
-                    {
-                        "sendAsEmail": gmail.DEFAULT_FROM_ADDRESS,
-                        "verificationStatus": "pending",
-                    },
-                ]
-            }
-            status = gmail.verify_sender_alias()
+    @override_settings(
+        MAIL_FROM_ADDRESS=smtp.DEFAULT_SENDER.upper(),
+        EMAIL_HOST_USER=smtp.DEFAULT_SENDER,
+    )
+    def test_the_comparison_ignores_case(self):
+        self.assertIs(smtp.verify_sender_alias()["ok"], True)
 
+    @override_settings(MAIL_FROM_ADDRESS="", DEFAULT_FROM_EMAIL="", EMAIL_HOST_USER="")
+    def test_empty_settings_fall_back_to_the_module_defaults(self):
+        """
+        There is no "could not check" answer: an unset address resolves to the
+        module constant, so the comparison always has two addresses to make.
+        """
+        status = smtp.verify_sender_alias()
+
+        self.assertEqual(status["from_address"], smtp.DEFAULT_FROM_ADDRESS)
+        self.assertEqual(status["account"], smtp.DEFAULT_SENDER)
         self.assertIs(status["ok"], False)
-        self.assertIn("not verified", status["detail"])
-
-    def test_being_unable_to_check_is_unknown_rather_than_a_failure(self):
-        """
-        A refresh token minted before the settings scope existed cannot read
-        the alias list. Not being able to check is not evidence of a problem.
-        """
-        with patch(
-            "node_editor.utils.mail.gmail._authorized_request",
-            side_effect=gmail.GmailError("insufficient scope"),
-        ):
-            status = gmail.verify_sender_alias()
-
-        self.assertIsNone(status["ok"])
 
 
-class GmailConfigurationTestCase(SimpleTestCase):
-    def setUp(self):
-        gmail.reset_token_cache()
+class SmtpConfigurationTestCase(SimpleTestCase):
+    """
+    What the node says when the server has no mail credentials.
 
-    def tearDown(self):
-        gmail.reset_token_cache()
+    The backends that deliver nowhere are exempt: a dev checkout on the console
+    backend, and the test suite on locmem, must not be told to go generate an
+    app password for mail that is never transmitted.
+    """
 
-    def test_a_missing_refresh_token_names_what_to_do(self):
-        with patch.dict(
-            "os.environ",
-            {"GMAIL_CLIENT_ID": "id", "GMAIL_CLIENT_SECRET": "secret", "GMAIL_REFRESH_TOKEN": ""},
-        ):
-            with self.assertRaisesMessage(gmail.GmailError, "gmail_authorize"):
-                gmail.access_token()
+    _SMTP = "django.core.mail.backends.smtp.EmailBackend"
 
-    def test_a_revoked_token_is_reported_as_needing_re_authorization(self):
-        response = type(
-            "R", (), {
-                "status_code": 400,
-                "json": lambda self: {"error": "invalid_grant"},
-                "text": "invalid_grant",
-                "content": b"{}",
-            },
-        )()
-        with patch.dict(
-            "os.environ",
-            {"GMAIL_CLIENT_ID": "id", "GMAIL_CLIENT_SECRET": "s", "GMAIL_REFRESH_TOKEN": "r"},
-        ), patch("requests.post", return_value=response):
-            with self.assertRaisesMessage(gmail.GmailError, "no longer valid"):
-                gmail.access_token()
+    @override_settings(
+        EMAIL_BACKEND=_SMTP,
+        EMAIL_HOST="smtp.gmail.com",
+        EMAIL_HOST_USER="ringazm@gmail.com",
+        EMAIL_HOST_PASSWORD="",
+    )
+    def test_a_missing_password_names_what_to_do(self):
+        self.assertFalse(smtp.is_configured())
+        with self.assertRaisesMessage(smtp.MailError, "app password"):
+            smtp._require_config()
+
+    @override_settings(
+        EMAIL_BACKEND=_SMTP,
+        EMAIL_HOST="smtp.gmail.com",
+        EMAIL_HOST_USER="ringazm@gmail.com",
+        EMAIL_HOST_PASSWORD="",
+    )
+    def test_the_missing_setting_is_named_by_its_env_var(self):
+        with self.assertRaisesMessage(smtp.MailError, "EMAIL_HOST_PASSWORD"):
+            smtp._require_config()
+
+    @override_settings(
+        EMAIL_BACKEND=_SMTP,
+        EMAIL_HOST="smtp.gmail.com",
+        EMAIL_HOST_USER="ringazm@gmail.com",
+        EMAIL_HOST_PASSWORD="app-password",
+    )
+    def test_full_smtp_credentials_are_configured(self):
+        self.assertTrue(smtp.is_configured())
+
+    @override_settings(
+        EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend",
+        EMAIL_HOST_USER="",
+        EMAIL_HOST_PASSWORD="",
+    )
+    def test_the_console_backend_needs_no_credentials(self):
+        self.assertTrue(smtp.is_configured())
+        smtp._require_config()  # does not raise

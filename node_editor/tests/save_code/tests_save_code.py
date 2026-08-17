@@ -2667,10 +2667,10 @@ class SaveCodeCompilerTests(unittest.TestCase):
 
     def test_send_mail_export_sends_over_smtp_with_the_table_attached(self):
         """
-        The live node sends through the Gmail API on a refresh token that
-        belongs to the Ruzivoflow deployment, not to whoever downloads this
-        script — so the export emits the standard-library equivalent, with
-        credentials read from the environment rather than baked in.
+        The live node sends over SMTP on an app password that belongs to the
+        Ruzivoflow deployment, not to whoever downloads this script — so the
+        export emits the standard-library equivalent, with credentials read
+        from the environment rather than baked in.
         """
         node = {"id": "mail1", "type": "send_mail", "name": "Email Client"}
         params = {

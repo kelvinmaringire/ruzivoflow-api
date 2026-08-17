@@ -25,7 +25,66 @@ DEBUG = os.getenv("DJANGO_DEBUG", "True") == "True"
 # cover every host this is served on (see .env).
 ALLOWED_HOSTS = ["*"]
 
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# --- Python Code node sandbox ----------------------------------------------
+# What one execution of user-supplied Python may consume. The memory ceiling
+# is the one that protects the host: without it a single `[0] * 10**10` can
+# exhaust the VPS and leave the kernel's OOM killer to pick a victim, which is
+# as likely to be Postgres as the runaway itself. See
+# node_editor/utils/miscellaneous/python_code/limits.py for why memory is
+# capped by watching RSS rather than with RLIMIT_AS.
+#
+# The floor is roughly 124 MB — the measured cost of the interpreter, pandas,
+# pyarrow and one parquet write — so 512 MB leaves ~380 MB for user data.
+# Raise it only with the box's total RAM and the worker concurrency in mind:
+# every concurrently running Python Code node can claim this much at once.
+PYTHON_NODE_MEMORY_LIMIT_MB = int(os.getenv("PYTHON_NODE_MEMORY_LIMIT_MB", "512"))
+PYTHON_NODE_TIMEOUT_SECONDS = int(os.getenv("PYTHON_NODE_TIMEOUT_SECONDS", "60"))
+# Above the wall clock on purpose: a CPU-bound job should hit the timeout and
+# its clearer message first, leaving RLIMIT_CPU as the kernel-enforced
+# backstop for when the parent is too wedged to enforce anything.
+PYTHON_NODE_CPU_SECONDS = int(os.getenv("PYTHON_NODE_CPU_SECONDS", "90"))
+
+
+# --- Email ----------------------------------------------------------------
+# One SMTP account backs both the account emails (password resets) and the
+# Send Mail node. Gmail is reached over SMTP with an app password rather than
+# the Gmail API: the API needs an OAuth client whose refresh token has to be
+# re-minted by hand whenever it is revoked, and this app sends as one fixed
+# account, so the extra moving parts bought nothing.
+#
+# The default backend stays the console one, so a checkout with no credentials
+# in .env prints mail instead of failing — set EMAIL_BACKEND in .env to send
+# for real.
+def _env_flag(name: str, default: str = "False") -> bool:
+    return os.getenv(name, default).strip().lower() in ("true", "1", "yes", "on")
+
+
+EMAIL_BACKEND = os.getenv(
+    "EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend"
+)
+EMAIL_HOST = os.getenv("EMAIL_HOST", "smtp.gmail.com")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_USE_TLS = _env_flag("EMAIL_USE_TLS", "True")
+# Port 465 is implicit TLS; 587 is STARTTLS. Django rejects both flags at once.
+EMAIL_USE_SSL = _env_flag("EMAIL_USE_SSL")
+if EMAIL_USE_SSL:
+    EMAIL_USE_TLS = False
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+# A Google *app password* (16 characters, generated at
+# myaccount.google.com/apppasswords with 2-Step Verification on). A normal
+# account password is refused by smtp.gmail.com.
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "30"))
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "") or (
+    EMAIL_HOST_USER or "no-reply@ruzivoflow.com"
+)
+
+# What recipients see on Send Mail node messages. Gmail rewrites From to the
+# authenticated account unless this address is a verified "Send mail as" alias
+# on it, so it defaults to the account itself rather than to an address that
+# would silently not be used — see node_editor/utils/mail/gmail.py.
+MAIL_FROM_ADDRESS = os.getenv("MAIL_FROM_ADDRESS", "") or DEFAULT_FROM_EMAIL
+MAIL_FROM_NAME = os.getenv("MAIL_FROM_NAME", "") or "Ruzivoflow"
 
 
 # Application definition

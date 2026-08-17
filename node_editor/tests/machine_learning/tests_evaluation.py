@@ -9,12 +9,15 @@ preprocessor output are the load-bearing parts here. The metrics themselves
 also have to degrade gracefully: a test split that happens to contain one class
 cannot produce a ROC AUC, and reporting one anyway would be a lie.
 """
+from unittest import mock
+
 import numpy as np
 import pandas as pd
 from django.test import SimpleTestCase
 
 from node_editor.utils.machine_learning.evaluation import (
     _assert_artifact_leak_safe,
+    _build_response_data,
     _classification_metrics,
     _confusion_matrix_figure,
     _dark_layout,
@@ -29,6 +32,7 @@ from node_editor.utils.machine_learning.evaluation import (
     _target_from_train_config,
     _task_type_from_train_config,
 )
+from node_editor.utils.plotly_table import PREVIEW_MAX_ROWS
 
 
 class _EncoderStub:
@@ -434,3 +438,66 @@ class ChartLayoutTests(SimpleTestCase):
         )
 
         self.assertEqual(fig["data"][0]["text"][0][0], "2")
+
+
+class HoldoutPreviewTests(SimpleTestCase):
+    """
+    The panel has no way to read a parquet itself, so the holdout rows it shows
+    have to travel in response_data. They cannot ride on `plotly_figure` — that
+    key already carries the evaluation chart, and the panel would show one in
+    place of the other.
+    """
+
+    HOLDOUT = pd.DataFrame({"age": [31, 44, 25], "churned": [0, 1, 0]})
+
+    def _build(self, *, form_data=None, figures=None, test_parquet_file_id=20):
+        cfg = {"status": "not_executed"}
+        if test_parquet_file_id is not None:
+            cfg["test_parquet_file_id"] = test_parquet_file_id
+
+        doc = mock.MagicMock(id=20, title="test.parquet")
+        doc.file.url = "/media/test.parquet"
+
+        with mock.patch(
+            "node_editor.utils.machine_learning.evaluation.Document"
+        ) as document, mock.patch(
+            "node_editor.utils.machine_learning.evaluation.pd.read_parquet",
+            return_value=self.HOLDOUT,
+        ):
+            document.objects.get.return_value = doc
+            return _build_response_data(cfg, figures=figures, form_data=form_data)
+
+    def test_the_holdout_rows_are_previewed_as_a_table(self):
+        trace = self._build()["holdout_preview"]["data"][0]
+
+        self.assertEqual(trace["type"], "table")
+        self.assertEqual(list(trace["header"]["values"]), [["age"], ["churned"]])
+        self.assertEqual(list(trace["cells"]["values"][0]), ["31", "44", "25"])
+
+    def test_the_preview_defaults_to_the_shared_row_cap(self):
+        self.assertEqual(self._build()["preview_max_rows"], PREVIEW_MAX_ROWS)
+
+    def test_the_row_count_the_panel_asked_for_is_honoured(self):
+        result = self._build(form_data={"preview_max_rows": 5})
+
+        self.assertEqual(result["preview_max_rows"], 5)
+
+    def test_an_unusable_row_count_falls_back_to_the_default(self):
+        result = self._build(form_data={"preview_max_rows": 99})
+
+        self.assertEqual(result["preview_max_rows"], PREVIEW_MAX_ROWS)
+
+    def test_the_evaluation_chart_keeps_the_figure_keys(self):
+        chart = {"data": [{"type": "heatmap", "z": [[1, 0], [0, 1]]}]}
+
+        result = self._build(figures={"confusion_matrix": chart})
+
+        self.assertEqual(result["plotly_figure"], chart)
+        self.assertEqual(result["figure"], chart)
+        self.assertEqual(result["holdout_preview"]["data"][0]["type"], "table")
+
+    def test_a_node_with_no_holdout_yet_previews_nothing(self):
+        result = self._build(test_parquet_file_id=None)
+
+        self.assertNotIn("holdout_preview", result)
+        self.assertNotIn("preview_max_rows", result)

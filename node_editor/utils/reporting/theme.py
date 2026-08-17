@@ -20,6 +20,12 @@ PAPER_ALT = "#f1f5f9"    # zebra striping / table header fill
 ACCENT = "#0369a1"       # headings and the cover rule
 ACCENT_SOFT = "#e0f2fe"
 
+# The orange in the Ruzivoflow mark (assets/ruzivoflow-logo.png), used for the
+# letterhead rule so the band under the logo reads as part of the logo rather
+# than as the first heading. Kept off body text: at 10pt on white it is well
+# under the contrast floor that ACCENT clears comfortably.
+BRAND = "#ff9800"
+
 # Categorical series colours: Okabe–Ito, which stays distinguishable under all
 # common colour-vision deficiencies and in greyscale print.
 SERIES = (

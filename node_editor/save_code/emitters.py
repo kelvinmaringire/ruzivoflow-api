@@ -51,13 +51,13 @@ def _filepath(params: dict, *, default: str = "data.json") -> str:
 
 def _mail_recipients(raw: Any) -> List[str]:
     """send_mail's To/Cc as a plain list, via the node's own parser."""
-    from node_editor.utils.mail.gmail import parse_recipients
+    from node_editor.utils.mail.smtp import parse_recipients
 
     return parse_recipients(raw)
 
 
 def _mail_from_default() -> str:
-    from node_editor.utils.mail.gmail import DEFAULT_FROM_ADDRESS
+    from node_editor.utils.mail.smtp import DEFAULT_FROM_ADDRESS
 
     return DEFAULT_FROM_ADDRESS
 
@@ -991,12 +991,12 @@ def emit_step(
             ]
         lines.append(f"print('report written to', {STEM}_path)")
     elif ntype == "send_mail":
-        # The live node sends through the Gmail API on a refresh token that
-        # belongs to the Ruzivoflow deployment — it is not the script author's
-        # to use, and ir.py redacts it out of the export anyway. So this emits
-        # the equivalent every Python install can actually run: smtplib with
-        # the standard library's EmailMessage, reading credentials from the
-        # environment so nothing secret is baked into the file.
+        # The live node sends over SMTP on an app password that belongs to the
+        # Ruzivoflow deployment — it is not the script author's to use, and
+        # ir.py redacts it out of the export anyway. So this emits the same
+        # thing with credentials the reader supplies: smtplib and the standard
+        # library's EmailMessage, reading them from the environment so nothing
+        # secret is baked into the file.
         to = _mail_recipients(pick(params, "to", default=""))
         cc = _mail_recipients(pick(params, "cc", default=""))
         subject = str(pick(params, "subject", default="") or "Ruzivoflow export")

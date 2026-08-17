@@ -22,6 +22,7 @@ from node_editor.utils.miscellaneous.python_code.ai import (
     extract_python_code,
     generate_python_code,
 )
+from node_editor.utils.miscellaneous.python_code.limits import GuardedResult, GuardOutcome
 from node_editor.utils.miscellaneous.python_code.node import (
     _error_response,
     _load_input_dataframe,
@@ -171,7 +172,7 @@ class PythonCodeDispatcherTestCase(SimpleTestCase):
         self.assertEqual(result['error'], 'No code provided.')
 
     def test_unsafe_code_is_refused_without_spawning_a_subprocess(self):
-        with patch(f'{NODE_MODULE}.subprocess.run') as run:
+        with patch(f'{NODE_MODULE}.limits_util.run_guarded') as run:
             result = python_code({
                 'input_data': INPUT_DATA,
                 'code': 'import os\noutput_df = input_df',
@@ -204,20 +205,74 @@ class PythonCodeDispatcherTestCase(SimpleTestCase):
             })
         self.assertIs(result, failure)
 
-    def test_timeout_is_reported_with_the_configured_limit(self):
-        import subprocess
-
+    def _run_with_guard_result(self, guard_result):
+        """Drive the handler with the subprocess guard stubbed to one outcome."""
         with patch(f'{NODE_MODULE}.NodeItem.objects') as node_objects, \
                 patch(f'{NODE_MODULE}._load_input_dataframe',
                       return_value=(pd.DataFrame({'a': [1], 'b': [2]}), None)), \
-                patch(f'{NODE_MODULE}.subprocess.run',
-                      side_effect=subprocess.TimeoutExpired(cmd='python', timeout=60)):
+                patch(f'{NODE_MODULE}.limits_util.run_guarded', return_value=guard_result):
             node_objects.get.return_value = _fake_node()
-            result = python_code({
+            return python_code({
                 'input_data': INPUT_DATA, 'code': SAFE_CODE, 'node_item_id': 1,
             })
+
+    def test_timeout_is_reported_with_the_configured_limit(self):
+        result = self._run_with_guard_result(GuardedResult(
+            outcome=GuardOutcome.TIMED_OUT,
+            returncode=-9, stdout='', stderr='', peak_rss_bytes=0,
+        ))
+
         self.assertEqual(result['status'], 'error')
         self.assertIn('timed out', result['error'])
+
+    def test_running_out_of_memory_names_the_limit_and_what_to_do(self):
+        """
+        The message a user sees after a memory bomb. It has to name the cap —
+        the number is configurable per deployment — and suggest the fix, since
+        "out of memory" alone tells nobody which of their lines to change.
+        """
+        result = self._run_with_guard_result(GuardedResult(
+            outcome=GuardOutcome.OUT_OF_MEMORY,
+            returncode=-9, stdout='', stderr='', peak_rss_bytes=600 * 1024 * 1024,
+        ))
+
+        self.assertEqual(result['status'], 'error')
+        self.assertIn('Ran out of memory', result['error'])
+        self.assertIn('MB', result['error'])
+        self.assertIn('fewer rows', result['error'])
+
+    def test_a_signal_kill_names_the_limit_rather_than_an_empty_stderr(self):
+        """
+        RLIMIT_CPU kills the child outright, so there is no traceback to
+        report. Falling through to the stderr branch would surface "Process
+        exited with code -24", which tells the user nothing.
+
+        POSIX-only: signal numbers are not portable, and SIGXCPU does not
+        exist on the Windows dev host where this suite also runs.
+        """
+        import signal
+
+        if not hasattr(signal, 'SIGXCPU'):
+            self.skipTest('SIGXCPU is POSIX-only')
+
+        result = self._run_with_guard_result(GuardedResult(
+            outcome=GuardOutcome.COMPLETED,
+            returncode=-int(signal.SIGXCPU), stdout='', stderr='', peak_rss_bytes=0,
+        ))
+
+        self.assertEqual(result['status'], 'error')
+        self.assertIn('CPU time limit', result['error'])
+
+    def test_an_ordinary_failure_still_reports_the_last_stderr_line(self):
+        """A plain exception in user code must not be relabelled as a limit."""
+        result = self._run_with_guard_result(GuardedResult(
+            outcome=GuardOutcome.COMPLETED,
+            returncode=1, stdout='', stderr='Traceback...\nKeyError: "nope"',
+            peak_rss_bytes=0,
+        ))
+
+        self.assertEqual(result['status'], 'error')
+        self.assertIn('KeyError', result['error'])
 
 
 class PythonCodeExecutionTestCase(SimpleTestCase):

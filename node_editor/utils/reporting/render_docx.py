@@ -18,12 +18,18 @@ from docx.enum.section import WD_SECTION
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.shared import Inches, Pt, RGBColor
 
+from node_editor.utils.reporting import branding
 from node_editor.utils.reporting import charts as chart_utils
 from node_editor.utils.reporting import sections as section_utils
 from node_editor.utils.reporting import theme
 
 CONTENT_WIDTH_IN = 6.3
 TABLE_STYLE = "Light Grid Accent 1"
+
+#: Letterhead mark on the opening page, and the smaller one repeated in the
+#: Word page header. Both in inches, matching the PDF's proportions.
+LOGO_WIDTH_IN = 2.05
+RUNNING_LOGO_WIDTH_IN = 0.95
 
 
 def _rgb(hex_color: str) -> RGBColor:
@@ -84,8 +90,101 @@ def _add_bullets(document, items: List[str]) -> None:
         document.add_paragraph(str(item), style="List Bullet")
 
 
+def _add_letterhead(document) -> None:
+    """
+    The logo and contact block that open the document.
+
+    A borderless two-column table, for the same reason the PDF uses one: the
+    mark has to sit on the left and the contact details hard against the right
+    on a single optical line. Word has no other way to put two blocks
+    side-by-side that survives being edited afterwards — which is the entire
+    reason this format exists.
+    """
+    details = branding.contact()
+    lines = branding.contact_lines(details)
+
+    band = document.add_table(rows=1, cols=2)
+    # Normal Table draws no borders, which is what a layout table wants.
+    band.style = document.styles["Normal Table"]
+    band.autofit = False
+
+    left, right = band.rows[0].cells
+    left.width = Inches(3.0)
+    right.width = Inches(3.3)
+
+    logo = branding.logo_path()
+    left_paragraph = left.paragraphs[0]
+    if logo is not None:
+        left_paragraph.add_run().add_picture(str(logo), width=Inches(LOGO_WIDTH_IN))
+    else:
+        brand_run = left_paragraph.add_run(details.brand)
+        brand_run.bold = True
+        brand_run.font.size = Pt(20)
+        brand_run.font.color.rgb = _rgb(theme.INK)
+
+    right_paragraph = right.paragraphs[0]
+    right_paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    if logo is None:
+        # Only without the mark: with it, the name is already set in type on
+        # the other side of the same line.
+        brand = right_paragraph.add_run(details.brand)
+        brand.bold = True
+        brand.font.size = Pt(10)
+        brand.font.color.rgb = _rgb(theme.INK)
+    for index, line in enumerate(lines):
+        prefix = "" if (logo is not None and index == 0) else "\n"
+        run = right_paragraph.add_run(prefix + line)
+        run.font.size = Pt(8)
+        run.font.color.rgb = _rgb(theme.INK_SOFT)
+
+    # The brand rule under the band, drawn as a filled single-cell table
+    # because python-docx exposes no paragraph border API.
+    rule = document.add_table(rows=1, cols=1)
+    rule.style = document.styles["Normal Table"]
+    _shade_cell(rule.rows[0].cells[0], theme.BRAND)
+    rule.rows[0].height = Pt(2)
+    rule.rows[0].cells[0].paragraphs[0].paragraph_format.space_after = Pt(0)
+
+
+def _shade_cell(cell, hex_color: str) -> None:
+    """Fill a table cell — the only way to draw a horizontal rule in a .docx."""
+    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement
+
+    shading = OxmlElement("w:shd")
+    shading.set(qn("w:val"), "clear")
+    shading.set(qn("w:color"), "auto")
+    shading.set(qn("w:fill"), hex_color.lstrip("#").upper())
+    cell._tc.get_or_add_tcPr().append(shading)
+
+
+def _add_running_header(document) -> None:
+    """
+    Put the mark and the report title in Word's own page header.
+
+    Word repeats a section header on every page of that section, which is what
+    makes this the DOCX equivalent of the PDF's per-page furniture — and it
+    survives the reader adding pages, which body content faking a header does
+    not. The first section is skipped: its opening page already carries the
+    full letterhead, and repeating the mark twice on one page looks like a
+    mistake.
+    """
+    logo = branding.logo_path()
+    details = branding.contact()
+
+    for section in document.sections[1:]:
+        section.header.is_linked_to_previous = False
+        paragraph = section.header.paragraphs[0]
+        paragraph.text = ""
+        if logo is not None:
+            paragraph.add_run().add_picture(str(logo), width=Inches(RUNNING_LOGO_WIDTH_IN))
+        label = paragraph.add_run(f"   {details.brand}")
+        label.font.size = Pt(8)
+        label.font.color.rgb = _rgb(theme.INK_SOFT)
+
+
 def _add_cover(document, model, sections) -> None:
-    for _ in range(4):
+    for _ in range(2):
         document.add_paragraph()
 
     title = document.add_paragraph()
@@ -167,8 +266,12 @@ def render_docx(model, narrative, *, sections=None, chart_theme: str = "print") 
     core.author = model.author or "Ruzivoflow"
     core.comments = f"Generated from the {model.workflow_name} workflow."
 
+    _add_letterhead(document)
+
     if sections.get("cover"):
         _add_cover(document, model, sections)
+    else:
+        document.add_paragraph()
 
     if sections.get("executive_summary") and narrative.executive_summary:
         document.add_heading("Executive Summary", level=1)
@@ -264,6 +367,9 @@ def render_docx(model, narrative, *, sections=None, chart_theme: str = "print") 
             + ("Gemini" if narrative.generated_by == "gemini" else "Ruzivoflow")
             + " from this workflow's own outputs.",
         )
+
+    # Last, so every section that the body created already exists.
+    _add_running_header(document)
 
     buffer = io.BytesIO()
     document.save(buffer)

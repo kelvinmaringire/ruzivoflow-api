@@ -312,7 +312,7 @@ def describe_node(node_type: str, form_data: Optional[dict], response_data: Opti
         # Recipient addresses are deliberately counted, not listed: a report is
         # a shareable document, and printing who it was emailed to inside it
         # discloses a distribution list to everyone who later receives it.
-        from node_editor.utils.mail.gmail import parse_recipients
+        from node_editor.utils.mail.smtp import parse_recipients
 
         count = len(parse_recipients(form_data.get("to"))) + len(
             parse_recipients(form_data.get("cc"))

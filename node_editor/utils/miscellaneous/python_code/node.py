@@ -4,7 +4,6 @@ Returns response_data with html_table, stats, parquet for pipeline compatibility
 """
 import io
 import os
-import subprocess
 import sys
 import tempfile
 import time
@@ -17,6 +16,7 @@ from wagtail.documents.models import Document
 from wagtail.models import Collection
 
 from node_editor.models import NodeItem
+from node_editor.utils.miscellaneous.python_code import limits as limits_util
 from node_editor.utils.miscellaneous.python_code.sandbox import SecurityError, validate_user_code
 from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
@@ -24,7 +24,6 @@ from node_editor.utils.plotly_table import (
 )
 from node_editor.utils.parquet_io import get_parquet_collection
 
-DEFAULT_TIMEOUT = 60
 RUNNER_MODULE = 'node_editor.utils.miscellaneous.python_code.runner'
 
 
@@ -141,9 +140,8 @@ def python_code(form_data):
     if err is not None:
         return err
 
-    timeout_seconds = getattr(
-        settings, 'PYTHON_NODE_TIMEOUT_SECONDS', DEFAULT_TIMEOUT
-    )
+    limits = limits_util.resolve_limits(settings)
+    timeout_seconds = limits.wall_seconds
 
     start = time.perf_counter()
     stdout = ''
@@ -163,12 +161,13 @@ def python_code(form_data):
             if not existing_pythonpath
             else f'{project_root}{os.pathsep}{existing_pythonpath}'
         )
+        limits_util.child_env(env, limits)
 
         try:
             input_df.to_parquet(input_path, index=False, engine='pyarrow')
             code_path.write_text(code, encoding='utf-8')
 
-            result = subprocess.run(
+            result = limits_util.run_guarded(
                 [
                     sys.executable,
                     '-m',
@@ -177,30 +176,47 @@ def python_code(form_data):
                     str(output_path),
                     str(code_path),
                 ],
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
+                limits=limits,
                 cwd=str(tmp),
                 env=env,
             )
             stdout = result.stdout or ''
             stderr = result.stderr or ''
-        except subprocess.TimeoutExpired as e:
-            elapsed_ms = int((time.perf_counter() - start) * 1000)
-            return _error_response(
-                f'Execution timed out after {timeout_seconds} seconds.',
-                stdout=getattr(e, 'stdout', '') or '',
-                stderr=getattr(e, 'stderr', '') or '',
-                execution_time_ms=elapsed_ms,
-            )
         except Exception as e:
             elapsed_ms = int((time.perf_counter() - start) * 1000)
             return _error_response(str(e), execution_time_ms=elapsed_ms)
 
         elapsed_ms = int((time.perf_counter() - start) * 1000)
 
+        if result.outcome == limits_util.GuardOutcome.OUT_OF_MEMORY:
+            return _error_response(
+                f'Ran out of memory: the code used more than the '
+                f'{limits.memory_mb} MB allowed for a Python Code node. '
+                'Work on fewer rows at a time, or drop columns you do not need.',
+                stdout=stdout,
+                stderr=stderr,
+                execution_time_ms=elapsed_ms,
+            )
+
+        if result.outcome == limits_util.GuardOutcome.TIMED_OUT:
+            return _error_response(
+                f'Execution timed out after {timeout_seconds} seconds.',
+                stdout=stdout,
+                stderr=stderr,
+                execution_time_ms=elapsed_ms,
+            )
+
         if result.returncode != 0:
-            error_msg = stderr.strip().split('\n')[-1] if stderr else f'Process exited with code {result.returncode}'
+            # A signal means a limit did the killing, and the child got no
+            # chance to write a traceback — so say what killed it rather than
+            # reporting an empty stderr as the error.
+            killed_by = limits_util.describe_signal(result.returncode)
+            if killed_by:
+                error_msg = f'The code was stopped by {killed_by}.'
+            elif stderr:
+                error_msg = stderr.strip().split('\n')[-1]
+            else:
+                error_msg = f'Process exited with code {result.returncode}'
             return _error_response(
                 error_msg,
                 stdout=stdout,

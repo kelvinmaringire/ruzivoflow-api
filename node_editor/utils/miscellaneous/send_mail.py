@@ -44,7 +44,7 @@ import pandas as pd
 from wagtail.documents.models import Document
 
 from node_editor.models import NodeItem
-from node_editor.utils.mail import gmail
+from node_editor.utils.mail import smtp
 from node_editor.utils.mail.signature import footer_contact, signature_html, signature_text
 from node_editor.utils.plotly_table import table_preview_payload
 
@@ -370,20 +370,20 @@ def send_mail(form_data: dict) -> dict:
 
         node_item = NodeItem.objects.select_related("parent").get(id=node_item_id)
 
-        to = gmail.parse_recipients(form_data.get("to"))
-        cc = gmail.parse_recipients(form_data.get("cc"))
-        bcc = gmail.parse_recipients(form_data.get("bcc"))
+        to = smtp.parse_recipients(form_data.get("to"))
+        cc = smtp.parse_recipients(form_data.get("cc"))
+        bcc = smtp.parse_recipients(form_data.get("bcc"))
         if not to:
             raise ValueError("At least one recipient is required in the To field.")
-        gmail.validate_recipients(to, field="To")
-        gmail.validate_recipients(cc, field="Cc")
-        gmail.validate_recipients(bcc, field="Bcc")
+        smtp.validate_recipients(to, field="To")
+        smtp.validate_recipients(cc, field="Cc")
+        smtp.validate_recipients(bcc, field="Bcc")
 
         subject = _subject(form_data)
         attachment, df, kind = resolve_attachment(form_data, node_item)
         text_body, html_body = build_bodies(_clean(form_data.get("body")), attachment)
 
-        message = gmail.build_message(
+        message = smtp.build_message(
             to=to,
             cc=cc,
             bcc=bcc,
@@ -394,8 +394,8 @@ def send_mail(form_data: dict) -> dict:
         )
 
         try:
-            result = gmail.send_message(message)
-        except gmail.GmailError as exc:
+            result = smtp.send_message(message)
+        except smtp.MailError as exc:
             # A delivery failure is the user's problem to fix (a wrong address,
             # an oversized attachment, an expired token) — surface it inline on
             # the node like write_sql does with a bad connection, rather than
@@ -417,7 +417,7 @@ def send_mail(form_data: dict) -> dict:
             "cc": cc,
             "bcc": bcc,
             "subject": subject,
-            "from": gmail.from_header(),
+            "from": smtp.from_header(),
             "attachment_kind": kind,
             "attachment_name": attachment["filename"] if attachment else "",
             "attachment_bytes": len(attachment["content"]) if attachment else 0,
@@ -452,7 +452,7 @@ def send_mail(form_data: dict) -> dict:
 def _sender_alias_warning() -> str:
     """The send-as alias problem to show on the node, or "" when there is none."""
     try:
-        status = gmail.verify_sender_alias()
+        status = smtp.verify_sender_alias()
     except Exception:  # noqa: BLE001
         return ""
     return "" if status.get("ok") in (True, None) else str(status.get("detail") or "")

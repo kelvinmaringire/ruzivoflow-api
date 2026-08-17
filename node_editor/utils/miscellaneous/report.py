@@ -171,7 +171,16 @@ def report(form_data: dict) -> dict:
             "mime_type": MIME_TYPES[fmt],
             "size_bytes": len(content),
             "report": {
+                # Title, subtitle, author and workflow are echoed back rather
+                # than left to the panel's own form state: the panel draws a
+                # preview of the cover from these, and after someone edits the
+                # subtitle without regenerating, the form says one thing while
+                # the document on disk says another. What is reported is what
+                # was rendered.
                 "title": model.title,
+                "subtitle": model.subtitle,
+                "author": model.author,
+                "workflow_name": model.workflow_name,
                 "generated_at": model.generated_at.isoformat(),
                 "sections": [key for key, enabled in sections.items() if enabled],
                 "source_count": len(model.sources),

@@ -245,6 +245,21 @@ class ReportNodeTestCase(TestCase):
         self.assertEqual(summary["step_count"], 3)
         self.assertEqual(summary["narrative_by"], "rules")
 
+    def test_the_summary_carries_the_cover_facts_the_panel_previews(self):
+        """
+        The panel draws a miniature of the document's letterhead from these.
+        They are echoed back from the rendered model rather than read off the
+        node's form data so that editing the subtitle without regenerating
+        cannot make the preview disagree with the file on disk.
+        """
+        summary = report(self._form_data(subtitle="Regional split", author="Ops"))["report"]
+
+        self.assertEqual(summary["subtitle"], "Regional split")
+        self.assertEqual(summary["author"], "Ops")
+        self.assertTrue(summary["title"])
+        self.assertTrue(summary["workflow_name"])
+        self.assertTrue(summary["generated_at"])
+
     def test_narrative_sections_are_returned_for_the_panel(self):
         result = report(self._form_data())
 

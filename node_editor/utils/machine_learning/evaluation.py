@@ -21,9 +21,12 @@ formData:
   - average (micro|macro|weighted) — multiclass precision/recall/F1 only
   - classification_threshold (0–1, default 0.5) — decision threshold for holdout
     predictions / confusion matrix; ROC and PR curves use probabilities only
+  - preview_max_rows (5|10) — rows in the holdout table preview
 
 response_data:
   - metrics, plotly_figures, warnings, eval_config / evalConfig
+  - holdout_preview / preview_max_rows — Plotly table of the raw holdout rows
+    (kept off `plotly_figure`, which carries the evaluation chart)
 """
 from __future__ import annotations
 
@@ -61,6 +64,10 @@ from node_editor.utils.machine_learning.utils.lgb_inference import (
     booster_num_classes,
     classification_predict,
     normalize_classification_proba,
+)
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
 )
 
 logger = logging.getLogger(__name__)
@@ -772,6 +779,7 @@ def _build_response_data(
     metrics: Optional[Dict[str, Any]] = None,
     figures: Optional[Dict[str, Any]] = None,
     message: Optional[str] = None,
+    form_data: Optional[dict] = None,
 ) -> dict:
     result: Dict[str, Any] = {}
     if message:
@@ -793,6 +801,16 @@ def _build_response_data(
         }
         if cfg.get("n_samples") is not None:
             result["stats"]["rows"] = cfg["n_samples"]
+
+        # Raw holdout rows, previewed under their own key: `plotly_figure` on this
+        # node is the evaluation chart (confusion matrix / parity plot), so the
+        # table cannot share it without the panel showing one in place of the other.
+        preview_max_rows = resolve_preview_max_rows(form_data)
+        result["holdout_preview"] = dataframe_to_plotly_table(
+            test_df,
+            max_rows=preview_max_rows,
+        )
+        result["preview_max_rows"] = preview_max_rows
 
     result["eval_config"] = cfg
     result["evalConfig"] = cfg
@@ -855,6 +873,7 @@ def init_evaluation_from_parent(node_item: NodeItem) -> dict:
     return _build_response_data(
         eval_config,
         message="Model evaluation not run yet.",
+        form_data=node_item.formData,
     )
 
 
@@ -883,6 +902,7 @@ def run_evaluation(form_data: dict) -> dict:
         eval_config,
         metrics=metrics,
         figures=figures,
+        form_data=form_data,
     )
 
 
