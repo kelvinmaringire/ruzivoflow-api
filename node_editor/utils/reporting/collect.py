@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 #: Nodes that originate data. Their configuration is the report's provenance.
 SOURCE_TYPES = frozenset(
-    {"read_csv", "read_json", "read_excel", "read_sql", "get_api", "api"}
+    {"read_csv", "read_json", "read_excel", "read_sql", "get_api", "api", "text_loader"}
 )
 
 CHART_TYPES = frozenset(
@@ -172,8 +172,30 @@ def _describe_source(node_type: str, form_data: dict) -> str:
     if node_type == "read_excel":
         sheet = form_data.get("sheet_name")
         return f'Read an Excel workbook{f" (sheet {sheet})" if sheet else ""}'
+    if node_type == "text_loader":
+        split_mode = str(form_data.get("split_mode") or "document")
+        by = {
+            "document": "as a single block",
+            "page": "split by page",
+            "paragraph": "split by paragraph",
+            "chunk": f'split into {form_data.get("chunk_size") or 1000}-character chunks',
+        }.get(split_mode, "as a single block")
+        return f"Read a text document {by}"
     kind = {"read_csv": "CSV", "read_json": "JSON"}.get(node_type, "file")
     return f"Read a {kind} file"
+
+
+def _describe_text_cleaner(form_data: dict) -> str:
+    from node_editor.utils.text_ai.text_cleaner import TextCleanerError, resolve_operations
+
+    try:
+        operations = resolve_operations(form_data)
+    except TextCleanerError:
+        operations = []
+    if not operations:
+        return "Passed text through without cleaning it"
+    readable = [name.replace("_", " ") for name in operations]
+    return f"Cleaned text ({', '.join(readable)})"
 
 
 def _describe_filter(form_data: dict) -> str:
@@ -292,6 +314,52 @@ def describe_node(node_type: str, form_data: Optional[dict], response_data: Opti
     if node_type == "schema_editor":
         steps = _enabled_steps(form_data.get("schema_pipeline"))
         return f"Reshaped the schema ({_fmt_list(steps)})" if steps else "Schema step (nothing enabled)"
+    if node_type in ("text_cleaner", "textCleaner", "clean_text"):
+        return _describe_text_cleaner(form_data)
+    if node_type in ("save_document", "saveDocument", "write_document"):
+        fmt = str(form_data.get("format") or "txt").lower()
+        name = str(form_data.get("file_name") or "").strip()
+        called = f' as "{name}"' if name else ""
+        return f"Saved the text as a {fmt.upper()} document{called}"
+    if node_type in ("ner", "named_entity_recognition", "extract_entities"):
+        shape = {
+            "columns": "a column per entity type",
+            "annotated": "the text marked up in place",
+        }.get(str(form_data.get("output_mode") or "entities"), "one row per entity")
+        return f"Found the named entities in the text ({shape})"
+    if node_type in ("similarity_search", "similaritySearch", "search_similar"):
+        query = str(form_data.get("query") or "").strip()
+        metric = str(form_data.get("metric") or "cosine")
+        where = f'"{query}"' if query else "a query"
+        return f"Searched the text for rows similar to {where} ({metric} similarity)"
+    if node_type in ("sentiment_analysis", "sentimentAnalysis", "sentiment"):
+        scale = str(form_data.get("scale") or "three")
+        points = "five-point" if scale == "five" else "three-point"
+        return f"Scored the text for sentiment on a {points} scale"
+    if node_type in ("text_classification", "textClassification", "classify_text"):
+        labels = [
+            str(entry.get("name") or entry) if isinstance(entry, (dict, str)) else ""
+            for entry in (form_data.get("labels") or [])
+        ]
+        how = "keyword rules" if (form_data.get("method") or "keywords") == "keywords" \
+            else "a classifier fitted on your examples"
+        named = _fmt_list([label for label in labels if label])
+        return f"Classified the text with {how} into {named or 'labels'}"
+    if node_type in ("text_embedding", "textEmbedding", "embed_text"):
+        provider = str(form_data.get("provider") or "spacy")
+        how = (
+            "local spaCy semantic embeddings" if provider == "spacy"
+            else "local TF-IDF vectors (lexical, not semantic)"
+        )
+        dimensions = form_data.get("dimensions") or 300
+        return f"Turned the text into {dimensions}-dimension {how}"
+    if node_type in ("tokenizer", "tokenize", "Tokenizer"):
+        mode = str(form_data.get("mode") or "word")
+        unit = {
+            "word": "words", "sentence": "sentences",
+            "subword": "subwords (byte-pair encoding)", "character": "characters",
+        }.get(mode, "words")
+        return f"Split the text into {unit}"
     if node_type == "flatten":
         return f'Flattened nested columns {_fmt_list(form_data.get("nested_columns") or [])}'
     if node_type == "inspect":

@@ -103,7 +103,7 @@ def enrich_params_for_node(
     cleaned = dict(params)
     ntype = normalize_type(node_type)
 
-    if ntype in {"read_csv", "read_excel", "read_json"}:
+    if ntype in {"read_csv", "read_excel", "read_json", "text_loader"}:
         # Always prefer Document basename for offline exports (overwrite container paths).
         path = resolve_document_export_path(cleaned.get("file_id"))
         if path:

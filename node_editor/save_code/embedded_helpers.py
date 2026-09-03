@@ -36,7 +36,10 @@ _ENTRY_POINTS = frozenset({
     "run_split_data", "_run_pipeline", "execute_schema_editor",
     "resolve_compiled_ops", "run_clustering", "run_feature_schema",
     "run_fit_preprocess", "run_train", "run_feature_rank", "run_evaluation",
-    "run_predict", "run_rest_api",
+    "run_predict", "run_rest_api", "load_text_document", "apply_text_cleaner",
+    "apply_tokenizer", "apply_text_embedding", "apply_text_classification",
+    "apply_sentiment_analysis", "apply_similarity_search", "apply_ner",
+    "build_document",
 })
 
 # node type -> ordered (module_path, name) pairs to embed, in dependency order.
@@ -391,6 +394,377 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.machine_learning.split_data", "_normalize_train_size"),
         ("node_editor.utils.machine_learning.split_data", "_detect_task_type"),
         ("node_editor.utils.machine_learning.split_data", "_stratify_class_check"),
+    ],
+    # The whole of text_loader.py except its four Wagtail-coupled names
+    # (document_extension, preview_dataframe, write_parquet_document and the
+    # text_loader handler itself). Extraction is the part an export must not
+    # paraphrase: "which bytes become which string" is where a hand-written
+    # export drifts silently — a docx whose tables are dropped, or a PDF whose
+    # form feeds survive into a downstream prompt, still produces a plausible
+    # table, just not the one the live node produced.
+    "text_loader": [
+        ("node_editor.utils.text_ai.text_loader", "SUPPORTED_EXTENSIONS"),
+        ("node_editor.utils.text_ai.text_loader", "SPLIT_MODES"),
+        ("node_editor.utils.text_ai.text_loader", "DEFAULT_SPLIT_MODE"),
+        ("node_editor.utils.text_ai.text_loader", "DEFAULT_CHUNK_SIZE"),
+        ("node_editor.utils.text_ai.text_loader", "DEFAULT_CHUNK_OVERLAP"),
+        ("node_editor.utils.text_ai.text_loader", "MIN_CHUNK_SIZE"),
+        ("node_editor.utils.text_ai.text_loader", "MAX_CHUNK_SIZE"),
+        ("node_editor.utils.text_ai.text_loader", "OUTPUT_COLUMNS"),
+        ("node_editor.utils.text_ai.text_loader", "_Page"),
+        ("node_editor.utils.text_ai.text_loader", "_PARAGRAPH_BREAK"),
+        ("node_editor.utils.text_ai.text_loader", "_WORD"),
+        ("node_editor.utils.text_ai.text_loader", "TextLoaderError"),
+        ("node_editor.utils.text_ai.text_loader", "normalize_text"),
+        ("node_editor.utils.text_ai.text_loader", "count_words"),
+        ("node_editor.utils.text_ai.text_loader", "extract_txt"),
+        ("node_editor.utils.text_ai.text_loader", "_LINE_PADDING"),
+        ("node_editor.utils.text_ai.text_loader", "_collapse_layout_padding"),
+        ("node_editor.utils.text_ai.text_loader", "_pdf_page_text"),
+        ("node_editor.utils.text_ai.text_loader", "extract_pdf"),
+        ("node_editor.utils.text_ai.text_loader", "_docx_table_text"),
+        ("node_editor.utils.text_ai.text_loader", "extract_docx"),
+        ("node_editor.utils.text_ai.text_loader", "EXTRACTORS"),
+        ("node_editor.utils.text_ai.text_loader", "resolve_split_mode"),
+        ("node_editor.utils.text_ai.text_loader", "resolve_chunk_settings"),
+        ("node_editor.utils.text_ai.text_loader", "chunk_text"),
+        ("node_editor.utils.text_ai.text_loader", "split_pages"),
+        ("node_editor.utils.text_ai.text_loader", "_as_bool"),
+        ("node_editor.utils.text_ai.text_loader", "build_dataframe"),
+    ],
+    # text_cleaner is pure regex + unicodedata over a dataframe, so almost the
+    # whole module embeds as-is. Only its Document/NodeItem plumbing is left
+    # out. Embedding rather than paraphrasing matters more here than anywhere:
+    # the operations run in a fixed order for reasons that are invisible in the
+    # output (see the module docstring), and an export that re-expressed them
+    # as a list of pandas .str calls would silently apply them in whatever
+    # order the emitter happened to write.
+    "text_cleaner": [
+        ("node_editor.utils.text_ai.text_cleaner", "EXECUTION_ORDER"),
+        ("node_editor.utils.text_ai.text_cleaner", "OPERATIONS"),
+        ("node_editor.utils.text_ai.text_cleaner", "OUTPUT_MODES"),
+        ("node_editor.utils.text_ai.text_cleaner", "DEFAULT_OUTPUT_MODE"),
+        ("node_editor.utils.text_ai.text_cleaner", "DEFAULT_OUTPUT_SUFFIX"),
+        ("node_editor.utils.text_ai.text_cleaner", "_HTML_COMMENT"),
+        ("node_editor.utils.text_ai.text_cleaner", "_HTML_SCRIPT_STYLE"),
+        ("node_editor.utils.text_ai.text_cleaner", "_HTML_TAG"),
+        ("node_editor.utils.text_ai.text_cleaner", "_URL"),
+        ("node_editor.utils.text_ai.text_cleaner", "_EMAIL"),
+        ("node_editor.utils.text_ai.text_cleaner", "_EMOJI"),
+        ("node_editor.utils.text_ai.text_cleaner", "_INTRA_WORD_APOSTROPHE"),
+        ("node_editor.utils.text_ai.text_cleaner", "_HORIZONTAL_SPACE"),
+        ("node_editor.utils.text_ai.text_cleaner", "_TRAILING_SPACE"),
+        ("node_editor.utils.text_ai.text_cleaner", "STOPWORDS_EN"),
+        ("node_editor.utils.text_ai.text_cleaner", "TextCleanerError"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_html"),
+        ("node_editor.utils.text_ai.text_cleaner", "normalize_unicode"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_urls"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_emails"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_emojis"),
+        ("node_editor.utils.text_ai.text_cleaner", "strip_accents"),
+        ("node_editor.utils.text_ai.text_cleaner", "lowercase"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_punctuation"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_special_characters"),
+        ("node_editor.utils.text_ai.text_cleaner", "remove_stopwords"),
+        ("node_editor.utils.text_ai.text_cleaner", "collapse_spaces"),
+        ("node_editor.utils.text_ai.text_cleaner", "normalize_whitespace"),
+        ("node_editor.utils.text_ai.text_cleaner", "_SIMPLE_OPERATIONS"),
+        ("node_editor.utils.text_ai.text_cleaner", "clean_text"),
+        ("node_editor.utils.text_ai.text_cleaner", "_as_bool"),
+        ("node_editor.utils.text_ai.text_cleaner", "_name_list"),
+        ("node_editor.utils.text_ai.text_cleaner", "resolve_operations"),
+        ("node_editor.utils.text_ai.text_cleaner", "resolve_stopwords"),
+        ("node_editor.utils.text_ai.text_cleaner", "text_like_columns"),
+        ("node_editor.utils.text_ai.text_cleaner", "resolve_target_columns"),
+        ("node_editor.utils.text_ai.text_cleaner", "resolve_output"),
+        ("node_editor.utils.text_ai.text_cleaner", "_clean_series"),
+        ("node_editor.utils.text_ai.text_cleaner", "_measure"),
+        ("node_editor.utils.text_ai.text_cleaner", "apply_text_cleaner"),
+    ],
+    # The whole tokenizer bar its Document/NodeItem plumbing. The BPE half is
+    # the reason this is embedded rather than paraphrased: the merge table is
+    # learned from the data, and a re-implementation that broke ties differently
+    # would segment the same corpus differently from the live node while looking
+    # perfectly reasonable.
+    "tokenizer": [
+        ("node_editor.utils.text_ai.tokenizer", "MODES"),
+        ("node_editor.utils.text_ai.tokenizer", "DEFAULT_MODE"),
+        ("node_editor.utils.text_ai.tokenizer", "OUTPUT_MODES"),
+        ("node_editor.utils.text_ai.tokenizer", "DEFAULT_OUTPUT_MODE"),
+        ("node_editor.utils.text_ai.tokenizer", "DEFAULT_OUTPUT_COLUMN"),
+        ("node_editor.utils.text_ai.tokenizer", "DEFAULT_ROW_TOKEN_COLUMN"),
+        ("node_editor.utils.text_ai.tokenizer", "DEFAULT_NUM_MERGES"),
+        ("node_editor.utils.text_ai.tokenizer", "MIN_NUM_MERGES"),
+        ("node_editor.utils.text_ai.tokenizer", "MAX_NUM_MERGES"),
+        ("node_editor.utils.text_ai.tokenizer", "MAX_TRAINING_WORDS"),
+        ("node_editor.utils.text_ai.tokenizer", "TOP_TOKEN_COUNT"),
+        ("node_editor.utils.text_ai.tokenizer", "_END_OF_WORD"),
+        ("node_editor.utils.text_ai.tokenizer", "_WORD"),
+        ("node_editor.utils.text_ai.tokenizer", "_WORD_OR_PUNCT"),
+        ("node_editor.utils.text_ai.tokenizer", "_SENTENCE_BOUNDARY"),
+        ("node_editor.utils.text_ai.tokenizer", "_ABBREVIATIONS"),
+        ("node_editor.utils.text_ai.tokenizer", "TokenizerError"),
+        ("node_editor.utils.text_ai.tokenizer", "tokenize_words"),
+        ("node_editor.utils.text_ai.tokenizer", "_ends_with_abbreviation"),
+        ("node_editor.utils.text_ai.tokenizer", "tokenize_sentences"),
+        ("node_editor.utils.text_ai.tokenizer", "tokenize_characters"),
+        ("node_editor.utils.text_ai.tokenizer", "_merge_pair"),
+        ("node_editor.utils.text_ai.tokenizer", "learn_bpe"),
+        ("node_editor.utils.text_ai.tokenizer", "apply_bpe"),
+        ("node_editor.utils.text_ai.tokenizer", "train_subword_model"),
+        ("node_editor.utils.text_ai.tokenizer", "tokenize_subwords"),
+        ("node_editor.utils.text_ai.tokenizer", "_as_bool"),
+        ("node_editor.utils.text_ai.tokenizer", "resolve_mode"),
+        ("node_editor.utils.text_ai.tokenizer", "resolve_output_mode"),
+        ("node_editor.utils.text_ai.tokenizer", "resolve_num_merges"),
+        ("node_editor.utils.text_ai.tokenizer", "text_like_columns"),
+        ("node_editor.utils.text_ai.tokenizer", "resolve_text_column"),
+        ("node_editor.utils.text_ai.tokenizer", "build_tokenizer"),
+        ("node_editor.utils.text_ai.tokenizer", "_explode_to_rows"),
+        ("node_editor.utils.text_ai.tokenizer", "apply_tokenizer"),
+    ],
+    # Including the spaCy pipeline load. It reads a model package off the local
+    # disk — not NodeItem/Document I/O, and not a service — so an exported
+    # script reproduces the live node's vectors exactly, given the same model
+    # installed. The model-missing message is embedded with it, because a
+    # script that fails on a machine without en_core_web_md should say the same
+    # installable thing the node says.
+    "text_embedding": [
+        ("node_editor.utils.text_ai.text_embedding", "PROVIDERS"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_PROVIDER"),
+        ("node_editor.utils.text_ai.text_embedding", "SPACY_MODELS"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_SPACY_MODEL"),
+        ("node_editor.utils.text_ai.text_embedding", "_MODEL_NAME"),
+        ("node_editor.utils.text_ai.text_embedding", "POOLINGS"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_POOLING"),
+        ("node_editor.utils.text_ai.text_embedding", "_KEEP_PIPES"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_DIMENSIONS"),
+        ("node_editor.utils.text_ai.text_embedding", "MIN_DIMENSIONS"),
+        ("node_editor.utils.text_ai.text_embedding", "MAX_DIMENSIONS"),
+        ("node_editor.utils.text_ai.text_embedding", "OUTPUT_MODES"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_OUTPUT_MODE"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_OUTPUT_COLUMN"),
+        ("node_editor.utils.text_ai.text_embedding", "EMBED_BATCH_SIZE"),
+        ("node_editor.utils.text_ai.text_embedding", "MAX_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.text_embedding", "MAX_DIMENSION_COLUMNS"),
+        ("node_editor.utils.text_ai.text_embedding", "SIMILAR_PAIR_ROW_LIMIT"),
+        ("node_editor.utils.text_ai.text_embedding", "SIMILAR_PAIR_COUNT"),
+        ("node_editor.utils.text_ai.text_embedding", "SIMILAR_PAIR_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.text_embedding", "TextEmbeddingError"),
+        ("node_editor.utils.text_ai.text_embedding", "_as_bool"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_provider"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_spacy_model"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_pooling"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_dimensions"),
+        ("node_editor.utils.text_ai.text_embedding", "text_like_columns"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_text_column"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_output_mode"),
+        ("node_editor.utils.text_ai.text_embedding", "l2_normalize"),
+        ("node_editor.utils.text_ai.text_embedding", "resize_matrix"),
+        ("node_editor.utils.text_ai.text_embedding", "most_similar_pairs"),
+        ("node_editor.utils.text_ai.text_embedding", "embed_with_tfidf"),
+        ("node_editor.utils.text_ai.text_embedding", "_MODEL_CACHE"),
+        ("node_editor.utils.text_ai.text_embedding", "load_spacy_model"),
+        ("node_editor.utils.text_ai.text_embedding", "_pool_document"),
+        ("node_editor.utils.text_ai.text_embedding", "embed_with_spacy"),
+        ("node_editor.utils.text_ai.text_embedding", "_attach_vectors"),
+        ("node_editor.utils.text_ai.text_embedding", "apply_text_embedding"),
+    ],
+    # Both methods embed cleanly: spaCy's blank tokenizer needs no model
+    # download and sklearn refits the tiny example set in milliseconds, so the
+    # exported script classifies exactly as the live node does with nothing
+    # stored between them.
+    "text_classification": [
+        ("node_editor.utils.text_ai.text_classification", "METHODS"),
+        ("node_editor.utils.text_ai.text_classification", "DEFAULT_METHOD"),
+        ("node_editor.utils.text_ai.text_classification", "CLASSIFICATION_TYPES"),
+        ("node_editor.utils.text_ai.text_classification", "DEFAULT_CLASSIFICATION_TYPE"),
+        ("node_editor.utils.text_ai.text_classification", "DEFAULT_OUTPUT_COLUMN"),
+        ("node_editor.utils.text_ai.text_classification", "DEFAULT_FALLBACK_LABEL"),
+        ("node_editor.utils.text_ai.text_classification", "DEFAULT_MULTILABEL_THRESHOLD"),
+        ("node_editor.utils.text_ai.text_classification", "MIN_EXAMPLES_PER_LABEL"),
+        ("node_editor.utils.text_ai.text_classification", "SAMPLE_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.text_classification", "TextClassificationError"),
+        ("node_editor.utils.text_ai.text_classification", "_as_bool"),
+        ("node_editor.utils.text_ai.text_classification", "_string_list"),
+        ("node_editor.utils.text_ai.text_classification", "resolve_method"),
+        ("node_editor.utils.text_ai.text_classification", "resolve_classification_type"),
+        ("node_editor.utils.text_ai.text_classification", "resolve_threshold"),
+        ("node_editor.utils.text_ai.text_classification", "resolve_min_confidence"),
+        ("node_editor.utils.text_ai.text_classification", "resolve_labels"),
+        ("node_editor.utils.text_ai.text_classification", "text_like_columns"),
+        ("node_editor.utils.text_ai.text_classification", "resolve_text_column"),
+        ("node_editor.utils.text_ai.text_classification", "build_keyword_matcher"),
+        ("node_editor.utils.text_ai.text_classification", "score_with_keywords"),
+        ("node_editor.utils.text_ai.text_classification", "build_example_classifier"),
+        ("node_editor.utils.text_ai.text_classification", "score_with_examples"),
+        ("node_editor.utils.text_ai.text_classification", "assign_from_scores"),
+        ("node_editor.utils.text_ai.text_classification", "build_sample"),
+        ("node_editor.utils.text_ai.text_classification", "apply_text_classification"),
+    ],
+    # The lexicon and the rules travel together. A paraphrased export would be
+    # worse here than anywhere: the calibration constants, the negation scale
+    # and the contrast weights only give the same labels as the live node if
+    # they are the same numbers.
+    "sentiment_analysis": [
+        ("node_editor.utils.text_ai.sentiment_analysis", "SCALES"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "DEFAULT_SCALE"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "THREE_LABELS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "FIVE_LABELS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "DEFAULT_OUTPUT_COLUMN"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "DEFAULT_NEUTRAL_BAND"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "DEFAULT_STRONG_BAND"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "DEFAULT_SPACY_MODEL"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_MODEL_NAME"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_SQUASH_ALPHA"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_NEGATION_SCALE"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_CAPS_BOOST"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_EXCLAMATION_BOOST"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_MAX_EXCLAMATIONS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_PRE_CONTRAST"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_POST_CONTRAST"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "MAX_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "SAMPLE_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "TOP_TERM_COUNT"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "SentimentAnalysisError"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_lexicon"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "SENTIMENT_LEXICON"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "INTENSIFIERS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_LEXICAL_NEGATORS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_CONTRAST_WORDS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_MODIFIER_DEPS"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_as_bool"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "resolve_scale"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "resolve_band"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "resolve_spacy_model"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "resolve_lexicon"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "text_like_columns"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "resolve_text_column"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_MODEL_CACHE"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "load_spacy_model"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_is_negated"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_intensity"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "_contrast_index"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "score_document"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "squash"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "label_for"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "confidence_for"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "analyse_texts"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "build_sample"),
+        ("node_editor.utils.text_ai.sentiment_analysis", "apply_sentiment_analysis"),
+    ],
+    # Pulls Text Embedding's spaCy path in alongside its own code, because that
+    # is where the query vector comes from. An export that embedded the query
+    # with its own copy of that logic would be one refactor away from scoring
+    # against a space the corpus is not in.
+    "similarity_search": [
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_SPACY_MODEL"),
+        ("node_editor.utils.text_ai.text_embedding", "SPACY_MODELS"),
+        ("node_editor.utils.text_ai.text_embedding", "POOLINGS"),
+        ("node_editor.utils.text_ai.text_embedding", "DEFAULT_POOLING"),
+        ("node_editor.utils.text_ai.text_embedding", "_MODEL_NAME"),
+        ("node_editor.utils.text_ai.text_embedding", "_KEEP_PIPES"),
+        ("node_editor.utils.text_ai.text_embedding", "MAX_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.text_embedding", "EMBED_BATCH_SIZE"),
+        ("node_editor.utils.text_ai.text_embedding", "TextEmbeddingError"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_spacy_model"),
+        ("node_editor.utils.text_ai.text_embedding", "resolve_pooling"),
+        ("node_editor.utils.text_ai.text_embedding", "l2_normalize"),
+        ("node_editor.utils.text_ai.text_embedding", "resize_matrix"),
+        ("node_editor.utils.text_ai.text_embedding", "_MODEL_CACHE"),
+        ("node_editor.utils.text_ai.text_embedding", "load_spacy_model"),
+        ("node_editor.utils.text_ai.text_embedding", "_pool_document"),
+        ("node_editor.utils.text_ai.text_embedding", "embed_with_spacy"),
+        ("node_editor.utils.text_ai.similarity_search", "METRICS"),
+        ("node_editor.utils.text_ai.similarity_search", "DEFAULT_METRIC"),
+        ("node_editor.utils.text_ai.similarity_search", "DEFAULT_TOP_K"),
+        ("node_editor.utils.text_ai.similarity_search", "MAX_TOP_K"),
+        ("node_editor.utils.text_ai.similarity_search", "DEFAULT_OUTPUT_COLUMN"),
+        ("node_editor.utils.text_ai.similarity_search", "DEFAULT_RANK_COLUMN"),
+        ("node_editor.utils.text_ai.similarity_search", "COMPARABLE_PROVIDERS"),
+        ("node_editor.utils.text_ai.similarity_search", "SAMPLE_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.similarity_search", "SimilaritySearchError"),
+        ("node_editor.utils.text_ai.similarity_search", "_as_bool"),
+        ("node_editor.utils.text_ai.similarity_search", "resolve_query"),
+        ("node_editor.utils.text_ai.similarity_search", "resolve_metric"),
+        ("node_editor.utils.text_ai.similarity_search", "resolve_top_k"),
+        ("node_editor.utils.text_ai.similarity_search", "resolve_min_similarity"),
+        ("node_editor.utils.text_ai.similarity_search", "text_like_columns"),
+        ("node_editor.utils.text_ai.similarity_search", "resolve_text_column"),
+        ("node_editor.utils.text_ai.similarity_search", "resolve_vector_column"),
+        ("node_editor.utils.text_ai.similarity_search", "parse_vector_column"),
+        ("node_editor.utils.text_ai.similarity_search", "embed_texts"),
+        ("node_editor.utils.text_ai.similarity_search", "score_against"),
+        ("node_editor.utils.text_ai.similarity_search", "apply_similarity_search"),
+    ],
+    "ner": [
+        ("node_editor.utils.text_ai.ner", "SPACY_MODELS"),
+        ("node_editor.utils.text_ai.ner", "DEFAULT_SPACY_MODEL"),
+        ("node_editor.utils.text_ai.ner", "_MODEL_NAME"),
+        ("node_editor.utils.text_ai.ner", "_KEEP_PIPES"),
+        ("node_editor.utils.text_ai.ner", "LABEL_NAMES"),
+        ("node_editor.utils.text_ai.ner", "ENTITY_TYPES"),
+        ("node_editor.utils.text_ai.ner", "DEFAULT_ENTITY_TYPES"),
+        ("node_editor.utils.text_ai.ner", "OUTPUT_MODES"),
+        ("node_editor.utils.text_ai.ner", "DEFAULT_OUTPUT_MODE"),
+        ("node_editor.utils.text_ai.ner", "DEFAULT_COLUMN_PREFIX"),
+        ("node_editor.utils.text_ai.ner", "DEFAULT_ANNOTATED_COLUMN"),
+        ("node_editor.utils.text_ai.ner", "COUNT_COLUMN"),
+        ("node_editor.utils.text_ai.ner", "VALUE_SEPARATOR"),
+        ("node_editor.utils.text_ai.ner", "NER_BATCH_SIZE"),
+        ("node_editor.utils.text_ai.ner", "MAX_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.ner", "TOP_ENTITY_COUNT"),
+        ("node_editor.utils.text_ai.ner", "SAMPLE_ROW_COUNT"),
+        ("node_editor.utils.text_ai.ner", "SAMPLE_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.ner", "DEFAULT_CASE_SENSITIVE"),
+        ("node_editor.utils.text_ai.ner", "NERError"),
+        ("node_editor.utils.text_ai.ner", "_as_bool"),
+        ("node_editor.utils.text_ai.ner", "resolve_spacy_model"),
+        ("node_editor.utils.text_ai.ner", "resolve_output_mode"),
+        ("node_editor.utils.text_ai.ner", "resolve_entity_types"),
+        ("node_editor.utils.text_ai.ner", "resolve_extra_entities"),
+        ("node_editor.utils.text_ai.ner", "text_like_columns"),
+        ("node_editor.utils.text_ai.ner", "resolve_text_column"),
+        ("node_editor.utils.text_ai.ner", "canonical_type"),
+        ("node_editor.utils.text_ai.ner", "_MODEL_CACHE"),
+        ("node_editor.utils.text_ai.ner", "load_spacy_model"),
+        ("node_editor.utils.text_ai.ner", "build_phrase_matcher"),
+        ("node_editor.utils.text_ai.ner", "entities_in"),
+        ("node_editor.utils.text_ai.ner", "annotate"),
+        ("node_editor.utils.text_ai.ner", "read_documents"),
+        ("node_editor.utils.text_ai.ner", "_entity_rows"),
+        ("node_editor.utils.text_ai.ner", "_entity_columns"),
+        ("node_editor.utils.text_ai.ner", "_annotated_column"),
+        ("node_editor.utils.text_ai.ner", "apply_ner"),
+    ],
+    "save_document": [
+        ("node_editor.utils.text_ai.save_document", "FORMATS"),
+        ("node_editor.utils.text_ai.save_document", "DEFAULT_FORMAT"),
+        ("node_editor.utils.text_ai.save_document", "EXTENSIONS"),
+        ("node_editor.utils.text_ai.save_document", "DEFAULT_TEXT_COLUMN"),
+        ("node_editor.utils.text_ai.save_document", "PAGE_MARGIN_MM"),
+        ("node_editor.utils.text_ai.save_document", "BLOCK_TITLE"),
+        ("node_editor.utils.text_ai.save_document", "BLOCK_HEADING"),
+        ("node_editor.utils.text_ai.save_document", "BLOCK_BODY"),
+        ("node_editor.utils.text_ai.save_document", "BLOCK_PAGE_BREAK"),
+        ("node_editor.utils.text_ai.save_document", "TXT_PARAGRAPH_SEPARATOR"),
+        ("node_editor.utils.text_ai.save_document", "_UNSAFE_FILENAME"),
+        ("node_editor.utils.text_ai.save_document", "_PARAGRAPH_SPLIT"),
+        ("node_editor.utils.text_ai.save_document", "MAX_TEXT_CHARS"),
+        ("node_editor.utils.text_ai.save_document", "SaveDocumentError"),
+        ("node_editor.utils.text_ai.save_document", "_as_bool"),
+        ("node_editor.utils.text_ai.save_document", "resolve_format"),
+        ("node_editor.utils.text_ai.save_document", "resolve_file_stem"),
+        ("node_editor.utils.text_ai.save_document", "text_like_columns"),
+        ("node_editor.utils.text_ai.save_document", "resolve_text_column"),
+        ("node_editor.utils.text_ai.save_document", "resolve_heading_column"),
+        ("node_editor.utils.text_ai.save_document", "split_paragraphs"),
+        ("node_editor.utils.text_ai.save_document", "document_blocks"),
+        ("node_editor.utils.text_ai.save_document", "render_txt"),
+        ("node_editor.utils.text_ai.save_document", "_pdf_markup"),
+        ("node_editor.utils.text_ai.save_document", "render_pdf"),
+        ("node_editor.utils.text_ai.save_document", "render_docx"),
+        ("node_editor.utils.text_ai.save_document", "build_document"),
     ],
 }
 
@@ -1377,6 +1751,43 @@ def run_split_data(df, form_data):
             "Split produced an empty train or test set. Adjust test_size / train_size."
         )
     return train_df, test_df
+'''.strip("\n"),
+    "text_loader": '''
+def load_text_document(filepath, form_data):
+    """
+    Mirrors text_loader()'s pure path: resolve the format from the file
+    extension, extract the text, split it into segments, and build the table.
+
+    Not reproduced: the Wagtail Document lookup (this reads a file next to the
+    script instead) and the parquet artifact the live node writes for the next
+    node — here the frame is simply handed on in-process. The `source` column
+    therefore holds the file's name rather than its Documents title.
+    """
+    extension = os.path.splitext(str(filepath))[1].lower()
+    file_type = SUPPORTED_EXTENSIONS.get(extension)
+    if file_type is None:
+        raise TextLoaderError(
+            f'"{filepath}" is a {extension or "no-extension"} file. '
+            f"This node reads {', '.join(sorted(SUPPORTED_EXTENSIONS))} files."
+        )
+
+    with open(filepath, "rb") as handle:
+        pages = EXTRACTORS[file_type](handle)
+
+    if not any(text.strip() for _, text in pages):
+        detail = (
+            " If it is a scanned document, its pages are images and need OCR first."
+            if file_type == "pdf" else ""
+        )
+        raise TextLoaderError(f'No text could be read from "{filepath}".{detail}')
+
+    source = os.path.basename(str(filepath))
+    df = build_dataframe(split_pages(pages, form_data), source, form_data)
+    if df.empty:
+        raise TextLoaderError(
+            f'"{filepath}" produced no text segments with the current split settings.'
+        )
+    return df
 '''.strip("\n"),
 }
 

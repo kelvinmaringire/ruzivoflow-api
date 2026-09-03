@@ -67,6 +67,7 @@ pyarrow==23.0.1
 PyJWT==2.10.1
 PyMySQL==1.1.1
 pyparsing==3.3.2
+pypdf==6.6.1
 python-dateutil==2.9.0.post0
 python-docx==1.2.0
 python-dotenv==1.1.1
@@ -82,6 +83,16 @@ scikit-learn==1.9.0
 scipy==1.17.1
 setuptools==80.9.0
 six==1.17.0
+spacy==3.8.15
+# The Text Embedding node's semantic provider. Pinned as a wheel URL rather
+# than left to `python -m spacy download`, so a rebuilt image has it without a
+# second post-install step and so the version is pinned like everything else
+# here (the download command resolves "whatever is current", which would let
+# the vectors — and therefore saved workflows' similarity numbers — move under
+# us). ~40MB; the _lg pipeline is the same vectors at 500MB and is not worth
+# the image size. Text Classification's keyword matcher needs no model at all,
+# so this line exists solely for Text Embedding.
+en_core_web_md @ https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl
 SQLAlchemy==2.0.43
 sqlparse==0.5.3
 telepath==0.3.1

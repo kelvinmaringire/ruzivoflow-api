@@ -52,7 +52,7 @@ _ARTIFACT_TITLE_SUFFIXES = (
     "_pipeline_export",
 )
 
-_READ_SOURCE_IDS = frozenset({"read_csv", "read_json", "read_excel"})
+_READ_SOURCE_IDS = frozenset({"read_csv", "read_json", "read_excel", "text_loader"})
 
 _ARTIFACT_COLLECTION_NAMES = frozenset({
     "Parquet",

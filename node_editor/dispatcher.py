@@ -37,6 +37,15 @@ from node_editor.utils.machine_learning.evaluation import evaluation
 from node_editor.utils.machine_learning.predict import predict
 from node_editor.utils.machine_learning.feature_rank import feature_rank
 from node_editor.utils.machine_learning.clustering import clustering
+from node_editor.utils.text_ai.text_loader import text_loader
+from node_editor.utils.text_ai.text_cleaner import text_cleaner
+from node_editor.utils.text_ai.tokenizer import tokenizer
+from node_editor.utils.text_ai.text_embedding import text_embedding
+from node_editor.utils.text_ai.text_classification import text_classification
+from node_editor.utils.text_ai.sentiment_analysis import sentiment_analysis
+from node_editor.utils.text_ai.similarity_search import similarity_search
+from node_editor.utils.text_ai.ner import ner
+from node_editor.utils.text_ai.save_document import save_document
 
 READER_FUNCTIONS = {
     "read_csv": read_csv,
@@ -95,6 +104,33 @@ READER_FUNCTIONS = {
     "feature_importance": feature_rank,
     "clustering": clustering,
     "cluster": clustering,
+    "text_loader": text_loader,
+    "textLoader": text_loader,
+    "load_text": text_loader,
+    "text_cleaner": text_cleaner,
+    "textCleaner": text_cleaner,
+    "clean_text": text_cleaner,
+    "tokenizer": tokenizer,
+    "tokenize": tokenizer,
+    "Tokenizer": tokenizer,
+    "text_embedding": text_embedding,
+    "textEmbedding": text_embedding,
+    "embed_text": text_embedding,
+    "text_classification": text_classification,
+    "textClassification": text_classification,
+    "classify_text": text_classification,
+    "sentiment_analysis": sentiment_analysis,
+    "sentimentAnalysis": sentiment_analysis,
+    "sentiment": sentiment_analysis,
+    "similarity_search": similarity_search,
+    "similaritySearch": similarity_search,
+    "search_similar": similarity_search,
+    "ner": ner,
+    "named_entity_recognition": ner,
+    "extract_entities": ner,
+    "save_document": save_document,
+    "saveDocument": save_document,
+    "write_document": save_document,
 }
 
 

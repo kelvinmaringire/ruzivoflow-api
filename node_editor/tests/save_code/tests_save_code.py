@@ -18,7 +18,9 @@ ALL_TYPES = [
     "pie_chart", "heatmap", "time_series", "box_plot", "treemap", "flatten", "inspect",
     "schema_editor", "merge", "fuzzy_join", "rest_api", "save_code", "condition_router",
     "feature_select", "split_data", "preprocess", "train", "evaluation", "predict",
-    "feature_rank", "clustering",
+    "feature_rank", "clustering", "text_loader", "text_cleaner", "tokenizer",
+    "text_embedding", "text_classification", "sentiment_analysis",
+    "similarity_search", "ner", "save_document",
     "api", "join", "join_merge", "REST_API", "saveCode", "conditional", "if_else",
     "branch", "feature_selection", "Preprocess", "preprocessing", "evaluate",
     "feature_importance", "cluster",
@@ -93,6 +95,513 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("read_json_df = pd.DataFrame(read_json_json_data)", cell_src)
         self.assertIn("read_json_df.head()", cell_src)
         self.assertNotIn("print(", cell_src)
+
+    def test_text_loader_export_embeds_the_real_extractors(self):
+        ir = {
+            "workflow_id": 31,
+            "workflow_name": "contract review",
+            "graph": {
+                "nodes": [{
+                    "id": "text_loader1",
+                    "type": "text_loader",
+                    "name": "Text Loader",
+                    "node_id": 1,
+                    "node_type": "sourceAnchor",
+                    "position": {"x": 0, "y": 0},
+                }],
+                "edges": [],
+            },
+            "order": ["text_loader1"],
+            "parameters": {
+                "text_loader1": {
+                    "filepath": "supply_agreement.pdf",
+                    "file_id": 771,
+                    "split_mode": "page",
+                    "preview_max_rows": 5,
+                },
+            },
+            "incoming": {},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn('text_loader_filepath = "supply_agreement.pdf"', code)
+        self.assertIn("load_text_document(text_loader_filepath", code)
+        # The extractors are embedded verbatim rather than paraphrased, so the
+        # export reads the same bytes the live node does.
+        self.assertIn("def extract_pdf(", code)
+        self.assertIn("def extract_docx(", code)
+        self.assertIn("def build_dataframe(", code)
+        self.assertIn("import io", code)
+        self.assertIn("import os", code)
+        # file_id and the panel's preview row count mean nothing offline.
+        self.assertNotIn("771", code)
+        self.assertNotIn("preview_max_rows", code)
+        self.assertIn("'split_mode': 'page'", code)
+
+    def test_text_cleaner_export_embeds_the_real_cleaner(self):
+        ir = {
+            "workflow_id": 32,
+            "workflow_name": "reviews",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "clean1", "type": "text_cleaner", "name": "Text Cleaner",
+                        "node_id": 2, "node_type": "sourceTargetAnchor",
+                        "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "clean1"}],
+            },
+            "order": ["load1", "clean1"],
+            "parameters": {
+                "load1": {"filepath": "reviews.txt", "split_mode": "paragraph"},
+                "clean1": {
+                    "operations": {"lowercase": True, "remove_urls": True},
+                    "output_mode": "replace",
+                    "node_item_id": 9,
+                },
+            },
+            "incoming": {"clean1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        # The cleaner is embedded whole rather than paraphrased as pandas .str
+        # calls, which is what keeps the export's operation ORDER identical to
+        # the live node's — the one thing about this node that is invisible in
+        # its output and impossible to check by eye.
+        self.assertIn("def apply_text_cleaner(", code)
+        self.assertIn("EXECUTION_ORDER = (", code)
+        self.assertIn("def remove_stopwords(", code)
+        self.assertIn("STOPWORDS_EN = frozenset(", code)
+        self.assertIn("apply_text_cleaner(text_loader_df, text_cleaner_config)", code)
+        # stdlib only — the built-in stopword list is what avoids an NLP dep.
+        self.assertIn("import html", code)
+        self.assertIn("import unicodedata", code)
+        self.assertNotIn("import spacy", code)
+        self.assertNotIn("import nltk", code)
+        # Editor-only keys must not survive into an offline script.
+        self.assertNotIn("node_item_id", code)
+
+    def test_tokenizer_export_embeds_the_real_bpe(self):
+        ir = {
+            "workflow_id": 33,
+            "workflow_name": "tokens",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "tok1", "type": "tokenizer", "name": "Tokenizer",
+                        "node_id": 2, "node_type": "sourceTargetAnchor",
+                        "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "tok1"}],
+            },
+            "order": ["load1", "tok1"],
+            "parameters": {
+                "load1": {"filepath": "reviews.txt", "split_mode": "paragraph"},
+                "tok1": {
+                    "mode": "subword", "num_merges": 40, "output_mode": "column",
+                    "node_item_id": 9,
+                },
+            },
+            "incoming": {"tok1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        # The merge table is learned from the data, so an export that
+        # re-implemented BPE with different tie-breaking would segment the same
+        # corpus differently while looking perfectly reasonable.
+        self.assertIn("def learn_bpe(", code)
+        self.assertIn("def apply_bpe(", code)
+        self.assertIn("def tokenize_sentences(", code)
+        self.assertIn("def apply_tokenizer(", code)
+        self.assertIn("apply_tokenizer(text_loader_df, tokenizer_config)", code)
+        self.assertIn("import json", code)
+        self.assertIn("from collections import Counter", code)
+        # stdlib only — no NLP package, which is the point of training on the
+        # user's own text rather than shipping a pretrained vocabulary.
+        self.assertNotIn("import nltk", code)
+        self.assertNotIn("transformers", code)
+        self.assertNotIn("node_item_id", code)
+
+    def test_text_embedding_export_embeds_both_providers(self):
+        ir = {
+            "workflow_id": 34,
+            "workflow_name": "vectors",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "emb1", "type": "text_embedding", "name": "Text Embedding",
+                        "node_id": 2, "node_type": "sourceTargetAnchor",
+                        "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "emb1"}],
+            },
+            "order": ["load1", "emb1"],
+            "parameters": {
+                "load1": {"filepath": "reviews.txt", "split_mode": "paragraph"},
+                "emb1": {
+                    "provider": "spacy", "dimensions": 128,
+                    "spacy_model": "en_core_web_md", "pooling": "content",
+                    "output_mode": "vector",
+                    "execute_embedding": True, "node_item_id": 9,
+                },
+            },
+            "incoming": {"emb1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("def apply_text_embedding(", code)
+        self.assertIn("def embed_with_spacy(", code)
+        self.assertIn("def embed_with_tfidf(", code)
+        self.assertIn("apply_text_embedding(text_loader_df, text_embedding_config)", code)
+        self.assertIn("'provider': 'spacy'", code)
+        # Both settings have to survive into the export, or it would silently
+        # embed with different pooling than the node it came from and produce
+        # vectors that look fine and are not comparable with the live ones.
+        self.assertIn("'spacy_model': 'en_core_web_md'", code)
+        self.assertIn("'pooling': 'content'", code)
+        # Standalone: both providers run locally, so no API client and no key
+        # handling has any business being in this export.
+        self.assertNotIn("genai", code)
+        self.assertNotIn("GEMINI_API_KEY", code)
+        # The one thing an exported script can still be missing is the model
+        # package, so the message naming it and the install command travels
+        # with the code rather than being left to a stack trace.
+        self.assertIn("python -m spacy download", code)
+        self.assertNotIn("node_item_id", code)
+        # execute_embedding is an editor-side guard against embedding on every
+        # panel save; a script that was run deliberately has no use for it.
+        self.assertNotIn("execute_embedding", code)
+
+    def test_text_classification_export_embeds_both_methods(self):
+        labels = [
+            {"name": "Payment", "keywords": ["payment", "card"]},
+            {"name": "Account", "keywords": ["log in", "password"]},
+        ]
+        ir = {
+            "workflow_id": 35,
+            "workflow_name": "triage",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "cls1", "type": "text_classification",
+                        "name": "Text Classification", "node_id": 2,
+                        "node_type": "sourceTargetAnchor", "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "cls1"}],
+            },
+            "order": ["load1", "cls1"],
+            "parameters": {
+                "load1": {"filepath": "messages.txt", "split_mode": "paragraph"},
+                "cls1": {
+                    "method": "keywords", "classification_type": "multiclass",
+                    "labels": labels, "node_item_id": 9,
+                },
+            },
+            "incoming": {"cls1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("def build_keyword_matcher(", code)
+        self.assertIn("def build_example_classifier(", code)
+        self.assertIn("def apply_text_classification(", code)
+        self.assertIn(
+            "apply_text_classification(text_loader_df, text_classification_config)", code,
+        )
+        # The labels travel with the script — an export that lost them would
+        # run and classify everything as "unclassified".
+        self.assertIn("'Payment'", code)
+        self.assertIn("'log in'", code)
+        self.assertIn("import json", code)
+        self.assertIn("from collections import Counter", code)
+        # Standalone: no language-model client anywhere in this node's export.
+        self.assertNotIn("genai", code)
+        self.assertNotIn("node_item_id", code)
+
+    def test_sentiment_analysis_export_embeds_the_lexicon_and_the_rules(self):
+        ir = {
+            "workflow_id": 36,
+            "workflow_name": "mood",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "s1", "type": "sentiment_analysis",
+                        "name": "Sentiment Analysis", "node_id": 2,
+                        "node_type": "sourceTargetAnchor", "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "s1"}],
+            },
+            "order": ["load1", "s1"],
+            "parameters": {
+                "load1": {"filepath": "reviews.txt", "split_mode": "paragraph"},
+                "s1": {
+                    "scale": "three", "extra_lexicon": {"sick": 0.8}, "node_item_id": 9,
+                },
+            },
+            "incoming": {"s1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("def apply_sentiment_analysis(", code)
+        self.assertIn("def score_document(", code)
+        self.assertIn("def _is_negated(", code)
+        self.assertIn("SENTIMENT_LEXICON", code)
+        self.assertIn(
+            "apply_sentiment_analysis(text_loader_df, sentiment_analysis_config)", code,
+        )
+        # The calibration constants have to travel verbatim: the same text only
+        # gets the same label if the squash, the negation scale and the
+        # contrast weights are the same numbers.
+        self.assertIn("_SQUASH_ALPHA", code)
+        self.assertIn("_NEGATION_SCALE", code)
+        self.assertIn("_PRE_CONTRAST", code)
+        self.assertIn("import math", code)
+        # The user's own vocabulary is configuration, not code, and must survive.
+        self.assertIn("'sick': 0.8", code)
+        # Standalone: no language-model client in this node's export.
+        self.assertNotIn("genai", code)
+        self.assertNotIn("node_item_id", code)
+
+    def test_similarity_search_export_carries_the_embedding_it_scores_against(self):
+        ir = {
+            "workflow_id": 37,
+            "workflow_name": "search",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "q1", "type": "similarity_search",
+                        "name": "Similarity Search", "node_id": 2,
+                        "node_type": "sourceTargetAnchor", "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "q1"}],
+            },
+            "order": ["load1", "q1"],
+            "parameters": {
+                "load1": {"filepath": "faq.txt", "split_mode": "paragraph"},
+                "q1": {
+                    "query": "How can I reset my password?", "metric": "cosine",
+                    "top_k": 3, "node_item_id": 9,
+                },
+            },
+            "incoming": {"q1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("def apply_similarity_search(", code)
+        self.assertIn("def score_against(", code)
+        # Text Embedding's own spaCy path travels with it. An export that
+        # embedded the query with a second copy of that logic would be one
+        # refactor away from scoring against a space the corpus is not in.
+        self.assertIn("def embed_with_spacy(", code)
+        self.assertIn("def l2_normalize(", code)
+        self.assertIn(
+            "apply_similarity_search(text_loader_df, similarity_search_config)", code,
+        )
+        self.assertIn("'query': 'How can I reset my password?'", code)
+        self.assertIn("import json", code)
+        self.assertNotIn("genai", code)
+        self.assertNotIn("node_item_id", code)
+
+    def test_ner_export_carries_the_recogniser_and_the_custom_phrases(self):
+        ir = {
+            "workflow_id": 51,
+            "workflow_name": "entities",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "e1", "type": "ner", "name": "Entity Recognition",
+                        "node_id": 2, "node_type": "sourceTargetAnchor",
+                        "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "e1"}],
+            },
+            "order": ["load1", "e1"],
+            "parameters": {
+                "load1": {"filepath": "news.txt", "split_mode": "paragraph"},
+                "e1": {
+                    "output_mode": "entities", "node_item_id": 9,
+                    "extra_entities": [
+                        {"text": "Econet Wireless", "type": "ORGANIZATION"},
+                    ],
+                },
+            },
+            "incoming": {"e1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("def apply_ner(", code)
+        self.assertIn("def entities_in(", code)
+        self.assertIn("def annotate(", code)
+        # The three output shapes all travel, not just the configured one —
+        # the export is a script someone edits, and changing output_mode in it
+        # should not need the other two functions pasted back in.
+        self.assertIn("def _entity_rows(", code)
+        self.assertIn("def _entity_columns(", code)
+        self.assertIn("def _annotated_column(", code)
+        # The custom phrases are the correction, so losing them in the export
+        # would silently change the answer.
+        self.assertIn("'Econet Wireless'", code)
+        self.assertIn("apply_ner(text_loader_df, entity_recognition_config)", code)
+        self.assertIn("from collections import Counter", code)
+        self.assertNotIn("genai", code)
+        self.assertNotIn("node_item_id", code)
+
+    def test_save_document_export_writes_a_real_file(self):
+        ir = {
+            "workflow_id": 61,
+            "workflow_name": "handbook",
+            "graph": {
+                "nodes": [
+                    {
+                        "id": "load1", "type": "text_loader", "name": "Text Loader",
+                        "node_id": 1, "node_type": "sourceAnchor",
+                        "position": {"x": 0, "y": 0},
+                    },
+                    {
+                        "id": "s1", "type": "save_document", "name": "Save Document",
+                        "node_id": 2, "node_type": "targetAnchor",
+                        "position": {"x": 1, "y": 0},
+                    },
+                ],
+                "edges": [{"source": "load1", "target": "s1"}],
+            },
+            "order": ["load1", "s1"],
+            "parameters": {
+                "load1": {"filepath": "handbook.txt", "split_mode": "paragraph"},
+                "s1": {
+                    "format": "pdf", "file_name": "handbook.docx",
+                    "title": "Service Handbook", "heading_column": "source",
+                    "node_item_id": 9,
+                },
+            },
+            "incoming": {"s1": ["load1"]},
+        }
+        code = build_generated_python(ir, emit_plan(ir))
+
+        self.assertIn("def build_document(", code)
+        self.assertIn("def document_blocks(", code)
+        # All three renderers travel, not just the configured one: changing
+        # "format" in the emitted config is the obvious edit to make.
+        self.assertIn("def render_txt(", code)
+        self.assertIn("def render_pdf(", code)
+        self.assertIn("def render_docx(", code)
+        self.assertIn("build_document(save_document_df, save_document_config)", code)
+        # The typed .docx is replaced by the chosen format, not appended to.
+        self.assertIn('save_document_path = "handbook" + ', code)
+        self.assertNotIn("handbook.docx", code)
+        self.assertIn("import io", code)
+        self.assertNotIn("node_item_id", code)
+
+    def test_save_document_requirements_cover_both_renderers(self):
+        requirements = requirements_for_types(["save_document"])
+
+        # Both, for the same reason report lists them: which one the export
+        # needs depends on how the node was configured, and the type list alone
+        # does not carry it.
+        self.assertIn("reportlab>=4.0.0", requirements)
+        self.assertIn("python-docx>=1.1.0", requirements)
+
+    def test_ner_requirements_name_the_pipeline_it_needs(self):
+        requirements = requirements_for_types(["ner"])
+
+        # The entity recogniser is the model, so the model is the dependency —
+        # unlike Text Classification, whose keyword method needs only a blank
+        # tokenizer.
+        self.assertIn("spacy>=3.7.0", requirements)
+        self.assertTrue([r for r in requirements if "en_core_web_md" in r])
+        self.assertFalse([r for r in requirements if "genai" in r])
+
+    def test_similarity_search_requirements_name_the_pipeline_it_needs(self):
+        requirements = requirements_for_types(["similarity_search"])
+
+        self.assertIn("spacy>=3.7.0", requirements)
+        self.assertTrue([r for r in requirements if "en_core_web_md" in r])
+
+    def test_sentiment_analysis_requirements_name_the_pipeline_it_needs(self):
+        requirements = requirements_for_types(["sentiment_analysis"])
+
+        self.assertIn("spacy>=3.7.0", requirements)
+        # Unlike Text Classification, this one needs a real pipeline: the
+        # lemmatizer and parser are what attach negation and intensifiers.
+        self.assertTrue([r for r in requirements if "en_core_web_md" in r])
+        self.assertFalse([r for r in requirements if "genai" in r])
+
+    def test_text_classification_requirements_cover_both_methods(self):
+        requirements = requirements_for_types(["text_classification"])
+
+        self.assertIn("spacy>=3.7.0", requirements)
+        self.assertIn("scikit-learn>=1.3.0", requirements)
+        # No model download: the keyword matcher uses spaCy's blank tokenizer.
+        self.assertFalse([r for r in requirements if "en_core_web" in r])
+
+    def test_text_embedding_requirements_cover_both_providers(self):
+        requirements = requirements_for_types(["text_embedding"])
+
+        self.assertIn("scikit-learn>=1.3.0", requirements)
+        self.assertIn("spacy>=3.7.0", requirements)
+        # Both providers are local, so an export needs no API client.
+        self.assertFalse([r for r in requirements if "genai" in r])
+
+    def test_tokenizer_needs_no_extra_requirements(self):
+        self.assertEqual(
+            requirements_for_types(["tokenizer"]),
+            requirements_for_types([]),
+        )
+
+    def test_text_cleaner_needs_no_extra_requirements(self):
+        """Everything it uses is stdlib or pandas, which is the point of the
+        built-in stopword list."""
+        self.assertEqual(
+            requirements_for_types(["text_cleaner"]),
+            requirements_for_types([]),
+        )
+
+    def test_text_loader_requirements_cover_both_document_formats(self):
+        requirements = requirements_for_types(["text_loader"])
+
+        self.assertIn("pypdf>=6.0.0", requirements)
+        self.assertIn("python-docx>=1.1.0", requirements)
 
     def test_generated_python_linear_chain(self):
         ir = {

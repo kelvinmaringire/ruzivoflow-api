@@ -75,7 +75,9 @@ class NodeModelsTestCase(TestCase):
         self.document = Document.objects.create(title=self.node_item1.html_id, file=image_file)
 
     def test_node_category_creation(self):
-        self.assertEqual(NodeCategory.objects.count(), 1)
+        # Not a global count: migration 0011 seeds the real categories, so the
+        # table is never empty. Assert on the one this test made instead.
+        self.assertEqual(NodeCategory.objects.filter(name="Category 1").count(), 1)
         self.assertEqual(str(self.category), "Category 1")
 
     def test_node_creation(self):

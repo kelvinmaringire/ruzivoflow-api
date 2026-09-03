@@ -569,7 +569,9 @@ def _step_helper_key(
         return ("predict", None) if usable else (None, None)
     if ntype in {
         "fuzzy_join", "condition_router", "clustering",
-        "feature_select", "preprocess", "train", "rest_api",
+        "feature_select", "preprocess", "train", "rest_api", "text_loader",
+        "text_cleaner", "tokenizer", "text_embedding", "text_classification",
+        "sentiment_analysis", "similarity_search", "ner", "save_document",
     }:
         return ntype, None
     return None, None
@@ -652,6 +654,165 @@ def emit_step(
             f"with open({STEM}_filepath) as {STEM}_f:",
             f"    {STEM}_json_data = json.load({STEM}_f)",
             f"{OUT} = pd.DataFrame({STEM}_json_data)",
+        ]
+    elif ntype == "text_loader":
+        path = _filepath(params, default="document.pdf")
+        # Only the fields load_text_document actually reads. Passing the whole
+        # params dict would bake file_id and the preview row count into the
+        # export, neither of which means anything outside the editor.
+        config = {
+            key: params.get(key)
+            for key in (
+                "split_mode", "chunk_size", "chunk_overlap",
+                "strip_whitespace", "drop_empty_segments",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_filepath = {_py(path)}",
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT} = load_text_document({STEM}_filepath, {STEM}_config)",
+        ]
+    elif ntype == "text_cleaner":
+        # apply_text_cleaner takes the form_data dict whole, so the emitted
+        # config is that dict minus the editor-only keys. Passing it through
+        # rather than unpacking it into arguments is what keeps the export's
+        # operation ordering identical to the live node's.
+        config = {
+            key: params.get(key)
+            for key in (
+                "operations", "text_columns", "extra_stopwords",
+                "output_mode", "output_suffix",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT}, {STEM}_stats = apply_text_cleaner({IN}, {STEM}_config)",
+            f'print(f"cleaned {{len({STEM}_stats[\'columns_cleaned\'])}} column(s), '
+            f'{{{STEM}_stats[\'characters_removed\']}} characters removed")',
+        ]
+    elif ntype == "tokenizer":
+        config = {
+            key: params.get(key)
+            for key in (
+                "mode", "text_column", "output_mode", "output_column",
+                "num_merges", "include_punctuation", "include_whitespace",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT}, {STEM}_stats = apply_tokenizer({IN}, {STEM}_config)",
+            f'print(f"{{{STEM}_stats[\'total_tokens\']}} tokens, '
+            f'{{{STEM}_stats[\'unique_tokens\']}} unique")',
+        ]
+    elif ntype == "text_embedding":
+        config = {
+            key: params.get(key)
+            for key in (
+                "provider", "text_column", "dimensions", "spacy_model", "pooling",
+                "output_mode", "output_column", "normalize",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            # No key, no network, no service: the spacy provider loads a local
+            # pipeline, so this export reproduces the live node's vectors
+            # exactly rather than approximating them.
+            f"{OUT}, {STEM}_stats = apply_text_embedding({IN}, {STEM}_config)",
+            f'print(f"embedded {{{STEM}_stats[\'rows_embedded\']}} rows into '
+            f'{{{STEM}_stats[\'dimensions\']}} dimensions")',
+        ]
+    elif ntype == "text_classification":
+        config = {
+            key: params.get(key)
+            for key in (
+                "method", "classification_type", "labels", "text_column",
+                "output_column", "fallback_label", "multilabel_threshold",
+                "min_confidence", "include_confidence",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT}, {STEM}_stats = apply_text_classification({IN}, {STEM}_config)",
+            f'print({STEM}_stats["label_counts"])',
+        ]
+    elif ntype == "sentiment_analysis":
+        config = {
+            key: params.get(key)
+            for key in (
+                "scale", "text_column", "output_column", "neutral_band",
+                "strong_band", "spacy_model", "extra_lexicon",
+                "include_score", "include_polarity",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT}, {STEM}_stats = apply_sentiment_analysis({IN}, {STEM}_config)",
+            f'print({STEM}_stats["label_counts"])',
+        ]
+    elif ntype == "similarity_search":
+        config = {
+            key: params.get(key)
+            for key in (
+                "query", "metric", "text_column", "vector_column", "top_k",
+                "min_similarity", "output_column", "include_rank",
+                "spacy_model", "pooling",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT}, {STEM}_stats = apply_similarity_search({IN}, {STEM}_config)",
+            f'print(f"{{{STEM}_stats[\'returned_rows\']}} of '
+            f'{{{STEM}_stats[\'corpus_rows\']}} rows, best '
+            f'{{{STEM}_stats[\'best_similarity\']}}")',
+        ]
+    elif ntype == "save_document":
+        config = {
+            key: params.get(key)
+            for key in (
+                "format", "text_column", "heading_column", "title",
+                "page_break_between_sections",
+            )
+            if params.get(key) is not None
+        }
+        stem = str(
+            pick(params, "file_name", "filename", default="document") or "document",
+        )
+        for extension in (".txt", ".pdf", ".docx"):
+            if stem.lower().endswith(extension):
+                stem = stem[: -len(extension)]
+                break
+        # A terminal node still passes its frame along, so a later step in the
+        # same script can carry on from it exactly as the canvas does.
+        lines += [
+            f"{OUT} = {IN}",
+            f"{STEM}_config = {_py(config)}",
+            f"{STEM}_bytes, {STEM}_stats = build_document({OUT}, {STEM}_config)",
+            f"{STEM}_path = {_py(stem)} + {STEM}_stats[\"extension\"]",
+            f'with open({STEM}_path, "wb") as handle:',
+            f"    handle.write({STEM}_bytes)",
+            f'print(f"Wrote {{{STEM}_path}} ({{{STEM}_stats[\'bytes\']}} bytes)")',
+        ]
+    elif ntype == "ner":
+        config = {
+            key: params.get(key)
+            for key in (
+                "output_mode", "text_column", "entity_types", "extra_entities",
+                "spacy_model", "use_spacy_labels", "case_sensitive",
+                "keep_rows_without_entities", "column_prefix", "output_column",
+            )
+            if params.get(key) is not None
+        }
+        lines += [
+            f"{STEM}_config = {_py(config)}",
+            f"{OUT}, {STEM}_stats = apply_ner({IN}, {STEM}_config)",
+            f'print({STEM}_stats["type_counts"])',
         ]
     elif ntype == "read_sql":
         db_type = pick(params, "db_type", default="postgresql")
@@ -1564,6 +1725,9 @@ def emit_step(
 #: emitting a dead "# Unsupported node type" placeholder cell/line.
 _KNOWN_TYPES = frozenset({
     "read_csv", "read_excel", "read_json", "read_sql", "write_sql", "get_api",
+    "text_loader", "text_cleaner", "tokenizer", "text_embedding",
+    "text_classification", "sentiment_analysis", "similarity_search", "ner",
+    "save_document",
     "filter", "cleaning", "aggregation", "flatten", "inspect",
     "schema_editor", "merge", "fuzzy_join", "save_file", "python_code",
     "rest_api", "condition_router", "report", "send_mail",

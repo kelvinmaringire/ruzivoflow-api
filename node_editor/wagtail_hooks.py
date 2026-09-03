@@ -11,9 +11,9 @@ class NodeCategoryAdmin(ModelAdmin):
     model = NodeCategory
     menu_label = "Node categories"
     menu_icon = "folder-open-inverse"
-    list_display = ("name", "icon", "header_class")
+    list_display = ("order", "name", "icon", "header_class")
     search_fields = ("name", "description")
-    ordering = ("id",)
+    ordering = ("order", "id")
 
 
 class NodeAdmin(ModelAdmin):

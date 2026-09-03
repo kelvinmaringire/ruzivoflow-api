@@ -1,94 +1,452 @@
 {
   "nodes": {
-    "Read CSV": { "category": "data", "inputs": [], "outputs": ["table"] },
-    "Read Excel": { "category": "data", "inputs": [], "outputs": ["table"] },
-    "Read JSON": { "category": "data", "inputs": [], "outputs": ["table"] },
-    "Get API": { "category": "data", "inputs": [], "outputs": ["table"] },
-    "Read SQL": { "category": "data", "inputs": [], "outputs": ["table"] },
-
-    "Inspect": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
-    "Flatten": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
-    "Cleaning": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
-    "Schema Editor": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
-    "Filter": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
-    "Aggregation": { "category": "data", "inputs": ["table"], "outputs": ["table"] },
-
+    "Read CSV": {
+      "category": "data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Read Excel": {
+      "category": "data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Read JSON": {
+      "category": "data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Get API": {
+      "category": "data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Read SQL": {
+      "category": "data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Inspect": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Flatten": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Cleaning": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Schema Editor": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Filter": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Aggregation": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
     "Merge": {
       "category": "data",
       "inputs": [
-        { "name": "left", "accepts": "table", "required": true },
-        { "name": "right", "accepts": "table", "required": true }
+        {
+          "name": "left",
+          "accepts": "table",
+          "required": true
+        },
+        {
+          "name": "right",
+          "accepts": "table",
+          "required": true
+        }
       ],
-      "outputs": ["table"]
+      "outputs": [
+        "table"
+      ]
     },
-
-    "Save File": { "category": "data", "inputs": ["table"], "outputs": [] },
-
-    "Bar Chart": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Line Chart": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Scatter Plot": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Pie Chart": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Heatmap": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Time Series": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Box Plot": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-    "Treemap": { "category": "visualization", "inputs": ["table"], "outputs": [] },
-
-    "Split Data": { "category": "machine_learning", "inputs": ["table"], "outputs": ["table"] },
-    "Feature Select": { "category": "machine_learning", "inputs": ["table"], "outputs": ["table"] },
-    "Preprocess": { "category": "machine_learning", "inputs": ["table"], "outputs": ["table"] },
-    "Train": { "category": "machine_learning", "inputs": ["table"], "outputs": ["model"] },
-    "Evaluation": { "category": "machine_learning", "inputs": ["model"], "outputs": ["model", "metrics"] },
-
+    "Save File": {
+      "category": "data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Bar Chart": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Line Chart": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Scatter Plot": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Pie Chart": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Heatmap": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Time Series": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Box Plot": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Treemap": {
+      "category": "visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Split Data": {
+      "category": "machine_learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Feature Select": {
+      "category": "machine_learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Preprocess": {
+      "category": "machine_learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Train": {
+      "category": "machine_learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "model"
+      ]
+    },
+    "Evaluation": {
+      "category": "machine_learning",
+      "inputs": [
+        "model"
+      ],
+      "outputs": [
+        "model",
+        "metrics"
+      ]
+    },
     "Predict": {
       "category": "machine_learning",
       "inputs": [
-        { "name": "model", "accepts": "model", "required": true },
-        { "name": "data", "accepts": "table", "required": true }
+        {
+          "name": "model",
+          "accepts": "model",
+          "required": true
+        },
+        {
+          "name": "data",
+          "accepts": "table",
+          "required": true
+        }
       ],
-      "outputs": ["table"]
-    },
-
-    "Clustering": { "category": "machine_learning", "inputs": ["table"], "outputs": ["table"] },
-    "Feature Rank": { "category": "machine_learning", "inputs": ["model"], "outputs": ["table"] },
-
-    "Python Code": { "category": "misc", "inputs": ["table"], "outputs": ["table"] },
-    "Rest API": { "category": "misc", "inputs": ["table"], "outputs": ["table"] },
-    "Write SQL": { "category": "misc", "inputs": ["table"], "outputs": ["table"] },
-    "Report": { "category": "misc", "inputs": ["table"], "outputs": ["document"] },
-    "Send Mail": { "category": "misc", "inputs": ["attachment"], "outputs": ["table"] },
-
-    "Condition Router": {
-      "category": "misc",
-      "inputs": ["table"],
       "outputs": [
-        { "name": "yes", "produces": "table" },
-        { "name": "no", "produces": "table" }
+        "table"
       ]
     },
-
+    "Clustering": {
+      "category": "machine_learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Feature Rank": {
+      "category": "machine_learning",
+      "inputs": [
+        "model"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Text Loader": {
+      "category": "text_ai",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Text Cleaner": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Tokenizer": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Text Embedding": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Text Classification": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Sentiment Analysis": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Similarity Search": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Entity Recognition": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Save Document": {
+      "category": "text_ai",
+      "inputs": [
+        "table"
+      ],
+      "outputs": []
+    },
+    "Python Code": {
+      "category": "misc",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Rest API": {
+      "category": "misc",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Write SQL": {
+      "category": "misc",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Report": {
+      "category": "misc",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "document"
+      ]
+    },
+    "Send Mail": {
+      "category": "misc",
+      "inputs": [
+        "attachment"
+      ],
+      "outputs": [
+        "table"
+      ]
+    },
+    "Condition Router": {
+      "category": "misc",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        {
+          "name": "yes",
+          "produces": "table"
+        },
+        {
+          "name": "no",
+          "produces": "table"
+        }
+      ]
+    },
     "Fuzzy Join": {
       "category": "misc",
       "inputs": [
-        { "name": "primary", "accepts": "table", "required": true },
-        { "name": "lookup", "accepts": "table", "required": true }
+        {
+          "name": "primary",
+          "accepts": "table",
+          "required": true
+        },
+        {
+          "name": "lookup",
+          "accepts": "table",
+          "required": true
+        }
       ],
-      "outputs": ["table"]
+      "outputs": [
+        "table"
+      ]
     }
   },
-
   "dataTypes": {
-    "table": { "canConnectTo": ["table", "attachment"] },
-    "model": { "canConnectTo": ["model"] },
-    "metrics": { "canConnectTo": [] },
-    "document": { "canConnectTo": ["document", "attachment"] },
-    "attachment": { "canConnectTo": [] }
+    "table": {
+      "canConnectTo": [
+        "table",
+        "attachment"
+      ]
+    },
+    "model": {
+      "canConnectTo": [
+        "model"
+      ]
+    },
+    "metrics": {
+      "canConnectTo": []
+    },
+    "document": {
+      "canConnectTo": [
+        "document",
+        "attachment"
+      ]
+    },
+    "attachment": {
+      "canConnectTo": []
+    }
   },
-
   "rules": {
-    "rulePriority": ["structuralPorts", "datatypeCompatibility", "explicitDeny", "explicitAllow"],
+    "rulePriority": [
+      "structuralPorts",
+      "datatypeCompatibility",
+      "explicitDeny",
+      "explicitAllow"
+    ],
     "explicitAllow": [],
     "deny": [
-      ["model", "visualization"]
+      [
+        "model",
+        "visualization"
+      ]
     ]
   }
 }

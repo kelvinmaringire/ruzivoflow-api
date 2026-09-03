@@ -51,6 +51,66 @@ def requirements_for_types(node_types: Sequence[str]) -> List[str]:
         req.add("python-docx>=1.1.0")
     if "aggregation" in types:
         req.add("numexpr>=2.8.0")
+    if "save_document" in types:
+        # Only the format the node was configured with is actually written,
+        # but both renderers travel with the export: changing "format" in the
+        # emitted config is the obvious edit, and it should not also need a
+        # pip install to be worked out from a traceback.
+        req.add("reportlab>=4.0.0")
+        req.add("python-docx>=1.1.0")
+    if "ner" in types:
+        # The entity recogniser is the model, so the model is the dependency.
+        req.add("spacy>=3.7.0")
+        req.add(
+            "en_core_web_md @ https://github.com/explosion/spacy-models/releases/"
+            "download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl"
+        )
+    if "similarity_search" in types:
+        # Embeds the query with Text Embedding's spaCy path, so it needs the
+        # same pipeline that node does.
+        req.add("spacy>=3.7.0")
+        req.add(
+            "en_core_web_md @ https://github.com/explosion/spacy-models/releases/"
+            "download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl"
+        )
+    if "sentiment_analysis" in types:
+        # Needs a real pipeline, not the blank tokenizer: the lemmatizer and the
+        # parser are what attach negation and intensifiers to the words they
+        # modify. Named here so an offline run of the export fails at pip
+        # install rather than at the node.
+        req.add("spacy>=3.7.0")
+        req.add(
+            "en_core_web_md @ https://github.com/explosion/spacy-models/releases/"
+            "download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl"
+        )
+    if "text_classification" in types:
+        # Both, for the same reason report lists reportlab and python-docx:
+        # which method the export needs depends on how that node was
+        # configured, and the type list alone does not carry it. No model
+        # download — the keyword matcher uses spaCy's blank English tokenizer.
+        req.add("spacy>=3.7.0")
+        req.add("scikit-learn>=1.3.0")
+    if "text_embedding" in types:
+        # Both, for the same reason report lists reportlab and python-docx:
+        # which provider the export needs depends on how that node was
+        # configured, and the type list alone does not carry it. Unlike the
+        # keyword classifier's blank tokenizer, the spacy provider also needs a
+        # model package — which is deliberately NOT listed here: this function
+        # sees node types, not their settings, so it cannot know whether the
+        # export wants en_core_web_md, _lg or a non-English pipeline, and
+        # pinning the wrong 40MB download for every export (including tfidf-only
+        # ones) would be worse than not pinning one. The embedded
+        # load_spacy_model raises with the exact `python -m spacy download
+        # <name>` command for the model actually configured, at the moment the
+        # script needs it.
+        req.add("scikit-learn>=1.3.0")
+        req.add("spacy>=3.7.0")
+    if "text_loader" in types:
+        # Both, for the same reason report lists reportlab and python-docx:
+        # which one the export needs depends on the file that node was pointed
+        # at, and the type list alone doesn't carry the extension.
+        req.add("pypdf>=6.0.0")
+        req.add("python-docx>=1.1.0")
     return sorted(req)
 
 
@@ -167,6 +227,74 @@ def _import_specs(
     i = first_type("rest_api", "get_api")
     if i is not None:
         specs.append((i, "import requests"))
+    i = first_type("similarity_search")
+    if i is not None:
+        # json to read Text Embedding's stored vector column back in. numpy is
+        # covered by the \bnp\. scan above, spacy stays lazily imported.
+        specs.append((i, "import json"))
+    i = first_type("save_document")
+    if i is not None:
+        # io for the in-memory buffers the two renderers build into. `re` is
+        # covered by the re\. scan below, which the filename and paragraph
+        # patterns trip, and reportlab/python-docx stay lazily imported inside
+        # the renderer that needs them.
+        specs.append((i, "import io"))
+    i = first_type("ner")
+    if i is not None:
+        # Counter for the type tallies, os for the SPACY_NER_MODEL override.
+        # `re` is covered by the \bre\. scan below, which the model-name
+        # pattern trips, and spacy stays lazily imported inside
+        # load_spacy_model and build_phrase_matcher.
+        specs.append((i, "from collections import Counter"))
+        specs.append((i, "import os"))
+    i = first_type("sentiment_analysis")
+    if i is not None:
+        # math for the squash, Counter for the label tallies. spacy stays
+        # lazily imported inside load_spacy_model, and `re` is covered by the
+        # \bre\. scan below.
+        specs.append((i, "import math"))
+        specs.append((i, "from collections import Counter"))
+    i = first_type("text_classification")
+    if i is not None:
+        # json for the multilabel columns, Counter for the label tallies.
+        # spacy and sklearn stay lazily imported inside the two method
+        # builders, so an export using one needs only that one installed.
+        specs.append((i, "import json"))
+        specs.append((i, "from collections import Counter"))
+    i = first_type("text_embedding")
+    if i is not None:
+        # json for the serialised vectors, math for the finite check on the
+        # similarity scores, os for the SPACY_EMBEDDING_MODEL override. numpy
+        # is covered by the \bnp\. scan above and `re` by the \bre\. scan
+        # below, which the model-name pattern trips. sklearn and spacy stay
+        # lazily imported inside the provider functions, so an export using one
+        # needs only that one installed.
+        specs.append((i, "import json"))
+        specs.append((i, "import math"))
+        specs.append((i, "import os"))
+    i = first_type("tokenizer")
+    if i is not None:
+        # json for the tokens column's serialised lists, Counter for the BPE
+        # pair frequencies and the token tallies. `re` is covered by the
+        # \bre\. scan below, which the embedded patterns trip.
+        specs.append((i, "import json"))
+        specs.append((i, "from collections import Counter"))
+    i = first_type("text_cleaner")
+    if i is not None:
+        # The cleaner's whole surface is stdlib: html.unescape for entities and
+        # unicodedata for NFKC/NFD and the punctuation category test. `re` is
+        # covered by the \bre\. scan below, which the embedded patterns trip.
+        specs.append((i, "import html"))
+        specs.append((i, "import unicodedata"))
+    i = first_type("text_loader")
+    if i is not None:
+        # os.path resolves the format from the file name and names the source
+        # column; io.BytesIO is what the embedded PDF/Word extractors wrap the
+        # file bytes in. pypdf and python-docx stay lazily imported inside
+        # those two extractors, exactly as the live node has them, so a
+        # plain-text export needs neither package installed to run.
+        specs.append((i, "import io"))
+        specs.append((i, "import os"))
     i = first_type("read_sql", "write_sql")
     if i is not None:
         specs.append((i, "from sqlalchemy import create_engine"))

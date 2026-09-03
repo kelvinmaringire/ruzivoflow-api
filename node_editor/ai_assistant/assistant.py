@@ -27,7 +27,9 @@ from .node_field_schema import NODE_FIELD_SCHEMA, missing_required_fields
 logger = logging.getLogger(__name__)
 
 RUZIVOFLOW_DATA_COLLECTION_ID = 4
-ALLOWED_EXTENSIONS = frozenset({".json", ".csv", ".xlsx", ".xls", ".txt", ".pdf", ".md"})
+ALLOWED_EXTENSIONS = frozenset(
+    {".json", ".csv", ".xlsx", ".xls", ".txt", ".pdf", ".md", ".docx"}
+)
 TABULAR_EXTENSIONS = frozenset({".json", ".csv", ".xlsx", ".xls"})
 
 EXT_TO_READER = {
@@ -35,6 +37,14 @@ EXT_TO_READER = {
     ".xlsx": "read_excel",
     ".xls": "read_excel",
     ".json": "read_json",
+    # Prose formats. Before Text Loader existed these had no reader at all, so
+    # attaching a PDF told the Planner about the file and gave it nothing that
+    # could open one — it would reach for read_csv and build a workflow that
+    # failed on the first node.
+    ".txt": "text_loader",
+    ".md": "text_loader",
+    ".pdf": "text_loader",
+    ".docx": "text_loader",
 }
 
 PROMPT_MIN = 20
@@ -120,6 +130,31 @@ def load_user_documents(user, document_ids: List[int]) -> List[Document]:
 
 
 def _read_text_excerpt(doc: Document, limit: int = 2000) -> str:
+    """First ``limit`` characters of the document, as text.
+
+    PDF and Word files are containers, not text: decoding their bytes directly
+    yields a header and then binary noise, which is what the Planner used to be
+    shown of an attached report. Text Loader already knows how to open both, so
+    the excerpt comes from the same extractor the workflow itself would use —
+    and falls back to a raw decode if extraction fails, since a rough excerpt
+    is still better context than none.
+    """
+    from node_editor.utils.text_ai.text_loader import (
+        SUPPORTED_EXTENSIONS,
+        EXTRACTORS,
+        document_extension,
+    )
+
+    file_type = SUPPORTED_EXTENSIONS.get(document_extension(doc))
+    if file_type in ("pdf", "docx"):
+        try:
+            with doc.file.open("rb") as f:
+                pages = EXTRACTORS[file_type](f)
+            text = "\n\n".join(page_text for _, page_text in pages).strip()
+            return text[:limit] + ("\n…(truncated)" if len(text) > limit else "")
+        except Exception:
+            logger.warning("Text extraction failed for document %s", doc.id, exc_info=True)
+
     with doc.file.open("rb") as f:
         raw = f.read(limit + 1)
     text = raw[:limit].decode("utf-8", errors="replace")
@@ -165,7 +200,7 @@ def preview_document(doc: Document, *, max_rows: int = PREVIEW_ROWS) -> Dict[str
             meta["text_excerpt"] = _read_text_excerpt(doc)
     else:
         meta["text_excerpt"] = _read_text_excerpt(doc)
-        meta["suggested_reader_node"] = None
+        meta["suggested_reader_node"] = EXT_TO_READER.get(ext)
     return meta
 
 

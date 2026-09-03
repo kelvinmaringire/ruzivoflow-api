@@ -118,6 +118,13 @@ def _prepare_form_data(node_item: NodeItem, graph: Dict[str, Any], node_map: Dic
     if node_item.original_id == "report":
         form_data["execute_report"] = True
 
+    # Text Embedding is opt-in for the report's reason with the cost in server
+    # time rather than money: embedding loads a spaCy pipeline and walks every
+    # row, so doing it on each keystroke-driven panel save would spend minutes
+    # per edit. A run is the ask.
+    if node_item.original_id in ("text_embedding", "textEmbedding", "embed_text"):
+        form_data["execute_embedding"] = True
+
     # Send Mail is opt-in for the strongest version of the same reason: a panel
     # save that mailed the report to a client is not something an undo can take
     # back. A run is the ask — but only for a node that actually has somewhere

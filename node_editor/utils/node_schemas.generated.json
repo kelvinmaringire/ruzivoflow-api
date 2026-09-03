@@ -2205,6 +2205,717 @@
       }
     },
     {
+      "id": "text_loader",
+      "name": "Text Loader",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "description": "Document ID of the .txt, .md, .pdf or .docx file to read."
+          },
+          "split_mode": {
+            "type": "string",
+            "enum": [
+              "document",
+              "page",
+              "paragraph",
+              "chunk"
+            ],
+            "default": "document",
+            "description": "What one row of the output table holds: the whole document, one PDF page, one paragraph, or one fixed-size chunk. Formats without pages (.txt, .docx) have a single page, so \"page\" behaves like \"document\" for them."
+          },
+          "chunk_size": {
+            "type": "integer",
+            "default": 1000,
+            "description": "Characters per chunk. Only used when split_mode is \"chunk\"; clamped to 50–20000."
+          },
+          "chunk_overlap": {
+            "type": "integer",
+            "default": 100,
+            "description": "Characters each chunk repeats from the end of the previous one, so a sentence split across the boundary still appears whole in one of them. Only used when split_mode is \"chunk\"; clamped below chunk_size."
+          },
+          "strip_whitespace": {
+            "type": "boolean",
+            "default": true,
+            "description": "Trims leading and trailing whitespace from each segment."
+          },
+          "drop_empty_segments": {
+            "type": "boolean",
+            "default": true,
+            "description": "Removes segments that are blank once trimmed — blank lines between paragraphs, and the empty text layer of a mostly-image PDF page."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      }
+    },
+    {
+      "id": "text_cleaner",
+      "name": "Text Cleaner",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "operations": {
+            "type": "object",
+            "properties": {
+              "remove_html": {
+                "type": "boolean",
+                "default": false
+              },
+              "normalize_unicode": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_urls": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_emails": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_emojis": {
+                "type": "boolean",
+                "default": false
+              },
+              "strip_accents": {
+                "type": "boolean",
+                "default": false
+              },
+              "lowercase": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_punctuation": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_special_characters": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_stopwords": {
+                "type": "boolean",
+                "default": false
+              },
+              "collapse_spaces": {
+                "type": "boolean",
+                "default": false
+              },
+              "normalize_whitespace": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "default": {
+              "remove_html": false,
+              "normalize_unicode": false,
+              "remove_urls": false,
+              "remove_emails": false,
+              "remove_emojis": false,
+              "strip_accents": false,
+              "lowercase": false,
+              "remove_punctuation": false,
+              "remove_special_characters": false,
+              "remove_stopwords": false,
+              "collapse_spaces": false,
+              "normalize_whitespace": false
+            },
+            "description": "Which cleaning operations to switch on. They are always applied in a fixed, safe order (remove_html, normalize_unicode, remove_urls, remove_emails, remove_emojis, strip_accents, lowercase, remove_punctuation, remove_special_characters, remove_stopwords, collapse_spaces, normalize_whitespace) regardless of the order given here, because getting that order wrong silently corrupts the output."
+          },
+          "text_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns to clean. Empty means every text column in the input."
+          },
+          "extra_stopwords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Extra words to drop alongside the built-in English stopword list. Only used when remove_stopwords is on; this is also where non-English stopwords go."
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "new_column"
+            ],
+            "default": "replace",
+            "description": "replace overwrites each cleaned column in place; new_column keeps the original and writes the cleaned text alongside it, which is what you want when the raw text still has to be readable downstream."
+          },
+          "output_suffix": {
+            "type": "string",
+            "default": "_clean",
+            "description": "Appended to the column name when output_mode is new_column."
+          }
+        },
+        "required": [
+          "operations"
+        ]
+      }
+    },
+    {
+      "id": "tokenizer",
+      "name": "Tokenizer",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "word",
+              "sentence",
+              "subword",
+              "character"
+            ],
+            "default": "word",
+            "description": "What one token is. subword runs byte-pair encoding trained on this column's own text — the same algorithm as a transformer tokenizer but not any specific model's vocabulary."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to tokenize. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "column",
+              "rows"
+            ],
+            "default": "column",
+            "description": "column adds a tokens column of JSON text plus a count. rows returns one row per token, carrying the other columns along — the long shape that feeds straight into Aggregation for word frequencies."
+          },
+          "output_column": {
+            "type": "string",
+            "default": null,
+            "description": "Name for the token column. Defaults to \"tokens\" in column mode and \"token\" in rows mode."
+          },
+          "num_merges": {
+            "type": "integer",
+            "default": 300,
+            "description": "How many byte-pair merges to learn. Only used when mode is subword; clamped to 10-5000. Higher values memorise whole words, which defeats the point of subword splitting."
+          },
+          "include_punctuation": {
+            "type": "boolean",
+            "default": false,
+            "description": "Word mode only — keep punctuation marks as tokens of their own."
+          },
+          "include_whitespace": {
+            "type": "boolean",
+            "default": false,
+            "description": "Character mode only — keep spaces as tokens."
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "id": "text_embedding",
+      "name": "Text Embedding",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "spacy",
+              "tfidf"
+            ],
+            "default": "spacy",
+            "description": "spacy averages meaning-trained word vectors from a pipeline installed on the server, so rows can be close without sharing words. No API key, no cost, no network. tfidf is local and free too, but LEXICAL: it scores which words a row contains, so two paraphrases with no shared words are near unrelated. spacy is the better choice on sentences and paragraphs; on rows of only a few words it has too little to average and tfidf often beats it. Pick tfidf when the task is really about shared wording, when the rows are very short, or when no spaCy model is installed."
+          },
+          "execute_embedding": {
+            "type": "boolean",
+            "default": false,
+            "description": "Must be true for the node to generate vectors. Without it the node saves its settings and produces nothing, which exists so a large table is not re-embedded on every panel save. A workflow run sets it automatically."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to embed. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "dimensions": {
+            "type": "integer",
+            "default": 300,
+            "description": "Vector width, clamped to 8-3072. For spacy the model's own width (300 for en_core_web_md) is the ceiling — asking for more returns the model's width, asking for less reduces with SVD. For tfidf it is the number of SVD components. Smaller is cheaper to store and compare, larger keeps more nuance."
+          },
+          "spacy_model": {
+            "type": "string",
+            "enum": [
+              "en_core_web_md",
+              "en_core_web_lg",
+              "en_core_web_sm"
+            ],
+            "default": "en_core_web_md",
+            "description": "spacy only — which pipeline to load. en_core_web_md is the one the server ships with (300-dimension word vectors). en_core_web_lg is the same width over a larger vocabulary. en_core_web_sm has no word vectors at all and falls back to 96-dimension contextual tensors, which are weaker. Any other installed model name is accepted; if it is not installed the run stops and names it rather than falling back to lexical vectors."
+          },
+          "pooling": {
+            "type": "string",
+            "enum": [
+              "content",
+              "mean"
+            ],
+            "default": "content",
+            "description": "spacy only — how per-word vectors become one row vector. content averages content words only, dropping stopwords and punctuation, which is better on short rows where function words otherwise pull every row toward the same centre. mean is spaCy's own Doc.vector, a plain average over every token."
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "vector",
+              "columns"
+            ],
+            "default": "vector",
+            "description": "vector adds one JSON embedding column. columns spreads the vector across numeric columns (embedding_0, embedding_1, ...), which is the shape Clustering and Train need. Capped at 512 columns."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "embedding",
+            "description": "Name of the vector column, or the prefix for the numeric columns."
+          },
+          "normalize": {
+            "type": "boolean",
+            "default": true,
+            "description": "Scale every vector to unit length so cosine similarity is a plain dot product. Leave this on — an averaged or SVD-reduced vector is not unit length, and un-normalized similarities come out quietly mis-scaled."
+          }
+        },
+        "required": [
+          "provider",
+          "execute_embedding"
+        ]
+      }
+    },
+    {
+      "id": "text_classification",
+      "name": "Text Classification",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "keywords",
+              "examples"
+            ],
+            "default": "keywords",
+            "description": "keywords matches the words you list for each label, using spaCy phrase matching — deterministic and explainable, and it answers \"I do not know\" when nothing matches. examples fits a TF-IDF + logistic-regression classifier on a few example texts per label, which generalises past the exact words but always picks something unless min_confidence is set."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string",
+                  "default": ""
+                },
+                "keywords": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": []
+                },
+                "examples": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": []
+                }
+              }
+            },
+            "default": [],
+            "description": "The categories. Each needs a name plus either keywords (for the keywords method) or at least two examples (for the examples method). At least two labels are required — exactly two for binary."
+          },
+          "classification_type": {
+            "type": "string",
+            "enum": [
+              "multiclass",
+              "binary",
+              "multilabel"
+            ],
+            "default": "multiclass",
+            "description": "multiclass picks one label from many. binary is the same with exactly two. multilabel scores every label independently and can return several, or none."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to classify. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "label",
+            "description": "Where the assigned label goes. This is the column to hand to Feature Select or Train as their target_column."
+          },
+          "fallback_label": {
+            "type": "string",
+            "default": "unclassified",
+            "description": "Assigned when nothing matched, or when the best score is below min_confidence. Only used by multiclass and binary — multilabel returns an empty list instead."
+          },
+          "multilabel_threshold": {
+            "type": "number",
+            "default": 0.5,
+            "description": "Multilabel only: a label is assigned when its score reaches this. Lower it to assign more labels per row."
+          },
+          "min_confidence": {
+            "type": "number",
+            "default": 0,
+            "description": "Below this the row gets the fallback label instead. Mostly useful with the examples method, which otherwise always picks its best guess however weak it is."
+          },
+          "include_confidence": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds a <output_column>_confidence column, so a weak assignment is visible rather than looking as certain as a strong one."
+          }
+        },
+        "required": [
+          "method",
+          "labels"
+        ]
+      }
+    },
+    {
+      "id": "sentiment_analysis",
+      "name": "Sentiment Analysis",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "scale": {
+            "type": "string",
+            "enum": [
+              "three",
+              "five"
+            ],
+            "default": "three",
+            "description": "three gives Negative / Neutral / Positive. five adds Very Negative and Very Positive for text that is emphatic rather than merely negative or positive."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to score. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "sentiment",
+            "description": "Where the label goes. A <name>_score (confidence, 0.5-1) and a <name>_polarity (signed, -1..1) column go alongside it."
+          },
+          "neutral_band": {
+            "type": "number",
+            "default": 0.25,
+            "description": "Absolute polarity below which a row reads as Neutral. Raise it to call more rows Neutral, lower it to force more of them off the fence."
+          },
+          "strong_band": {
+            "type": "number",
+            "default": 0.72,
+            "description": "Five-point scale only: absolute polarity at or above which a row becomes Very Positive / Very Negative. One strong word lands around 0.65; it takes an intensifier, shouting or several words to clear 0.72."
+          },
+          "spacy_model": {
+            "type": "string",
+            "default": "en_core_web_md",
+            "description": "The spaCy pipeline. Must include a parser — negation and intensifiers are attached through the dependency tree, so a tokenizer-only pipeline is refused rather than silently scoring worse."
+          },
+          "extra_lexicon": {
+            "type": "object",
+            "default": null,
+            "description": "Domain words and their scores, from -1 (most negative) to 1 (most positive), layered over the built-in lexicon. This is how \"sick\" becomes praise, or a product name stops reading as a complaint."
+          },
+          "include_score": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds the confidence column."
+          },
+          "include_polarity": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds the signed polarity column, which is what to average or chart over time — the label alone cannot be averaged."
+          }
+        },
+        "required": [
+          "scale"
+        ]
+      }
+    },
+    {
+      "id": "similarity_search",
+      "name": "Similarity Search",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The text to find similar rows for. This is the search box — without it the node has nothing to look for."
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "cosine",
+              "euclidean",
+              "dot"
+            ],
+            "default": "cosine",
+            "description": "cosine compares direction and ignores length — the usual choice for text. euclidean is straight-line distance, reported as 1/(1+d) so higher still means closer. dot rewards long vectors as well as close ones, so it favours wordier rows."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column holding the documents. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "vector_column": {
+            "type": "string",
+            "default": null,
+            "description": "Reuse vectors from an upstream Text Embedding node instead of embedding here. They must come from that node's spaCy provider — a TF-IDF space is fitted on its own corpus, so a new query cannot be placed in it and the node refuses rather than returning confident nonsense."
+          },
+          "top_k": {
+            "type": "integer",
+            "default": 10,
+            "description": "How many matches to return. 0 returns every row, still ranked."
+          },
+          "min_similarity": {
+            "type": "number",
+            "default": null,
+            "description": "Drop matches scoring below this. Left unset, nothing is dropped — the cut-off that means \"relevant\" depends on the metric and the corpus."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "similarity",
+            "description": "Name of the score column."
+          },
+          "include_rank": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds a rank column, 1 for the closest match."
+          },
+          "spacy_model": {
+            "type": "string",
+            "default": "en_core_web_md",
+            "description": "The pipeline used to embed the query. Must match whatever produced the corpus vectors, or the two are not comparable."
+          },
+          "pooling": {
+            "type": "string",
+            "enum": [
+              "content",
+              "mean"
+            ],
+            "default": "content",
+            "description": "How a row of words becomes one vector. Must match the upstream Text Embedding node when reusing its vectors."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "id": "ner",
+      "name": "Entity Recognition",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "entities",
+              "columns",
+              "annotated"
+            ],
+            "default": "entities",
+            "description": "entities gives one row per entity — the structured table, and the one to feed Aggregation. columns keeps the input row count and adds one column per entity type. annotated adds the text with the entities marked in place, [Harare](LOCATION)."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column holding the prose. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "entity_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "PERSON",
+              "ORGANIZATION",
+              "LOCATION",
+              "DATE",
+              "TIME",
+              "MONEY",
+              "PERCENT",
+              "PRODUCT",
+              "EVENT"
+            ],
+            "description": "Which types to keep. Available: PERSON, ORGANIZATION, LOCATION, DATE, TIME, MONEY, PERCENT, PRODUCT, EVENT, GROUP, WORK_OF_ART, LAW, LANGUAGE, QUANTITY, ORDINAL, NUMBER. These are this node's names, not spaCy's — spaCy's GPE, LOC and FAC are all reported as LOCATION, and ORG as ORGANIZATION."
+          },
+          "extra_entities": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "default": null,
+            "description": "Your own phrases and what they are, e.g. [{\"text\": \"Econet Wireless\", \"type\": \"ORGANIZATION\"}]. These win over anything the model found in the same words. Needed for names the model was not trained on — local surnames, local companies, local currency."
+          },
+          "spacy_model": {
+            "type": "string",
+            "default": "en_core_web_md",
+            "description": "The pipeline that does the recognising. It must have an NER component; sm is faster and less accurate, lg is slower and better."
+          },
+          "use_spacy_labels": {
+            "type": "boolean",
+            "default": false,
+            "description": "Report spaCy's own labels (GPE, LOC, FAC, ORG) instead of this node's friendlier names. The type filter still uses this node's names."
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "default": false,
+            "description": "Match your own phrases exactly as typed. Off by default, so one pattern covers \"Econet Wireless\" and \"ECONET WIRELESS\"."
+          },
+          "keep_rows_without_entities": {
+            "type": "boolean",
+            "default": false,
+            "description": "entities mode only. Keeps rows where nothing was found, with the entity columns blank, instead of dropping them."
+          },
+          "column_prefix": {
+            "type": "string",
+            "default": "entity_",
+            "description": "columns mode only. entity_person, entity_location, and so on."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "annotated_text",
+            "description": "annotated mode only. Name of the marked-up text column."
+          }
+        },
+        "required": [
+          "output_mode"
+        ]
+      }
+    },
+    {
+      "id": "save_document",
+      "name": "Save Document",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "txt",
+              "pdf",
+              "docx"
+            ],
+            "default": "txt",
+            "description": "txt is plain UTF-8 text. pdf is paginated and fixed, for sending and printing. docx has real Word heading styles, for handing to someone who will edit it."
+          },
+          "file_name": {
+            "type": "string",
+            "default": null,
+            "description": "Name without the extension — that comes from the format. Defaults to the node id."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column holding the prose. Left unset, a column named \"text\" is preferred, otherwise the first text column. Rows are written in the order they arrive."
+          },
+          "title": {
+            "type": "string",
+            "default": null,
+            "description": "Optional document title, written as the heading at the top."
+          },
+          "heading_column": {
+            "type": "string",
+            "default": null,
+            "description": "Writes a heading whenever this column's value changes — not on every row. Point it at Text Loader's \"source\" column and twelve segments from two files produce two headings."
+          },
+          "page_break_between_sections": {
+            "type": "boolean",
+            "default": false,
+            "description": "Starts each heading on a new page. Needs a heading column, and does nothing in plain text."
+          }
+        },
+        "required": [
+          "format"
+        ]
+      }
+    },
+    {
       "id": "python_code",
       "name": "Python Code",
       "version": 1,

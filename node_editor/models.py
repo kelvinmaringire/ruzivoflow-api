@@ -11,12 +11,24 @@ class NodeCategory(models.Model):
     icon = models.CharField(max_length=30)
     description = models.TextField(null=True, blank=True)
     header_class = models.CharField(max_length=20, default="bg-primary")
+    order = models.IntegerField(
+        default=0,
+        help_text=(
+            "Position in the editor's node library, low to high. Existing "
+            "categories are spaced ten apart so a new one can be slotted "
+            "between two others without renumbering the rest."
+        ),
+    )
 
     def __str__(self):
         return self.name
 
     class Meta:
-        ordering = ['id']
+        verbose_name = "Node category"
+        verbose_name_plural = "Node categories"
+        # The library renders categories in the order the API returns them, so
+        # this ordering is what the user actually sees. `id` only breaks ties.
+        ordering = ['order', 'id']
 
 
 class Node(models.Model):
@@ -299,6 +311,58 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
         elif target.original_id in ("send_mail", "SendMail"):
             from node_editor.utils.miscellaneous.send_mail import init_send_mail_from_parent
             target.response_data = init_send_mail_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("text_cleaner", "textCleaner", "clean_text"):
+            from node_editor.utils.text_ai.text_cleaner import init_text_cleaner_from_parent
+            target.response_data = init_text_cleaner_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in (
+            "save_document", "saveDocument", "write_document",
+        ):
+            from node_editor.utils.text_ai.save_document import (
+                init_save_document_from_parent,
+            )
+            target.response_data = init_save_document_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in (
+            "ner", "named_entity_recognition", "extract_entities",
+        ):
+            from node_editor.utils.text_ai.ner import init_ner_from_parent
+            target.response_data = init_ner_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in (
+            "similarity_search", "similaritySearch", "search_similar",
+        ):
+            from node_editor.utils.text_ai.similarity_search import (
+                init_similarity_search_from_parent,
+            )
+            target.response_data = init_similarity_search_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in (
+            "sentiment_analysis", "sentimentAnalysis", "sentiment",
+        ):
+            from node_editor.utils.text_ai.sentiment_analysis import (
+                init_sentiment_analysis_from_parent,
+            )
+            target.response_data = init_sentiment_analysis_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in (
+            "text_classification", "textClassification", "classify_text",
+        ):
+            from node_editor.utils.text_ai.text_classification import (
+                init_text_classification_from_parent,
+            )
+            target.response_data = init_text_classification_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("text_embedding", "textEmbedding", "embed_text"):
+            from node_editor.utils.text_ai.text_embedding import (
+                init_text_embedding_from_parent,
+            )
+            target.response_data = init_text_embedding_from_parent(target)
+            target.save(update_fields=["response_data"])
+        elif target.original_id in ("tokenizer", "tokenize", "Tokenizer"):
+            from node_editor.utils.text_ai.tokenizer import init_tokenizer_from_parent
+            target.response_data = init_tokenizer_from_parent(target)
             target.save(update_fields=["response_data"])
         elif target.original_id in ("condition_router", "conditional", "if_else", "branch"):
             from node_editor.utils.miscellaneous.condition_router import init_condition_router_from_parent

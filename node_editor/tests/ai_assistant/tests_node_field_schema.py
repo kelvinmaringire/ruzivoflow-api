@@ -17,6 +17,293 @@ class MissingRequiredFieldsTestCase(SimpleTestCase):
             missing_required_fields("bar_chart", {"x_column": "a", "y_column": "b"}), []
         )
 
+    def test_text_loader_needs_a_file(self):
+        self.assertEqual(missing_required_fields("text_loader", {}), ["file_id", "split_mode"])
+
+    def test_text_loader_split_mode_comes_from_its_schema_default(self):
+        """It is listed as required only so the Planner sees its enum — the
+        Builder fills it from default_form_data, so a node with a file is
+        complete without the Planner having said anything about splitting."""
+        form_data = {**default_form_data("text_loader"), "file_id": 5}
+
+        self.assertEqual(form_data["split_mode"], "document")
+        self.assertEqual(missing_required_fields("text_loader", form_data), [])
+
+    def test_text_cleaner_with_every_operation_off_is_flagged(self):
+        """The default formData has all twelve keys present and all false —
+        truthy at the top level, and a complete no-op at run time."""
+        form_data = default_form_data("text_cleaner")
+
+        self.assertTrue(form_data["operations"])
+        self.assertTrue(missing_required_fields("text_cleaner", form_data))
+
+    def test_text_cleaner_with_one_operation_on_passes(self):
+        form_data = {**default_form_data("text_cleaner")}
+        form_data["operations"] = {**form_data["operations"], "lowercase": True}
+
+        self.assertEqual(missing_required_fields("text_cleaner", form_data), [])
+
+    def test_text_cleaner_accepts_a_bare_list_of_operations(self):
+        self.assertEqual(
+            missing_required_fields("text_cleaner", {"operations": ["lowercase"]}), [],
+        )
+
+    def test_text_cleaner_reports_a_misspelled_operation(self):
+        """Better a fixable report than a run that dies on the node."""
+        missing = missing_required_fields("text_cleaner", {"operations": {"remove_url": True}})
+
+        self.assertTrue(missing)
+        self.assertIn("remove_url", missing[0])
+
+    def test_tokenizer_defaults_are_complete(self):
+        """mode is listed as required only so the Planner sees its enum; the
+        Builder fills it from default_form_data."""
+        form_data = default_form_data("tokenizer")
+
+        self.assertEqual(form_data["mode"], "word")
+        self.assertEqual(missing_required_fields("tokenizer", form_data), [])
+
+    def test_tokenizer_accepts_every_documented_mode(self):
+        for mode in ("word", "sentence", "subword", "character"):
+            self.assertEqual(missing_required_fields("tokenizer", {"mode": mode}), [])
+
+    def test_tokenizer_reports_a_mode_it_does_not_have(self):
+        """Better a fixable report than a run that dies on the node."""
+        missing = missing_required_fields("tokenizer", {"mode": "syllable"})
+
+        self.assertTrue(missing)
+        self.assertIn("syllable", missing[0])
+
+    def test_text_embedding_without_the_execute_flag_is_flagged(self):
+        """Without it the node saves its settings and produces no vectors, and
+        every node downstream then fails on missing input."""
+        missing = missing_required_fields("text_embedding", {"provider": "tfidf"})
+
+        self.assertTrue(missing)
+        self.assertIn("execute_embedding", missing[0])
+
+    def test_text_embedding_with_the_execute_flag_passes(self):
+        self.assertEqual(
+            missing_required_fields(
+                "text_embedding", {"provider": "tfidf", "execute_embedding": True},
+            ),
+            [],
+        )
+
+    def test_text_embedding_reports_a_provider_it_does_not_have(self):
+        missing = missing_required_fields(
+            "text_embedding", {"provider": "nomic", "execute_embedding": True},
+        )
+
+        self.assertTrue(missing)
+        self.assertIn("nomic", missing[0])
+
+    def test_text_embedding_reports_a_pooling_it_does_not_have(self):
+        missing = missing_required_fields(
+            "text_embedding",
+            {"provider": "spacy", "pooling": "VIBES", "execute_embedding": True},
+        )
+
+        self.assertTrue(missing)
+        # Quoted as the node normalized it, not as it arrived — pooling is
+        # matched case-insensitively, so "VIBES" is reported as "vibes".
+        self.assertIn("vibes", missing[0])
+
+    def test_text_embedding_reports_something_that_is_not_a_model_name(self):
+        missing = missing_required_fields(
+            "text_embedding",
+            {
+                "provider": "spacy", "spacy_model": "the big english one",
+                "execute_embedding": True,
+            },
+        )
+
+        self.assertTrue(missing)
+        self.assertIn("the big english one", missing[0])
+
+    def test_text_embedding_does_not_reject_a_model_that_is_merely_uninstalled(self):
+        """Whether en_core_web_lg is on this server is an administrator's
+        business. Failing the plan for it would make the assistant refuse to
+        build a workflow that a five-second install would run."""
+        self.assertEqual(
+            missing_required_fields("text_embedding", {
+                "provider": "spacy", "spacy_model": "en_core_web_lg",
+                "execute_embedding": True,
+            }),
+            [],
+        )
+
+    def test_text_classification_with_labels_that_have_no_keywords_is_flagged(self):
+        """The quiet failure: a labels list that looks complete and classifies
+        the whole table as "unclassified"."""
+        missing = missing_required_fields("text_classification", {
+            "method": "keywords",
+            "labels": [{"name": "Payment"}, {"name": "Refund"}],
+        })
+
+        self.assertTrue(missing)
+        self.assertIn("keywords", missing[0])
+
+    def test_text_classification_with_real_keywords_passes(self):
+        self.assertEqual(
+            missing_required_fields("text_classification", {
+                "method": "keywords",
+                "labels": [
+                    {"name": "Payment", "keywords": ["card"]},
+                    {"name": "Refund", "keywords": ["refund"]},
+                ],
+            }),
+            [],
+        )
+
+    def test_text_classification_with_one_label_is_flagged(self):
+        missing = missing_required_fields("text_classification", {
+            "method": "keywords",
+            "labels": [{"name": "Payment", "keywords": ["card"]}],
+        })
+
+        self.assertTrue(missing)
+        self.assertIn("two labels", missing[0])
+
+    def test_text_classification_binary_with_too_many_labels_is_flagged(self):
+        missing = missing_required_fields("text_classification", {
+            "method": "keywords",
+            "classification_type": "binary",
+            "labels": [
+                {"name": "A", "keywords": ["a"]},
+                {"name": "B", "keywords": ["b"]},
+                {"name": "C", "keywords": ["c"]},
+            ],
+        })
+
+        self.assertTrue(missing)
+        self.assertIn("exactly two", missing[0])
+
+    def test_sentiment_analysis_defaults_are_complete(self):
+        """Every field has a default, so a freshly dropped node is runnable."""
+        form_data = default_form_data("sentiment_analysis")
+
+        self.assertEqual(form_data["scale"], "three")
+        self.assertEqual(missing_required_fields("sentiment_analysis", form_data), [])
+
+    def test_sentiment_analysis_accepts_both_scales(self):
+        for scale in ("three", "five"):
+            self.assertEqual(
+                missing_required_fields("sentiment_analysis", {"scale": scale}), [],
+            )
+
+    def test_sentiment_analysis_reports_a_scale_it_does_not_have(self):
+        missing = missing_required_fields("sentiment_analysis", {"scale": "seven"})
+
+        self.assertTrue(missing)
+        self.assertIn("seven", missing[0])
+
+    def test_sentiment_analysis_reports_a_broken_lexicon(self):
+        """A score that is not a number would fail at run time; better to say
+        which word is wrong before the workflow is built."""
+        missing = missing_required_fields("sentiment_analysis", {
+            "scale": "three", "extra_lexicon": {"wicked": "very good"},
+        })
+
+        self.assertTrue(missing)
+        self.assertIn("wicked", missing[0])
+
+    def test_sentiment_analysis_does_not_reject_a_model_merely_uninstalled(self):
+        """Whether a pipeline is on this server is an administrator's business,
+        the same judgement Text Embedding makes."""
+        self.assertEqual(
+            missing_required_fields("sentiment_analysis", {
+                "scale": "three", "spacy_model": "en_core_web_lg",
+            }),
+            [],
+        )
+
+    def test_save_document_with_a_format_passes(self):
+        self.assertEqual(missing_required_fields("save_document", {"format": "pdf"}), [])
+
+    def test_save_document_without_a_format_is_flagged(self):
+        """Writing a .txt when the workflow wanted a .pdf produces a file
+        nobody asked for and no error to notice it by."""
+        missing = missing_required_fields("save_document", {"file_name": "handbook"})
+
+        self.assertTrue(missing)
+        self.assertIn("format", missing[0].lower())
+
+    def test_save_document_reports_a_format_it_cannot_write(self):
+        missing = missing_required_fields("save_document", {"format": "odt"})
+
+        self.assertTrue(missing)
+        self.assertIn("odt", missing[0])
+
+    def test_ner_with_only_an_output_mode_passes(self):
+        """Every other setting has a default worth having."""
+        self.assertEqual(missing_required_fields("ner", {"output_mode": "entities"}), [])
+
+    def test_ner_without_an_output_mode_is_flagged(self):
+        """The three shapes feed different next nodes, so the Planner has to
+        pick one rather than fall into the default."""
+        missing = missing_required_fields("ner", {"entity_types": ["PERSON"]})
+
+        self.assertTrue(missing)
+        self.assertIn("output_mode", missing[0].lower())
+
+    def test_ner_reports_an_output_shape_it_does_not_have(self):
+        missing = missing_required_fields("ner", {"output_mode": "highlighted"})
+
+        self.assertTrue(missing)
+        self.assertIn("highlighted", missing[0])
+
+    def test_ner_catches_spacys_own_label_being_used_as_a_type(self):
+        """The likeliest mistake an AI-written config makes here: spaCy calls a
+        city GPE and this node calls it LOCATION."""
+        missing = missing_required_fields(
+            "ner", {"output_mode": "entities", "entity_types": ["GPE"]},
+        )
+
+        self.assertTrue(missing)
+        self.assertIn("LOCATION", missing[0])
+
+    def test_ner_accepts_custom_phrases_with_types_of_their_own(self):
+        self.assertEqual(
+            missing_required_fields("ner", {
+                "output_mode": "entities",
+                "extra_entities": [{"text": "Econet Wireless", "type": "ORGANIZATION"}],
+            }),
+            [],
+        )
+
+    def test_ner_catches_a_custom_phrase_with_no_type(self):
+        missing = missing_required_fields("ner", {
+            "output_mode": "entities", "extra_entities": [{"text": "Buddie"}],
+        })
+
+        self.assertTrue(missing)
+        self.assertIn("Buddie", missing[0])
+
+    def test_similarity_search_without_a_query_is_flagged(self):
+        """Every other setting refines an answer the node cannot produce
+        without one."""
+        missing = missing_required_fields("similarity_search", {"metric": "cosine"})
+
+        self.assertTrue(missing)
+        self.assertIn("query", missing[0].lower())
+
+    def test_similarity_search_with_a_query_passes(self):
+        self.assertEqual(
+            missing_required_fields(
+                "similarity_search", {"query": "how do I reset my password"},
+            ),
+            [],
+        )
+
+    def test_similarity_search_reports_a_metric_it_does_not_have(self):
+        missing = missing_required_fields(
+            "similarity_search", {"query": "hello", "metric": "jaccard"},
+        )
+
+        self.assertTrue(missing)
+        self.assertIn("jaccard", missing[0])
+
     def test_unknown_node_type_has_no_requirements(self):
         self.assertEqual(missing_required_fields("save_code", {}), [])
 

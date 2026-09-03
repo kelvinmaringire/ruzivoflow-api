@@ -97,6 +97,7 @@ INSTALLED_APPS = [
     "node_editor",
     "blog",
     "pricing",
+    "services",
 
     "wagtail.contrib.forms",
     "wagtail.contrib.redirects",

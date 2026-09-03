@@ -46,6 +46,53 @@ NODE_FIELD_SCHEMA: Dict[str, Dict[str, List]] = {
     "read_csv": {"required": ["file_id"]},
     "read_excel": {"required": ["file_id"]},
     "read_json": {"required": ["file_id"]},
+    # split_mode has a default, so it is not required for the node to run — it
+    # is listed so the Planner is handed its enum in required_field_shapes and
+    # picks a mode deliberately. Asked for "summarise this PDF", the default
+    # (one row holding the whole document) is right; asked to "find the pages
+    # that mention X", it needs to know `page` exists.
+    "text_loader": {"required": ["file_id", "split_mode"]},
+    # Every operation defaults to off, so a Text Cleaner with no operations set
+    # is a node that copies its input through unchanged — syntactically fine,
+    # silently pointless. _text_cleaner_missing below is what enforces it;
+    # this entry exists so build_node_catalog hands the Planner the operations
+    # map's shape and the full list of names it may switch on.
+    "text_cleaner": {"required": ["operations"]},
+    # mode has a default, so a Tokenizer runs without it — it is listed so the
+    # Planner is handed the enum and picks word/sentence/subword/character
+    # deliberately rather than falling into "word" when the user asked to split
+    # a document into sentences.
+    "tokenizer": {"required": ["mode"]},
+    # execute_embedding is the same opt-in guard as report's execute_report,
+    # and for the same reason: without it the node saves its config and
+    # produces no vectors, so every node downstream then fails. provider is
+    # listed because the choice is consequential — tfidf is lexical while
+    # spacy is semantic, and a workflow asked for semantic search would run
+    # perfectly on tfidf and answer the wrong question.
+    "text_embedding": {"required": ["provider", "execute_embedding"]},
+    # labels carries the whole configuration — the names AND the keywords or
+    # examples that drive them. _text_classification_missing below enforces
+    # what a usable one looks like; this entry hands the Planner the shape.
+    "text_classification": {"required": ["method", "labels"]},
+    # Everything has a default, so a Sentiment Analysis node runs with no
+    # configuration at all. scale is listed so the Planner picks three- or
+    # five-point deliberately rather than defaulting when the user asked to
+    # separate "very negative" reviews from merely negative ones.
+    "sentiment_analysis": {"required": ["scale"]},
+    # query is the one field with no sensible default: a Similarity Search
+    # without it has nothing to search for, and every other setting is a
+    # refinement of an answer it cannot produce.
+    "similarity_search": {"required": ["query"]},
+    # Everything has a default, so an NER node runs with no configuration at
+    # all. output_mode is listed because the three shapes feed different next
+    # nodes: a Planner asked to count mentions per organisation needs the
+    # one-row-per-entity table, and defaulting into it by accident is not the
+    # same as choosing it.
+    "ner": {"required": ["output_mode"]},
+    # The one field with no safe default: writing a .txt when the workflow
+    # wanted a .pdf produces a file nobody asked for and no error to notice
+    # it by.
+    "save_document": {"required": ["format"]},
     # execute_request=True is how an AI-created node actually fetches data —
     # unlike a human-configured node, it can never have a browser-fetched
     # `response` already sitting in formData, so without execute_request the
@@ -331,7 +378,198 @@ def _schema_editor_missing(form_data: Dict[str, Any]) -> List[str]:
     ]
 
 
+def _text_cleaner_missing(form_data: Dict[str, Any]) -> List[str]:
+    """A Text Cleaner needs at least one operation actually switched on.
+
+    Same shape of trap as cleaning_pipeline: the operations map arrives fully
+    populated with every key present and every value false, which is truthy at
+    the top level and passes a plain key check while doing nothing at all.
+    Unknown names are the other half — the node raises on those at run time,
+    so flagging them here turns a failed run into a fixable report.
+    """
+    from node_editor.utils.text_ai.text_cleaner import (
+        EXECUTION_ORDER,
+        TextCleanerError,
+        resolve_operations,
+    )
+
+    try:
+        enabled = resolve_operations(form_data)
+    except TextCleanerError as exc:
+        return [str(exc)]
+    if enabled:
+        return []
+    return [
+        "operations (switch at least one on, e.g. "
+        f"{{\"lowercase\": true}}; available: {', '.join(EXECUTION_ORDER)})",
+    ]
+
+
+def _tokenizer_missing(form_data: Dict[str, Any]) -> List[str]:
+    """A named mode has to be one the node actually has.
+
+    resolve_mode raises on anything else at run time, so catching it here turns
+    a failed workflow into a report the Planner can act on. An absent mode is
+    fine — default_form_data supplies "word".
+    """
+    from node_editor.utils.text_ai.tokenizer import TokenizerError, resolve_mode
+
+    try:
+        resolve_mode(form_data)
+    except TokenizerError as exc:
+        return [str(exc)]
+    return []
+
+
+def _text_embedding_missing(form_data: Dict[str, Any]) -> List[str]:
+    """A named provider/model/pooling has to be one the node has, and it has to
+    be told to actually embed.
+
+    The model name is only shape-checked here, not loaded: whether
+    en_core_web_md is installed is a property of the server, and a plan should
+    not be rejected at build time for something an administrator fixes.
+    """
+    from node_editor.utils.text_ai.text_embedding import (
+        TextEmbeddingError,
+        resolve_pooling,
+        resolve_provider,
+        resolve_spacy_model,
+    )
+
+    missing: List[str] = []
+    try:
+        provider = resolve_provider(form_data)
+        if provider == "spacy":
+            if form_data.get("spacy_model"):
+                resolve_spacy_model(form_data)
+            if form_data.get("pooling"):
+                resolve_pooling(form_data)
+    except TextEmbeddingError as exc:
+        return [str(exc)]
+
+    if not form_data.get("execute_embedding"):
+        missing.append(
+            "execute_embedding: true (without it the node saves its settings and "
+            "produces no vectors)"
+        )
+    return missing
+
+
+def _text_classification_missing(form_data: Dict[str, Any]) -> List[str]:
+    """Labels present but unusable is the failure mode here.
+
+    A labels list arrives looking complete — names filled in, structure valid —
+    while every label has an empty keywords array, which classifies the whole
+    table as "unclassified". resolve_labels already draws every one of those
+    lines, so it is reused rather than re-implemented.
+    """
+    from node_editor.utils.text_ai.text_classification import (
+        TextClassificationError,
+        resolve_classification_type,
+        resolve_labels,
+        resolve_method,
+    )
+
+    try:
+        method = resolve_method(form_data)
+        classification_type = resolve_classification_type(form_data)
+        resolve_labels(form_data, method, classification_type)
+    except TextClassificationError as exc:
+        return [str(exc)]
+    return []
+
+
+def _sentiment_analysis_missing(form_data: Dict[str, Any]) -> List[str]:
+    """A named scale, model or lexicon has to be one the node can use."""
+    from node_editor.utils.text_ai.sentiment_analysis import (
+        SentimentAnalysisError,
+        resolve_lexicon,
+        resolve_scale,
+        resolve_spacy_model,
+    )
+
+    try:
+        resolve_scale(form_data)
+        resolve_spacy_model(form_data)
+        resolve_lexicon(form_data)
+    except SentimentAnalysisError as exc:
+        return [str(exc)]
+    return []
+
+
+def _similarity_search_missing(form_data: Dict[str, Any]) -> List[str]:
+    """A query is required, and a named metric has to be one the node has."""
+    from node_editor.utils.text_ai.similarity_search import (
+        SimilaritySearchError,
+        resolve_metric,
+        resolve_query,
+    )
+
+    try:
+        resolve_query(form_data)
+        resolve_metric(form_data)
+    except SimilaritySearchError as exc:
+        return [str(exc)]
+    return []
+
+
+def _ner_missing(form_data: Dict[str, Any]) -> List[str]:
+    """The output shape, the entity types and any custom phrases all have to be
+    things the node has. A type name it does not know is the likeliest mistake
+    an AI-written config makes here — spaCy's own labels are the obvious guess,
+    and this node reports LOCATION where spaCy says GPE."""
+    from node_editor.utils.text_ai.ner import (
+        NERError,
+        resolve_entity_types,
+        resolve_extra_entities,
+        resolve_output_mode,
+        resolve_spacy_model,
+    )
+
+    # A custom validator replaces the NODE_FIELD_SCHEMA check rather than
+    # running alongside it, so the one required field has to be asked for here
+    # too — resolve_output_mode would happily default an absent one.
+    if not form_data.get("output_mode"):
+        return ["output_mode"]
+
+    try:
+        resolve_output_mode(form_data)
+        resolve_entity_types(form_data)
+        resolve_extra_entities(form_data)
+        resolve_spacy_model(form_data)
+    except NERError as exc:
+        return [str(exc)]
+    return []
+
+
+def _save_document_missing(form_data: Dict[str, Any]) -> List[str]:
+    """A format is required, and a named one has to be one the node writes."""
+    from node_editor.utils.text_ai.save_document import (
+        SaveDocumentError,
+        resolve_format,
+    )
+
+    # A custom validator replaces the NODE_FIELD_SCHEMA check rather than
+    # running alongside it, so the required field is asked for here too.
+    if not form_data.get("format"):
+        return ["format"]
+
+    try:
+        resolve_format(form_data)
+    except SaveDocumentError as exc:
+        return [str(exc)]
+    return []
+
+
 NODE_CUSTOM_VALIDATORS: Dict[str, Callable[[Dict[str, Any]], List[str]]] = {
+    "save_document": _save_document_missing,
+    "text_cleaner": _text_cleaner_missing,
+    "ner": _ner_missing,
+    "similarity_search": _similarity_search_missing,
+    "sentiment_analysis": _sentiment_analysis_missing,
+    "text_classification": _text_classification_missing,
+    "tokenizer": _tokenizer_missing,
+    "text_embedding": _text_embedding_missing,
     "aggregation": _aggregation_missing,
     "filter": _filter_missing,
     "merge": _merge_missing,
