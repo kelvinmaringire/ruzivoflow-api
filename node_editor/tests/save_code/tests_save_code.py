@@ -626,11 +626,18 @@ class SaveCodeCompilerTests(unittest.TestCase):
         # reading directly from csv_df (its actual upstream variable), not a
         # shared generic "df".
         self.assertIn("csv_df = pd.read_csv(csv_filepath)", code)
-        # filter.py's apply_filter_pipeline (embedded verbatim) replaces the
-        # old hand-rolled df.loc[...] == comparison, which didn't match the
-        # real node's dtype-aware equals/compare semantics.
-        self.assertIn("def apply_filter_pipeline(", code)
-        self.assertIn("filter_df = apply_filter_pipeline(csv_df, filter_filter_conditions)", code)
+        # The mask and the .loc[] are written out, but the comparison
+        # itself is filter.py's own (embedded verbatim): a hand-rolled
+        # df["x"] == 1 would miss the real node's dtype-aware equals, which
+        # is chosen from the column's dtype at runtime.
+        self.assertIn("def _compare_values_for_equals(", code)
+        self.assertIn('filter_mask = _compare_values_for_equals(csv_df["x"], 1)', code)
+        self.assertIn("filter_df = csv_df.loc[filter_mask].copy()", code)
+        # Reading the pipeline, aliasing the operator and ANDing the masks
+        # are all settled at export time, so none of that travels.
+        self.assertNotIn("def apply_filter_pipeline(", code)
+        self.assertNotIn("def build_filter_mask(", code)
+        self.assertNotIn("filter_filter_conditions", code)
         self.assertNotIn("rf_filter", code)
 
     def test_py_export_hoists_and_dedupes_chart_imports(self):
@@ -692,10 +699,10 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("import pandas as pd", csv_cell_src)
         self.assertIn("csv_df = pd.read_csv(csv_filepath)", csv_cell_src)
         self.assertNotIn("import plotly", csv_cell_src)
-        self.assertNotIn("def apply_filter_pipeline(", csv_cell_src)
+        self.assertNotIn("def _compare_values_for_equals(", csv_cell_src)
         filter_cell_src = "".join(code_cells[1]["source"])
-        self.assertIn("def apply_filter_pipeline(", filter_cell_src)
-        self.assertIn("apply_filter_pipeline(csv_df,", filter_cell_src)
+        self.assertIn("def _compare_values_for_equals(", filter_cell_src)
+        self.assertIn('_compare_values_for_equals(csv_df["x"], 1)', filter_cell_src)
         self.assertNotIn("import plotly", filter_cell_src)
         bar_cell_src = "".join(code_cells[2]["source"])
         self.assertIn("import plotly.express as px", bar_cell_src)
@@ -897,11 +904,11 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "order": ["a", "b", "c"],
             "parameters": {
                 "a": {"filepath": "one.csv"},
-                # limit_rows forces the real aggregation helper, not the bypass.
+                # An operation the node rejects forces the real aggregation
+                # helper — everything it accepts is written out as pandas.
                 "b": {
                     "group_by": ["region"],
-                    "aggregation_rules": [{"column": "qty", "operation": "sum", "output_column": "total"}],
-                    "limit_rows": 10,
+                    "aggregation_rules": [{"column": "qty", "operation": "kurtosis", "output_column": "total"}],
                 },
                 "c": second_params,
             },
@@ -915,7 +922,8 @@ class SaveCodeCompilerTests(unittest.TestCase):
         # win, so run_aggregation() called schema_editor's and crashed with
         # "dictionary update sequence element #0 has length 1".
         ir = self._collision_ir("schema_editor", {
-            "compiled": [{"op": "sort", "strict": False, "by": ["total"], "ascending": [False]}],
+            # An op the node doesn't know, so this node falls back too.
+            "compiled": [{"op": "transmogrify", "columns": ["total"]}],
             "schema_version": 1,
         })
         code = build_generated_python(ir, emit_plan(ir))
@@ -929,12 +937,8 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("def execute_schema_editor(", code)
         compile(code, "<generated>", "exec")
 
-    def test_filter_and_router_keep_their_own_operator_tables(self):
-        # The quieter half of the same bug: filter and condition_router both
-        # define _OPERATOR_ALIASES/_SUPPORTED_OPS/_try_parse_number with
-        # DIFFERENT contents, so one silently rebinding the other's table
-        # produced wrong rows rather than an error.
-        ir = {
+    def _filter_and_router_ir(self, filter_operator, *, router_aggregate="median"):
+        return {
             "workflow_id": 43,
             "workflow_name": "operator-tables",
             "graph": {
@@ -948,12 +952,88 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "order": ["a", "b", "c"],
             "parameters": {
                 "a": {"filepath": "one.csv"},
-                "b": {"filter_pipeline": [{"column": "qty", "operator": "gt", "value": "3"}]},
-                "c": {"column": "qty", "operator": "gt", "value": "4", "aggregate": "max"},
+                "b": {"filter_pipeline": [{"column": "qty", "operator": filter_operator, "value": "3"}]},
+                # "median" is not one of the node's aggregates, so this
+                # router falls back and embeds its own helpers — which is what
+                # puts two same-named definitions in one script.
+                "c": {"column": "qty", "operator": "gt", "value": "4",
+                      "aggregate": router_aggregate},
             },
             "incoming": {"b": ["a"], "c": ["b"]},
         }
+
+    ROUTER_HELPER_NAMES = (
+        "resolve_column_value", "evaluate_condition", "normalize_router_operator",
+        "_compare_booleans", "_apply_ordered_op", "_series_as_bool", "_try_parse_number",
+    )
+
+    def test_condition_router_is_written_as_plain_pandas(self):
+        # The column, the aggregate, the operator and the compared value are
+        # all form fields — and the aggregate settles the value's type, so a
+        # numeric one leaves a single comparison behind.
+        ir = self._single_node_ir("condition_router", "Route", {
+            "column": "qty", "aggregate": "max", "operator": "gt", "value": "4",
+        })
         code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('route_numeric = pd.to_numeric(route_df["qty"], errors="coerce")', code)
+        self.assertIn("route_value = float(route_numeric.max())", code)
+        self.assertIn("route_condition_met = route_value > 4.0", code)
+        for name in self.ROUTER_HELPER_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("_OPERATOR_ALIASES", code)
+        compile(code, "<generated>", "exec")
+
+    def test_condition_router_first_keeps_the_whole_comparison_chain(self):
+        # "first" is the one aggregate that doesn't settle the type, so the
+        # bool / number / text chain has to survive.
+        ir = self._single_node_ir("condition_router", "Route", {
+            "column": "qty", "aggregate": "first", "operator": "gte", "value": 10,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("if isinstance(route_value, (bool, np.bool_)):", code)
+        self.assertIn("route_condition_met = route_number >= 10.0", code)
+        self.assertIn("route_condition_met = route_text >= \"10\"", code)
+        for name in self.ROUTER_HELPER_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        compile(code, "<generated>", "exec")
+
+    def test_condition_router_unsupported_aggregate_falls_back(self):
+        ir = self._single_node_ir("condition_router", "Route", {
+            "column": "qty", "aggregate": "median", "operator": "gt", "value": 1,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def resolve_column_value(", code)
+        self.assertIn("route_router_value, route_router_source = resolve_column_value(", code)
+
+    def test_filter_and_router_keep_their_own_number_parser(self):
+        # The quieter half of the same bug: filter and condition_router both
+        # define _try_parse_number with DIFFERENT contents, so one silently
+        # rebinding the other's produced wrong rows rather than an error. Both
+        # nodes have to be on their fallback path for the two to meet.
+        code = build_generated_python(
+            self._filter_and_router_ir("gt"), emit_plan(self._filter_and_router_ir("gt"))
+        )
+        self.assertIn("def _filter_try_parse_number(", code)
+        self.assertIn("def _condition_router_try_parse_number(", code)
+        self.assertNotIn("\ndef _try_parse_number(", code)
+        # The operator tables used to collide too. They no longer can on this
+        # path: the filter's operator is resolved at export time, so its
+        # tables aren't embedded at all — leaving the router the only owner,
+        # which means its own keep their real names rather than being
+        # qualified out of a collision that no longer happens.
+        for name in ("_OPERATOR_ALIASES", "_SUPPORTED_OPS"):
+            self.assertNotIn(f"_filter{name} = ", code)
+            self.assertNotIn(f"_condition_router{name} = ", code)
+            self.assertIn(f"\n{name} = ", code)
+        compile(code, "<generated>", "exec")
+
+    def test_fallback_filter_and_router_keep_their_own_operator_tables(self):
+        # A filter that falls back does embed its own operator tables, and
+        # they still must not rebind the router's — same names, different
+        # contents.
+        ir = self._filter_and_router_ir("is_prime")
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def apply_filter_pipeline(", code)
         for name in ("_OPERATOR_ALIASES", "_SUPPORTED_OPS"):
             self.assertIn(f"_filter{name} = ", code)
             self.assertIn(f"_condition_router{name} = ", code)
@@ -961,6 +1041,100 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("def _filter_try_parse_number(", code)
         self.assertIn("def _condition_router_try_parse_number(", code)
         compile(code, "<generated>", "exec")
+
+    FILTER_PLUMBING_NAMES = (
+        "apply_filter_pipeline", "build_filter_mask", "normalize_filter_operator",
+        "parse_filter_conditions",
+    )
+
+    def assertNoFilterPlumbing(self, code):
+        for name in self.FILTER_PLUMBING_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("_OPERATOR_ALIASES", code)
+        self.assertNotIn("filter_conditions = [", code)
+
+    def test_filter_text_conditions_are_written_as_plain_pandas(self):
+        # contains/starts_with/ends_with are one pandas call each and need
+        # nothing from the column's dtype, so nothing has to travel with them.
+        ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [
+                {"column": "name", "operator": "contains", "value": "mr"},
+                {"column": "ticket", "operator": "startswith", "value": "A"},
+            ],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn(
+            'filter_mask = csv_df["name"].astype("string").fillna("")'
+            '.str.contains("mr", case=False, na=False, regex=True)',
+            code,
+        )
+        self.assertIn(
+            'filter_mask &= csv_df["ticket"].astype("string").fillna("")'
+            '.str.lower().str.startswith("a", na=False)',
+            code,
+        )
+        self.assertIn("filter_df = csv_df.loc[filter_mask].copy()", code)
+        self.assertNoFilterPlumbing(code)
+        self.assertNotIn("def _compare_values_for_equals(", code)
+        self.assertNotIn("def _mask_numeric_compare(", code)
+        # Nothing embedded means nothing needs numpy either.
+        self.assertNotIn("import numpy as np", code)
+
+    def test_filter_embeds_only_the_comparison_its_operators_need(self):
+        # equals and the ordered comparisons each pick their comparison from
+        # the column's dtype at runtime, so each keeps its own function — and
+        # only its own.
+        equals_ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [{"column": "region", "operator": "eq", "value": "EU"}],
+        })
+        equals_code = build_generated_python(equals_ir, emit_plan(equals_ir))
+        self.assertIn("def _compare_values_for_equals(", equals_code)
+        self.assertIn("def _numeric_equals_mask(", equals_code)
+        self.assertNotIn("def _mask_numeric_compare(", equals_code)
+        self.assertNotIn("def _apply_ordered_compare(", equals_code)
+        self.assertNoFilterPlumbing(equals_code)
+
+        ordered_ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [{"column": "qty", "operator": "gte", "value": "3"}],
+        })
+        ordered_code = build_generated_python(ordered_ir, emit_plan(ordered_ir))
+        self.assertIn("def _mask_numeric_compare(", ordered_code)
+        self.assertIn("def _apply_ordered_compare(", ordered_code)
+        self.assertNotIn("def _compare_values_for_equals(", ordered_code)
+        self.assertNotIn("def _numeric_equals_mask(", ordered_code)
+        self.assertNoFilterPlumbing(ordered_code)
+
+    def test_filter_equals_blank_needs_no_helper_at_all(self):
+        # "is this column empty" is the one equals that needs no dtype
+        # knowledge — it is the node's own first branch.
+        ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [{"column": "cabin", "operator": "equals", "value": None}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('filter_mask = csv_df["cabin"].isna()', code)
+        self.assertNotIn("def _compare_values_for_equals(", code)
+        self.assertNoFilterPlumbing(code)
+
+    def test_filter_unsupported_operator_falls_back_to_the_real_pipeline(self):
+        # An operator the node rejects must raise the node's own error, not a
+        # hand-rolled approximation of it.
+        ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [{"column": "qty", "operator": "is_prime", "value": "3"}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def apply_filter_pipeline(", code)
+        self.assertIn("def build_filter_mask(", code)
+        self.assertIn("filter_df = apply_filter_pipeline(csv_df, filter_filter_conditions)", code)
+
+    def test_filter_ordered_comparison_without_a_value_falls_back(self):
+        # build_filter_mask names the column missing a value; that error is
+        # worth more than an inlined comparison.
+        ir = self._single_node_ir("filter", "Filter", {
+            "filter_pipeline": [{"column": "qty", "operator": "gte", "value": ""}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def apply_filter_pipeline(", code)
+        self.assertIn("filter_df = apply_filter_pipeline(csv_df, filter_filter_conditions)", code)
 
     def test_identical_shared_helper_is_defined_once(self):
         # _pick is byte-identical in aggregation and merge — a hand-written
@@ -973,12 +1147,13 @@ class SaveCodeCompilerTests(unittest.TestCase):
         compile(code, "<generated>", "exec")
 
     def test_imports_are_narrowed_to_the_embedded_slice(self):
-        # A schema_editor node that only sorts uses neither `ast` (the
-        # "calculate" op's expression parser) nor `re` ("rank"/"calculate"),
-        # so gating those on the node type — or even on the helper key —
-        # imported modules the script never touches.
-        ir = self._single_node_ir("schema_editor", "Sort", {
-            "compiled": [{"op": "sort", "strict": False, "by": ["x"], "ascending": [False]}],
+        # A schema_editor node that only casts uses neither `ast` nor `re`
+        # (the "calculate" op's expression parser), so gating those on the
+        # node type — or even on the helper key — imported modules the script
+        # never touches.
+        ir = self._single_node_ir("schema_editor", "Cast", {
+            "compiled": [{"op": "cast", "strict": False,
+                          "dtypes": [{"column": "x", "dtype": "string"}]}],
             "schema_version": 1,
         })
         code = build_generated_python(ir, emit_plan(ir))
@@ -987,29 +1162,63 @@ class SaveCodeCompilerTests(unittest.TestCase):
         # np survives: _coerce_bool checks np.integer.
         self.assertIn("import numpy as np", code)
         # typing narrows to the names the embedded slice actually annotates —
-        # Callable/Optional/Tuple/Union appear nowhere in a sort-only block.
-        self.assertIn("from typing import Any, Dict, List, Sequence\n", code)
+        # Callable/Dict/List/Tuple/Union appear nowhere in a cast-only block.
+        self.assertIn("from typing import Any, Optional, Sequence\n", code)
 
-    def test_schema_editor_fallback_embeds_the_ui_step_compiler(self):
-        # An empty (or unparseable) schema_pipeline can't be resolved at
-        # export time, so the raw config is passed through and
-        # resolve_compiled_ops falls through to compile_schema_pipeline at
-        # runtime. That name used to be left out of the block entirely, so
-        # the exported script died on NameError instead of behaving like the
-        # live node (which passes the frame through unchanged).
+        # The op that does need them proves the gate is on the slice, not the
+        # node type: same node type, both modules imported.
+        calc_ir = self._single_node_ir("schema_editor", "Calc", {
+            "compiled": [{"op": "calculate", "expressions": [
+                {"output_column": "y", "expression": "x * 2"}]}],
+            "schema_version": 1,
+        })
+        calc_code = build_generated_python(calc_ir, emit_plan(calc_ir))
+        self.assertIn("import ast", calc_code)
+        self.assertIn("import re", calc_code)
+
+    def test_schema_editor_pipeline_that_compiles_to_nothing_passes_through(self):
+        # A schema_pipeline that compiles to no ops — empty, or steps the
+        # compiler skips — is resolved at export time to "nothing to do".
+        # The live node passes the frame through unchanged, and so must the
+        # export, without embedding a module to do it.
         for label, params in (
             ("empty", {"schema_pipeline": [], "schema_version": 1}),
-            ("unparseable", {"schema_pipeline": [{"type": "not_a_real_step"}], "schema_version": 1}),
+            ("no usable steps", {"schema_pipeline": [{"type": "not_a_real_step"}], "schema_version": 1}),
+            ("every step disabled", {"schema_pipeline": [
+                {"step": "drop", "enabled": False, "config": {"columns": ["x"]}}], "schema_version": 1}),
         ):
             with self.subTest(label):
                 ir = self._single_node_ir("schema_editor", "Edit", params)
                 code = build_generated_python(ir, emit_plan(ir))
-                self.assertIn("def compile_schema_pipeline(", code)
-                self.assertIn("def _compile_ui_step(", code)
+                self.assertIn("edit_df = csv_df  # No schema edits configured", code)
+                self.assertNotIn("def compile_schema_pipeline(", code)
+                self.assertNotIn("def execute_schema_editor(", code)
                 ns = {}
                 exec(compile(code.replace('pd.read_csv(csv_filepath)', 'pd.DataFrame({"x": [1, 3]})'),
                              "<generated>", "exec"), ns)
                 self.assertEqual(list(ns["edit_df"]["x"]), [1, 3])
+
+    def test_schema_editor_unresolvable_config_falls_back_to_the_real_entry_point(self):
+        # A config resolve_compiled_ops itself rejects can't be reduced here,
+        # so the raw params go to the real execute_schema_editor — which needs
+        # compile_schema_pipeline present to raise the node's own error rather
+        # than NameError.
+        ir = self._single_node_ir("schema_editor", "Edit", {
+            "schema_pipeline": "not a list", "schema_version": 1,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def compile_schema_pipeline(", code)
+        self.assertIn("def _compile_ui_step(", code)
+        self.assertIn("def execute_schema_editor(", code)
+        self.assertIn("edit_df = execute_schema_editor(csv_df,", code)
+
+    def test_schema_editor_rejects_an_unknown_version_the_way_the_node_does(self):
+        ir = self._single_node_ir("schema_editor", "Edit", {
+            "compiled": [{"op": "drop", "columns": ["x"]}], "schema_version": 99,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("class UnsupportedSchemaVersion(", code)
+        self.assertIn("edit_df = execute_schema_editor(csv_df,", code)
 
     def test_schema_editor_resolved_ops_skip_the_ui_step_compiler(self):
         # The flip side: when ops DO resolve at export time they're baked in,
@@ -1024,23 +1233,24 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertNotIn("def _compile_ui_step(", code)
 
     def test_notebook_puts_helper_block_in_its_own_node_cell(self):
-        # The schema editor is the only caller of execute_schema_editor, so
-        # its ~150 lines belong in ITS cell — not buried on top of the
-        # unrelated read_csv that happens to come first.
-        ir = self._single_node_ir("schema_editor", "Sort", {
-            "compiled": [{"op": "sort", "strict": False, "by": ["x"], "ascending": [False]}],
+        # The schema editor is the only caller of the cast machinery, so its
+        # ~100 lines belong in ITS cell — not buried on top of the unrelated
+        # read_csv that happens to come first.
+        ir = self._single_node_ir("schema_editor", "Cast", {
+            "compiled": [{"op": "cast", "strict": False,
+                          "dtypes": [{"column": "x", "dtype": "string"}]}],
             "schema_version": 1,
         })
         cells = [c for c in build_notebook(ir, emit_plan(ir))["cells"] if c["cell_type"] == "code"]
         self.assertEqual(len(cells), 2)
         csv_src = "".join(cells[0]["source"])
-        self.assertNotIn("def execute_schema_editor(", csv_src)
+        self.assertNotIn("def _cast_series(", csv_src)
         self.assertNotIn("import numpy as np", csv_src)
         self.assertLess(len(csv_src.splitlines()), 8)
         schema_src = "".join(cells[1]["source"])
         self.assertIn("import numpy as np", schema_src)
-        self.assertIn("def execute_schema_editor(", schema_src)
-        self.assertIn("sort_df = execute_schema_editor(csv_df,", schema_src)
+        self.assertIn("def _cast_series(", schema_src)
+        self.assertIn("cast_df = _apply_cast(csv_df,", schema_src)
 
     def _single_node_ir(self, ntype, name, params, *, workflow_id=100):
         return {
@@ -1058,26 +1268,82 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "incoming": {"b": ["a"]},
         }
 
-    def test_cleaning_single_step_skips_unused_step_helpers(self):
-        # A cleaning node using only "duplicates" has no business dragging in
-        # the text-clean/outlier/value-mapping/validation machinery it never
-        # calls (cleaning.py's own bug report: "unnecessary helper functions").
+    CLEANING_HELPER_NAMES = (
+        "_run_pipeline", "_step_is_enabled", "_coerce_bool",
+        "_step_duplicates", "_step_missing_values", "_step_text_clean",
+        "_step_column_names", "_step_outliers", "_step_value_mapping",
+        "_step_validation", "_to_snake_case", "_iqr_mask", "_clean_text_series",
+    )
+
+    def assertNoCleaningHelpers(self, code):
+        for name in self.CLEANING_HELPER_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        # ...nor the config those helpers exist to interpret.
+        self.assertNotIn("cleaning_pipeline = [", code)
+
+    def test_cleaning_steps_are_written_as_plain_pandas(self):
+        # The pipeline config, the enabled flags and the dispatch order are
+        # all settled at export time, so the script gets the pandas each
+        # enabled step means and none of _run_pipeline's machinery
+        # (cleaning.py's own bug report: "unnecessary helper functions").
         ir = self._single_node_ir("cleaning", "Cleaning", {
-            "cleaning_pipeline": [{"step": "duplicates", "enabled": True, "config": {"mode": "all"}}],
+            "cleaning_pipeline": [
+                {"step": "duplicates", "enabled": True, "config": {"mode": "all"}},
+                {"step": "missing_values", "enabled": True, "config": {"strategy": "fill_mean"}},
+                {"step": "text_clean", "enabled": False, "config": {"trim_whitespace": True}},
+            ],
         })
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertIn("def _step_duplicates(", code)
+        self.assertIn(
+            'cleaning_df = csv_df.drop_duplicates(keep="first").reset_index(drop=True)', code
+        )
+        self.assertIn("for cleaning_column in cleaning_df.columns:", code)
+        self.assertIn(
+            "cleaning_df[cleaning_column] = cleaning_df[cleaning_column]"
+            ".fillna(cleaning_df[cleaning_column].mean())",
+            code,
+        )
+        # The disabled step contributes nothing at all.
+        self.assertNotIn("str.strip()", code)
+        self.assertNoCleaningHelpers(code)
+
+    def test_cleaning_with_no_enabled_steps_passes_through(self):
+        # A saved pipeline with every step switched off is not the same as no
+        # pipeline: it must still not reach for a dispatcher that isn't there.
+        ir = self._single_node_ir("cleaning", "Cleaning", {
+            "cleaning_pipeline": [
+                {"step": "duplicates", "enabled": False, "config": {"mode": "all"}},
+                {"step": "validation", "enabled": False, "config": {"rules": []}},
+            ],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("cleaning_df = csv_df  # No cleaning steps enabled", code)
+        self.assertNoCleaningHelpers(code)
+
+    def test_cleaning_unsupported_config_falls_back_to_the_real_pipeline(self):
+        # A strategy the emitter can't reduce is handed to the real
+        # _run_pipeline with the raw config, so the export raises the node's
+        # own error instead of a hand-rolled approximation of it — and still
+        # embeds only the one step that config names.
+        ir = self._single_node_ir("cleaning", "Cleaning", {
+            "cleaning_pipeline": [
+                {"step": "missing_values", "enabled": True, "config": {"strategy": "fill_bayes"}},
+            ],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
         self.assertIn("def _run_pipeline(", code)
+        self.assertIn("def _step_missing_values(", code)
+        self.assertIn("cleaning_df, cleaning_cleaning_extra = _run_pipeline(csv_df,", code)
         for unused in (
-            "_step_text_clean", "_step_outliers", "_step_value_mapping",
-            "_step_validation", "_step_column_names", "_to_snake_case",
-            "_iqr_mask", "_clean_text_series",
+            "_step_duplicates", "_step_text_clean", "_step_outliers",
+            "_step_value_mapping", "_step_validation", "_step_column_names",
         ):
             self.assertNotIn(f"def {unused}(", code)
 
-    def test_cleaning_two_nodes_union_selectors(self):
-        # Two cleaning nodes with different single steps share one embedded
-        # block covering the union of both — not the full 7-step machinery.
+    def test_cleaning_two_fallback_nodes_union_selectors(self):
+        # Two cleaning nodes that both fall back, on different steps, share
+        # one embedded block covering the union of the two — not the full
+        # 7-step machinery.
         ir = {
             "workflow_id": 101,
             "workflow_name": "cleaning-union",
@@ -1092,8 +1358,16 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "order": ["a", "b", "c"],
             "parameters": {
                 "a": {"filepath": "one.csv"},
-                "b": {"cleaning_pipeline": [{"step": "duplicates", "enabled": True, "config": {}}]},
-                "c": {"cleaning_pipeline": [{"step": "validation", "enabled": True, "config": {"rules": []}}]},
+                # "by column" with no columns, and an unknown rule: both are
+                # errors the node raises and the emitter declines to reduce.
+                "b": {"cleaning_pipeline": [
+                    {"step": "duplicates", "enabled": True, "config": {"mode": "subset"}},
+                ]},
+                "c": {"cleaning_pipeline": [
+                    {"step": "validation", "enabled": True, "config": {
+                        "rules": [{"column": "x", "rule_type": "is_prime"}],
+                    }},
+                ]},
             },
             "incoming": {"b": ["a"], "c": ["b"]},
         }
@@ -1105,13 +1379,58 @@ class SaveCodeCompilerTests(unittest.TestCase):
         # Only one _run_pipeline definition — the block is shared, not duplicated.
         self.assertEqual(code.count("def _run_pipeline("), 1)
 
+    SCHEMA_DISPATCH_NAMES = (
+        "execute_schema_editor", "apply_schema_op", "resolve_compiled_ops",
+        "compile_schema_pipeline", "_normalize_op", "_order_ops",
+    )
+
+    def assertNoSchemaDispatch(self, code):
+        for name in self.SCHEMA_DISPATCH_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("_OP_HANDLERS", code)
+        self.assertNotIn("EXECUTION_ORDER", code)
+
+    def test_schema_editor_ops_are_written_as_plain_pandas(self):
+        # Resolving the pipeline, ordering the ops and canonicalizing their
+        # alias fields are all settled at export time, so the script gets the
+        # pandas each op means and none of the dispatch. Note the ops come
+        # out in EXECUTION_ORDER, not the order they were configured in.
+        ir = self._single_node_ir("schema_editor", "Schema", {
+            "compiled": [
+                {"op": "sort", "by": ["age"], "ascending": [False]},
+                {"op": "drop", "columns": ["cabin"]},
+            ],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('schema_df = csv_df.drop(columns=["cabin"], errors="ignore")', code)
+        self.assertIn(
+            'schema_df = schema_df.sort_values(by=["age"], ascending=[False], '
+            'kind="mergesort").reset_index(drop=True)',
+            code,
+        )
+        self.assertLess(code.index("drop(columns="), code.index("sort_values("))
+        self.assertNoSchemaDispatch(code)
+        self.assertNotIn("def _apply_drop(", code)
+        self.assertNotIn("def _apply_sort(", code)
+
+    def test_schema_editor_guards_the_edits_pandas_would_do_silently(self):
+        # df.rename() onto an existing name yields two columns of that name,
+        # and duplicate-onto-an-existing-column replaces it. The node refuses
+        # both; losing that would be silent data loss, not a nicer message.
+        ir = self._single_node_ir("schema_editor", "Schema", {
+            "compiled": [{"op": "rename", "mapping": {"old": "new"}}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('schema_existing = [c for c in ["new"] if c in csv_df.columns]', code)
+        self.assertIn('schema_df = csv_df.rename(columns={"old": "new"})', code)
+        self.assertNoSchemaDispatch(code)
+
     def test_schema_editor_rename_only_skips_cast_and_calculate(self):
         ir = self._single_node_ir("schema_editor", "Schema", {
             "compiled": [{"op": "rename", "mapping": {"old": "new"}}],
         })
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertIn("def _apply_rename(", code)
-        self.assertIn('_OP_HANDLERS = {"rename": _apply_rename}', code)
+        self.assertNotIn("def _apply_rename(", code)
         # Their *definitions* must be omitted. resolve_compiled_ops's own
         # body still textually references compile_schema_pipeline in its
         # dead fallback branch (never reached, since "compiled" is always
@@ -1136,25 +1455,106 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("def _map_ui_dtype(", code)
         self.assertNotIn("def _apply_rename(", code)
 
+    AGGREGATION_DISPATCH_NAMES = (
+        "run_aggregation", "_run_groupby_agg", "_build_named_aggs", "_post_process",
+        "_is_pivot_mode", "_apply_custom_expressions", "_eval_custom_expression",
+    )
+
+    def assertNoAggregationDispatch(self, code):
+        for name in self.AGGREGATION_DISPATCH_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("aggregation_params = {", code)
+
     def test_simple_aggregation_skips_embedded_helper(self):
         ir = self._single_node_ir("aggregation", "Agg", {
             "group_by": ["grp"],
             "aggregation_rules": [{"column": "val", "operation": "avg", "output_column": "val_avg"}],
         })
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertNotIn("def run_aggregation(", code)
         self.assertIn(
-            'agg_df = csv_df.groupby([\'grp\'], dropna=False).agg(**{\n'
-            '    "val_avg": pd.NamedAgg(column="val", aggfunc="mean"),\n'
-            '}).reset_index()',
+            'agg_df = (csv_df.groupby(["grp"], dropna=False)\n'
+            '    .agg(**{\n'
+            '        "val_avg": pd.NamedAgg(column="val", aggfunc="mean"),\n'
+            '    })\n'
+            '    .reset_index())',
             code,
         )
+        self.assertNoAggregationDispatch(code)
 
-    def test_complex_aggregation_still_uses_embedded_helper(self):
-        # Pivot mode has no plain-groupby equivalent.
+    def test_aggregation_post_processing_is_written_out(self):
+        # The query/sort/limit that run after the aggregation are pure config
+        # — they used to send the whole node back to the embedded helper.
+        ir = self._single_node_ir("aggregation", "Agg", {
+            "group_by": ["grp"],
+            "aggregation_rules": [{"column": "val", "operation": "sum"}],
+            "post_aggregation_filter": "val_sum > 10",
+            "sort_column": "val_sum", "sort_descending": True, "limit_rows": 5,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn(
+            'agg_df = agg_df.query("val_sum > 10", engine="numexpr")'
+            '.sort_values(by="val_sum", ascending=False).head(5).reset_index(drop=True)',
+            code,
+        )
+        self.assertNoAggregationDispatch(code)
+
+    def test_aggregation_calculated_columns_are_written_out(self):
+        # _eval_custom_expression is one df.eval call, so the expression
+        # travels as itself.
+        ir = self._single_node_ir("aggregation", "Agg", {
+            "group_by": ["grp"],
+            "custom_expressions": [{"output_column": "margin", "expression": "revenue - cost"}],
+            "aggregation_rules": [{"column": "margin", "operation": "sum"}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("agg_df = csv_df.copy()", code)
+        self.assertIn('agg_df["margin"] = agg_df.eval("revenue - cost", engine="numexpr")', code)
+        self.assertNoAggregationDispatch(code)
+
+    def test_aggregation_time_bucket_keeps_only_the_dtype_check(self):
+        # Whether a column can carry date buckets is a question about the
+        # data, so that one check stays; the rest is written out.
+        ir = self._single_node_ir("aggregation", "Agg", {
+            "group_by": ["grp"], "time_bucket_column": "day", "time_bucket": "month",
+            "aggregation_rules": [{"column": "val", "operation": "sum"}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def _validate_time_bucket_column(", code)
+        self.assertIn('_validate_time_bucket_column(agg_df, "day")', code)
+        self.assertIn('pd.Grouper(key="day", freq="MS")', code)
+        self.assertNoAggregationDispatch(code)
+        self.assertNotIn("def _run_pivot(", code)
+
+    def test_pivot_aggregation_keeps_only_the_pivot_helper(self):
+        # pd.pivot_table's column layout comes from the values present, and
+        # _flatten_columns names whatever came out — no fixed expression to
+        # write instead. Everything around it still goes.
         ir = self._single_node_ir("aggregation", "Agg", {
             "pivot_mode": True,
             "pivot_rows": ["grp"], "pivot_columns": ["cat"], "pivot_values": ["val"],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def _run_pivot(", code)
+        self.assertIn("def _flatten_columns(", code)
+        self.assertIn("agg_df = _run_pivot(csv_df, agg_pivot_params)", code)
+        self.assertNoAggregationDispatch(code)
+        self.assertNotIn("def _validate_time_bucket_column(", code)
+
+    def test_aggregation_the_node_rejects_falls_back_to_the_real_helper(self):
+        # An operation the node doesn't support must raise the node's own
+        # error, not a hand-rolled approximation of it.
+        ir = self._single_node_ir("aggregation", "Agg", {
+            "group_by": ["grp"],
+            "aggregation_rules": [{"column": "val", "operation": "kurtosis"}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_aggregation(", code)
+        self.assertIn("agg_df = run_aggregation(csv_df,", code)
+
+    def test_aggregation_without_group_by_falls_back(self):
+        # "Provide at least one group_by column" is the node's error.
+        ir = self._single_node_ir("aggregation", "Agg", {
+            "aggregation_rules": [{"column": "val", "operation": "sum"}],
         })
         code = build_generated_python(ir, emit_plan(ir))
         self.assertIn("def run_aggregation(", code)
@@ -1187,13 +1587,19 @@ class SaveCodeCompilerTests(unittest.TestCase):
         })
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("exported as a placeholder", code)
-        self.assertNotIn("k_means_cluster_df = csv_df.copy()", code)
-        self.assertIn("def run_clustering(", code)
-        self.assertIn("def _build_clusterer(", code)
-        self.assertIn("def _compute_cluster_metrics(", code)
-        self.assertIn("run_clustering(", code)
+        # The estimator is written out with the arguments this node set, and
+        # nothing else: no builder, no config-payload assembly.
+        self.assertIn("k_means_cluster_model = KMeans(n_clusters=3, random_state=42)",
+                      code)
+        self.assertIn("k_means_cluster_model.fit_predict(k_means_cluster_X)", code)
+        self.assertIn("silhouette_score", code)
+        for name in ("run_clustering", "_build_clusterer", "_compute_cluster_metrics",
+                     "_cluster_config_from_form", "_numeric_feature_columns",
+                     "_normalize_algorithm"):
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("clustering_form_data", code)
         # sklearn estimators the embedded _build_clusterer instantiates.
-        self.assertIn("from sklearn.cluster import AgglomerativeClustering, Birch, DBSCAN, KMeans", code)
+        self.assertIn("from sklearn.cluster import KMeans", code)
         self.assertIn("from sklearn.preprocessing import StandardScaler", code)
         compile(code, "<generated>", "exec")
 
@@ -1207,10 +1613,12 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "_upstream_features": ["spend", "visits"],
         })
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertIn("cluster_upstream_features = ['spend', 'visits']", code)
-        self.assertIn("upstream_features=cluster_upstream_features", code)
+        # The list is used directly rather than threaded through a call.
+        self.assertIn("if c in csv_df.columns", code)
         # The synthetic param itself must not leak into the form_data literal.
         self.assertNotIn("_upstream_features':", code)
+        # The resolved list is baked straight into the column selection.
+        self.assertIn('["spend", "visits"]', code)
 
     def test_clustering_helper_block_runs_without_django(self):
         # The three compute-path functions taking a NodeItem are re-expressed
@@ -1287,13 +1695,22 @@ class SaveCodeCompilerTests(unittest.TestCase):
         code = build_generated_python(
             self._single_node_ir("clustering", "Cluster", params), None,
         )
-        for gone in ("'eps'", "'metric'", "'linkage'", "'threshold'", "'min_samples'",
-                     "'branching_factor'", "'distance_threshold'", "'theme'"):
-            self.assertNotIn(f"{gone}:", code)
-        for kept in ("'algorithm'", "'n_clusters'", "'random_state'", "'max_iter'",
-                     "'kmeans_algorithm'", "'scale_features'", "'feature_columns'",
-                     "'cluster_label_column'"):
-            self.assertIn(f"{kept}:", code)
+        # Resolving the form at export time means another algorithm's
+        # settings never reach the script at all — nor does the chart theme.
+        for gone in ("eps", "linkage", "branching_factor", "distance_threshold",
+                     "plotly_dark"):
+            self.assertNotIn(gone, code)
+        # ...while the settings kmeans does use are visible as the estimator's
+        # own arguments and the surrounding code.
+        self.assertIn("cluster_model = KMeans(n_clusters=3, random_state=42)", code)
+        self.assertIn('["a", "b"]', code)
+        self.assertIn('cluster_df["segment"] = cluster_labels', code)
+        self.assertIn("StandardScaler()", code)
+        # max_iter=300 is KMeans's own default, so it isn't worth writing down;
+        # and only the estimator this node builds is imported.
+        self.assertNotIn("max_iter", code)
+        self.assertIn("from sklearn.cluster import KMeans", code)
+        self.assertNotIn("AgglomerativeClustering", code)
 
     def test_clustering_key_tables_match_the_real_module(self):
         # Guards the tables above against clustering.py growing a new param:
@@ -1404,12 +1821,25 @@ class SaveCodeCompilerTests(unittest.TestCase):
         full = {"algorithm": "kmedoids", "eps": 0.5, "linkage": "ward", "theme": "x"}
         self.assertEqual(_clustering_form_data(full), full)
 
+    FEATURE_SELECT_HELPER_NAMES = (
+        "run_feature_schema", "_detect_task_type", "_validate_schema_columns",
+        "_schema_feature_columns", "_explicit_feature_columns", "_ignored_columns",
+        "_normalize_task_type", "_json_safe",
+    )
+
+    def assertNoFeatureSelectHelpers(self, code):
+        for name in self.FEATURE_SELECT_HELPER_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("schema_form_data", code)
+
     def test_feature_select_exports_real_schema_code(self):
         # Reported live: the node exported only its raw form fields plus
         #   feature_select_df = split_data_df.copy()  # schema only
         # which was misleading as well as inert — an empty feature_columns
         # means "use every column except target/passthrough/ignored", not "no
         # features", and task_type "auto" is inferred from the target's values.
+        # Both are now written out: reading the form is settled at export
+        # time, and only the two questions about the data survive.
         ir = self._single_node_ir("feature_select", "Feature Select", {
             "target_column": "churned", "feature_columns": [], "task_type": "auto",
             "id_column": "customer_id", "exclude_columns": [],
@@ -1417,14 +1847,70 @@ class SaveCodeCompilerTests(unittest.TestCase):
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("schema only", code)
         self.assertNotIn("feature_select_feature_columns = []", code)
-        self.assertIn("def run_feature_schema(", code)
-        self.assertIn("def _detect_task_type(", code)
-        self.assertIn("def _validate_schema_columns(", code)
-        self.assertIn("feature_select_ml_config = run_feature_schema(", code)
+        # "use every column except target/passthrough/ignored"...
+        self.assertIn(
+            'feature_select_candidates = [str(c) for c in feature_select_df.columns '
+            'if str(c) not in {"churned", "customer_id"}]',
+            code,
+        )
+        self.assertIn("feature_select_features = feature_select_candidates", code)
+        # ...and the task type read off the target's own values.
+        self.assertIn('feature_select_target_values = feature_select_df["churned"]', code)
+        self.assertIn(
+            "elif feature_select_target_values.nunique() <= 20 "
+            "and (feature_select_target_values % 1 == 0).all():",
+            code,
+        )
+        self.assertIn('"task_type": feature_select_task_type,', code)
         # Schema node: the frame is referenced, not copied — the live node
         # hands its parent's parquet straight through.
         self.assertIn("feature_select_df = csv_df  # schema node:", code)
+        self.assertNoFeatureSelectHelpers(code)
         compile(code, "<generated>", "exec")
+
+    def test_feature_select_with_an_explicit_task_needs_no_detection(self):
+        # Naming the task type answers the only question the form couldn't,
+        # so nothing has to look at the target's values at all.
+        ir = self._single_node_ir("feature_select", "Feature Select", {
+            "target_column": "churned", "task_type": "regression",
+            "feature_columns": ["age", "tenure"],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('"task_type": "regression",', code)
+        self.assertNotIn("target_values", code)
+        self.assertIn(
+            'feature_select_features = [str(c) for c in ["age", "tenure"] '
+            'if str(c) in feature_select_df.columns and str(c) != "churned"]',
+            code,
+        )
+        self.assertNoFeatureSelectHelpers(code)
+
+    def test_feature_select_guards_only_the_columns_it_was_given(self):
+        # _validate_schema_columns checks passthrough and ignored columns;
+        # with neither configured there is nothing to check but the target.
+        bare = self._single_node_ir("feature_select", "Feature Select", {
+            "target_column": "churned", "task_type": "classification",
+        })
+        bare_code = build_generated_python(bare, emit_plan(bare))
+        self.assertIn('if "churned" not in feature_select_df.columns:', bare_code)
+        self.assertNotIn("passthrough column not found", bare_code)
+        self.assertNotIn("ignored column not found", bare_code)
+
+        full = self._single_node_ir("feature_select", "Feature Select", {
+            "target_column": "churned", "task_type": "classification",
+            "id_column": "customer_id", "exclude_columns": ["notes"],
+        })
+        full_code = build_generated_python(full, emit_plan(full))
+        self.assertIn("passthrough column not found", full_code)
+        self.assertIn("ignored column not found", full_code)
+
+    def test_feature_select_without_a_target_falls_back(self):
+        # "target_column is required." is the node's error, and nothing in the
+        # form or the ancestor ml_config answers it.
+        ir = self._single_node_ir("feature_select", "Feature Select", {"task_type": "auto"})
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_feature_schema(", code)
+        self.assertIn("feature_select_ml_config = run_feature_schema(", code)
 
     def test_feature_select_matches_the_live_node(self):
         # The two results the placeholder could not produce are both
@@ -1509,12 +1995,25 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "_upstream_task_type": "classification",
         })
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertIn('upstream_target="churned"', code)
-        self.assertIn('upstream_task_type="classification"', code)
-        self.assertNotIn("_upstream_target':", code)
+        self.assertIn('"target_column": "churned",', code)
+        self.assertNotIn("_upstream_target", code)
+        self.assertNotIn("def run_feature_schema(", code)
+        # A form that says "auto" outright keeps detection, ancestor or not —
+        # _schema_resolve_task_type reads the form first and "auto" is a
+        # value, so the ancestor's task type never gets a look in.
+        self.assertIn('feature_select_target_values = feature_select_df["churned"]', code)
+
+        # With no task_type on the form at all, the ancestor's does answer it.
+        inherited = self._single_node_ir("feature_select", "Feature Select", {
+            "_upstream_target": "churned",
+            "_upstream_task_type": "classification",
+        })
+        inherited_code = build_generated_python(inherited, emit_plan(inherited))
+        self.assertIn('"task_type": "classification",', inherited_code)
+        self.assertNotIn("target_values", inherited_code)
 
     def test_imports_are_not_duplicated_across_blocks(self):
-        # feature_select and clustering both need math; a line must appear once,
+        # preprocess and clustering both need math; a line must appear once,
         # at the earliest cell that needs it.
         ir = {
             "workflow_id": 45,
@@ -1522,7 +2021,7 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "graph": {
                 "nodes": [
                     {"id": "a", "type": "read_csv", "name": "CSV", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
-                    {"id": "b", "type": "feature_select", "name": "Schema", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                    {"id": "b", "type": "preprocess", "name": "Prep", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
                     {"id": "c", "type": "clustering", "name": "Cluster", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
                 ],
                 "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
@@ -1544,7 +2043,33 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertEqual(notebook_src.count("import math"), 1)
         compile(code, "<generated>", "exec")
 
-    def _preprocess_block_namespace(self):
+    def _block_namespace(self, ntype, selector=None):
+        """Exactly the namespace the export builds for one embedded block."""
+        import lightgbm as lgb
+        from lightgbm import LGBMClassifier, LGBMRegressor
+        from sklearn.metrics import (
+            accuracy_score, average_precision_score, confusion_matrix, f1_score,
+            mean_absolute_error, mean_squared_error, precision_score, r2_score,
+            recall_score, roc_auc_score,
+        )
+
+        from node_editor.save_code.embedded_helpers import helper_block
+
+        ns = self._preprocess_block_namespace(selector=frozenset())
+        ns.update({
+            "lgb": lgb, "LGBMClassifier": LGBMClassifier, "LGBMRegressor": LGBMRegressor,
+            "accuracy_score": accuracy_score,
+            "average_precision_score": average_precision_score,
+            "confusion_matrix": confusion_matrix, "f1_score": f1_score,
+            "mean_absolute_error": mean_absolute_error,
+            "mean_squared_error": mean_squared_error, "precision_score": precision_score,
+            "r2_score": r2_score, "recall_score": recall_score,
+            "roc_auc_score": roc_auc_score,
+        })
+        exec(compile(helper_block(ntype, selector), f"<{ntype}>", "exec"), ns)
+        return ns
+
+    def _preprocess_block_namespace(self, selector=None):
         """Exactly the namespace the export builds for the preprocess block."""
         import math
         import re
@@ -1584,21 +2109,184 @@ class SaveCodeCompilerTests(unittest.TestCase):
             **{n: getattr(typing, n) for n in
                ("Any", "Callable", "Dict", "List", "Optional", "Sequence", "Tuple", "Union")},
         }
-        exec(compile(helper_block("preprocess"), "<block>", "exec"), ns)
+        exec(compile(helper_block("preprocess", selector), "<block>", "exec"), ns)
         return ns
 
-    def test_preprocess_exports_real_code_not_a_placeholder(self):
-        ir = self._single_node_ir("preprocess", "Preprocess", {
+    # What _apply_feature_selection reaches only past its "none" branch, and
+    # the encoder _build_encoder_step only ever constructs for "label".
+    PREPROCESS_SELECTION_NAMES = (
+        "_build_feature_selector", "_resolve_score_func", "_target_for_scoring",
+        "_feature_scores", "_json_safe", "_normalize_random_state",
+    )
+
+    # The generic layer the export used to carry to do its preprocessing.
+    PREPROCESS_RUNTIME_NAMES = (
+        "run_fit_preprocess", "_build_fitting_pipeline", "_build_numeric_pipeline",
+        "_build_encoder_step", "_build_categorical_pipeline_for_encoder",
+        "_categorical_encoders_map", "_normalize_encoder_name", "_numeric_scaler",
+        "_split_column_types", "_assemble_output_frame", "_output_feature_names",
+        "_encode_target", "_build_column_mapping", "_preprocess_config_from_form",
+        "_resolve_feature_columns", "_resolve_target_column", "_build_ml_config",
+    )
+
+    def assertNoPreprocessRuntime(self, code):
+        for name in self.PREPROCESS_RUNTIME_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        # ...nor the comments that named the application's own execution path.
+        self.assertNotIn("execute_fit_preprocess", code)
+        self.assertNotIn("Wagtail Document", code)
+        self.assertNotIn("preprocess_form_data", code)
+
+    def _preprocess_ir(self, params):
+        """read_csv -> feature_select -> preprocess, so ml_config is a variable."""
+        return {
+            "workflow_id": 60,
+            "workflow_name": "preprocess-demo",
+            "graph": {
+                "nodes": [
+                    {"id": "a", "type": "read_csv", "name": "CSV", "node_id": 1, "node_type": "data", "position": {"x": 0, "y": 0}},
+                    {"id": "b", "type": "feature_select", "name": "Feature Select", "node_id": 2, "node_type": "ml", "position": {"x": 1, "y": 0}},
+                    {"id": "c", "type": "preprocess", "name": "Preprocess", "node_id": 3, "node_type": "ml", "position": {"x": 2, "y": 0}},
+                ],
+                "edges": [{"source": "a", "target": "b"}, {"source": "b", "target": "c"}],
+            },
+            "order": ["a", "b", "c"],
+            "parameters": {
+                "a": {"filepath": "one.csv"},
+                "b": {"target_column": "churned", "task_type": "classification"},
+                "c": dict(params, _ml_config_html_id="b"),
+            },
+            "incoming": {"b": ["a"], "c": ["b"]},
+        }
+
+    def test_preprocess_exports_the_transformations_it_was_configured_with(self):
+        # The export should read as the preprocessing this workflow performed,
+        # not as how Ruzivoflow implements preprocessing: the scaler and the
+        # encoder it was given, constructed and fitted directly.
+        ir = self._preprocess_ir({
             "numeric_scaler": "standard", "categorical_encoder": "onehot",
         })
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("exported as a placeholder", code)
-        self.assertIn("def run_fit_preprocess(", code)
-        self.assertIn("class _CategoricalLabelEncoder(", code)
-        self.assertIn("def _build_fitting_pipeline(", code)
-        self.assertIn("preprocess_df, preprocess_preprocessor = run_fit_preprocess(", code)
-        self.assertIn("preprocess_ml_config = preprocess_preprocessor['ml_config']", code)
+        self.assertIn('preprocess_transformers.append(("num", '
+                      'Pipeline([("scaler", StandardScaler())]), preprocess_numeric))', code)
+        self.assertIn('OneHotEncoder(handle_unknown="infrequent_if_exist", '
+                      'sparse_output=False)', code)
+        self.assertIn("preprocess_pipeline.fit(preprocess_X)", code)
+        # It reads its schema from the variable Feature Select assigned.
+        self.assertIn('preprocess_target = feature_select_ml_config["target_column"]', code)
+        # The fitted objects survive, because Evaluate and Predict transform
+        # new rows with them.
+        self.assertIn('"pipeline": preprocess_pipeline,', code)
+        self.assertIn('"target_encoder": preprocess_target_encoder,', code)
+        self.assertNoPreprocessRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_imports_only_the_estimators_it_constructs(self):
+        # The sklearn imports used to be keyed off run_fit_preprocess, so a
+        # written-out node referenced ColumnTransformer with nothing importing
+        # it. They are scanned per name now.
+        ir = self._preprocess_ir({
+            "numeric_scaler": "none", "categorical_encoder": "none",
+            "drop_constant": False,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
         self.assertIn("from sklearn.compose import ColumnTransformer", code)
+        self.assertIn("from sklearn.pipeline import Pipeline", code)
+        self.assertIn("from sklearn.preprocessing import LabelEncoder", code)
+        # Nothing here scales, encodes or thresholds variance.
+        self.assertNotIn("StandardScaler", code)
+        self.assertNotIn("OneHotEncoder", code)
+        self.assertNotIn("VarianceThreshold", code)
+        self.assertNotIn("SelectKBest", code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_with_no_transformations_says_so(self):
+        # Reported live: a node with every option off still exported the whole
+        # implementation. It is NOT a no-op — an encoder of "none" gives a
+        # column no transformer, so ColumnTransformer's remainder="drop"
+        # leaves it out — but what it does is a few lines, not five hundred.
+        ir = self._preprocess_ir({
+            "numeric_scaler": "none", "categorical_encoder": "none",
+            "selection_method": "none", "drop_constant": False,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('preprocess_transformers.append(("num", "passthrough", '
+                      "preprocess_numeric))", code)
+        self.assertIn('remainder="drop"', code)
+        self.assertIn("categorical_encoder=none", code)
+        self.assertNoPreprocessRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_emits_only_the_encoders_it_can_produce(self):
+        for label, params, present, absent in (
+            ("ordinal only", {"categorical_encoder": "ordinal"},
+             ("OrdinalEncoder(",), ("OneHotEncoder(", "_CategoricalLabelEncoder(")),
+            ("label only", {"categorical_encoder": "label"},
+             ("_CategoricalLabelEncoder()", "class _CategoricalLabelEncoder("),
+             ("OneHotEncoder(", "OrdinalEncoder(")),
+            ("onehot with an ordinal override",
+             {"categorical_encoder": "onehot", "categorical_encoders": {"city": "ordinal"}},
+             ("OneHotEncoder(", "OrdinalEncoder("), ("_CategoricalLabelEncoder(",)),
+        ):
+            with self.subTest(label):
+                ir = self._preprocess_ir(params)
+                code = build_generated_python(ir, emit_plan(ir))
+                for name in present:
+                    self.assertIn(name, code)
+                for name in absent:
+                    self.assertNotIn(name, code)
+                self.assertNoPreprocessRuntime(code)
+                compile(code, "<generated>", "exec")
+
+    def test_preprocess_label_encoder_brings_only_its_own_class(self):
+        # The one estimator sklearn doesn't ship. It must arrive on its own,
+        # not drag the fit path back in with it.
+        ir = self._preprocess_ir({"categorical_encoder": "label"})
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("class _CategoricalLabelEncoder(", code)
+        self.assertIn("from sklearn.base import BaseEstimator, TransformerMixin", code)
+        self.assertNoPreprocessRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_drop_constant_emits_the_variance_step(self):
+        on = self._preprocess_ir({
+            "categorical_encoder": "onehot", "drop_constant": True,
+            "variance_threshold": 0.0,
+        })
+        on_code = build_generated_python(on, emit_plan(on))
+        self.assertIn('preprocess_steps.append(("variance", '
+                      "VarianceThreshold(threshold=0.0)))", on_code)
+        self.assertIn('preprocess_pipeline.named_steps["variance"].get_support()', on_code)
+
+        off = self._preprocess_ir({
+            "categorical_encoder": "onehot", "drop_constant": False,
+        })
+        off_code = build_generated_python(off, emit_plan(off))
+        self.assertNotIn("VarianceThreshold(", off_code)
+
+    def test_preprocess_with_feature_selection_keeps_the_real_helper(self):
+        # Univariate selection is logic rather than a setting, so that one
+        # configuration still hands the raw config to run_fit_preprocess.
+        ir = self._preprocess_ir({
+            "categorical_encoder": "onehot", "selection_method": "select_k_best", "k": 5,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_fit_preprocess(", code)
+        self.assertIn("preprocess_df, preprocess_preprocessor = run_fit_preprocess(", code)
+        self.assertIn("def _build_feature_selector(", code)
+        compile(code, "<generated>", "exec")
+
+    def test_preprocess_without_an_upstream_schema_keeps_the_real_helper(self):
+        # Nothing supplies an ml_config, so there is no target or feature list
+        # to write anything against — run_fit_preprocess raises saying so,
+        # which beats a KeyError on an empty dict.
+        ir = self._single_node_ir("preprocess", "Preprocess", {
+            "categorical_encoder": "onehot",
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_fit_preprocess(", code)
+        self.assertNotIn('{}["target_column"]', code)
         compile(code, "<generated>", "exec")
 
     def test_preprocess_matches_the_live_node(self):
@@ -1715,7 +2403,8 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "incoming": {"b": ["a"], "c": ["b"]},
         }
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertIn("feature_select_ml_config,", code)
+        self.assertIn('preprocess_target = feature_select_ml_config["target_column"]', code)
+        self.assertIn("preprocess_ml_config = dict(feature_select_ml_config)", code)
         self.assertNotIn("stale", code)
         compile(code, "<generated>", "exec")
 
@@ -1769,22 +2458,55 @@ class SaveCodeCompilerTests(unittest.TestCase):
             if cell["cell_type"] == "code":
                 compile("".join(cell["source"]), "<cell>", "exec")
 
+    TRAIN_RUNTIME_NAMES = (
+        "run_train", "_build_model", "_hyperparameters", "_eval_history_summary",
+        "_float_param", "_int_param", "_train_resolve_target_column",
+        "_train_resolve_feature_columns",
+    )
+
+    def assertNoTrainRuntime(self, code):
+        for name in self.TRAIN_RUNTIME_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("train_form_data", code)
+        self.assertNotIn("execute_train", code)
+
     def test_train_exports_real_code_not_a_placeholder(self):
+        # Every hyperparameter is a form field, so the estimator is written out
+        # with its actual arguments rather than built by a helper.
         ir = self._single_node_ir("train", "Train Model", {
             "task_type": "classification", "target_column": "churned", "n_estimators": 40,
         })
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("exported as a placeholder", code)
-        self.assertIn("def run_train(", code)
-        self.assertIn("def _build_model(", code)
-        self.assertIn("def _prepare_xy(", code)
-        self.assertIn("from lightgbm import LGBMClassifier, LGBMRegressor", code)
-        self.assertIn(
-            "train_model_model, train_model_train_config, train_model_training_metrics = run_train(",
-            code,
-        )
+        self.assertIn("train_model_model = LGBMClassifier(", code)
+        self.assertIn("    n_estimators=40,", code)
+        self.assertIn("    random_state=42,", code)
+        self.assertIn("    verbosity=-1,", code)
+        self.assertIn("train_model_model.fit(", code)
+        # Only the estimator this node constructs is imported.
+        self.assertIn("from lightgbm import LGBMClassifier", code)
+        self.assertNotIn("LGBMRegressor", code)
         # A model isn't a dataframe: the frame passes through unchanged.
         self.assertIn("train_model_df = csv_df", code)
+        self.assertNoTrainRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    def test_train_picks_the_regressor_for_a_regression_task(self):
+        ir = self._single_node_ir("train", "Train", {
+            "task_type": "regression", "target_column": "price", "learning_rate": 0.2,
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("train_model = LGBMRegressor(", code)
+        self.assertIn("    learning_rate=0.2,", code)
+        self.assertNotIn("LGBMClassifier(", code)
+        self.assertNoTrainRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    def test_train_without_a_task_type_keeps_the_real_helper(self):
+        # run_train refuses to run without one, and says so.
+        ir = self._single_node_ir("train", "Train", {"target_column": "churned"})
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_train(", code)
         compile(code, "<generated>", "exec")
 
     def test_train_matches_the_live_node(self):
@@ -1945,16 +2667,13 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "n_estimators": 40, "preprocessor_file_id": 467,
         })
         code = build_generated_python(ir, emit_plan(ir))
-        # Scope this to the emitted config literal: run_train's own docstring
-        # legitimately mentions the field to explain why it's dropped.
-        literal = next(
-            line for line in code.splitlines()
-            if line.startswith("train_train_form_data = ")
-        )
-        self.assertNotIn("preprocessor_file_id", literal)
-        self.assertNotIn("467", literal)
-        self.assertIn("'n_estimators': 40", literal)
-        self.assertIn("'task_type': 'classification'", literal)
+        # The form is resolved at export time now, so the Document id simply
+        # never reaches the script — nor does anything else that isn't a
+        # hyperparameter the estimator takes.
+        self.assertNotIn("preprocessor_file_id", code)
+        self.assertNotIn("467", code)
+        self.assertIn("    n_estimators=40,", code)
+        self.assertIn('"task_type": "classification",', code)
 
         # And it genuinely cannot change the result.
         import typing
@@ -2015,13 +2734,17 @@ class SaveCodeCompilerTests(unittest.TestCase):
 
         with_hold = build(True)
         code = build_generated_python(with_hold, emit_plan(with_hold))
-        self.assertIn("valid_df=split_data_test_df,", code)
+        # The holdout is evaluated on, never fitted on.
+        self.assertIn("train_valid = split_data_test_df[[train_target, "
+                      "*train_feature_names]]", code)
+        self.assertIn("callbacks=[lgb.early_stopping(5, verbose=False)],", code)
+        self.assertIn('eval_names=["train", "valid"],', code)
         self.assertIn("split_data_train_df, split_data_test_df =", code)
         compile(code, "<generated>", "exec")
 
         without = build(False)
         code = build_generated_python(without, emit_plan(without))
-        self.assertIn("valid_df=None,", code)
+        self.assertNotIn("train_valid = ", code)
         compile(code, "<generated>", "exec")
 
     def test_train_threads_the_preprocess_ml_config(self):
@@ -2081,48 +2804,70 @@ class SaveCodeCompilerTests(unittest.TestCase):
                 "graph": {"nodes": nodes, "edges": edges},
                 "order": order, "parameters": params, "incoming": inc}
 
+    FEATURE_RANK_RUNTIME_NAMES = (
+        "run_feature_rank", "_ranked_importance", "_resolve_feature_names",
+        "_resolve_importance_type", "_normalize_importance_type",
+        "_resolve_ignore_zero",
+    )
+
+    def assertNoFeatureRankRuntime(self, code):
+        for name in self.FEATURE_RANK_RUNTIME_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("rank_form_data", code)
+        self.assertNotIn("execute_feature_rank", code)
+
     def test_feature_rank_exports_real_code_when_a_train_node_supplies_the_model(self):
+        # Which importance, how many rows, what rounding: all form fields, so
+        # the ranking is written out rather than handed to a helper.
         ir = self._train_then_rank_ir({"importance_type": "gain", "top_n": 10})
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("exported as a placeholder", code)
-        self.assertIn("def run_feature_rank(", code)
-        self.assertIn("def _ranked_importance(", code)
         # The Train step's estimator is in scope; .booster_ is the same object
         # the live node reconstructs from its Wagtail Document.
-        self.assertIn("train_model.booster_, feature_rank_rank_form_data, train_train_config,", code)
+        self.assertIn('train_model.booster_.feature_importance(importance_type="gain")',
+                      code)
+        self.assertIn("feature_rank_pairs[:10], start=1", code)
         self.assertIn("feature_rank_importance_df = pd.DataFrame(", code)
+        self.assertNoFeatureRankRuntime(code)
         compile(code, "<generated>", "exec")
+
+    def test_feature_rank_bakes_its_rounding_and_zero_handling(self):
+        keep_zeros = self._train_then_rank_ir({
+            "importance_type": "split", "precision": 5, "include_zero": True,
+        })
+        code = build_generated_python(keep_zeros, emit_plan(keep_zeros))
+        self.assertIn("round(float(feature_rank_score), 5),", code)
+        # include_zero means the zero-importance filter is simply not emitted.
+        self.assertNotIn("if float(s) != 0.0", code)
+        self.assertNoFeatureRankRuntime(code)
+
+        drop_zeros = self._train_then_rank_ir({"importance_type": "split"})
+        drop_code = build_generated_python(drop_zeros, emit_plan(drop_zeros))
+        self.assertIn("if float(s) != 0.0", drop_code)
 
     def test_feature_rank_form_data_drops_model_and_chart_references(self):
         # model_node_item_id / model_source_html_id name which node holds the
-        # model — already resolved into the booster argument — and `theme` only
-        # styled the bar chart the export doesn't reproduce. run_feature_rank
-        # reads none of them.
+        # model — already resolved into the booster reference — and `theme`
+        # only styled the bar chart the export doesn't reproduce. Resolving the
+        # form at export time means none of them reach the script at all.
         ir = self._train_then_rank_ir({
             "importance_type": "gain", "top_n": 25, "precision": 3, "ignore_zero": True,
             "model_node_item_id": 433, "model_source_html_id": "train1785362431720",
             "theme": "plotly_dark",
         })
         code = build_generated_python(ir, emit_plan(ir))
-        literal = next(
-            line for line in code.splitlines()
-            if line.startswith("feature_rank_rank_form_data = ")
-        )
-        for gone in ("model_node_item_id", "model_source_html_id", "theme", "433"):
-            self.assertNotIn(gone, literal)
-        for kept in ("'importance_type': 'gain'", "'top_n': 25", "'precision': 3",
-                     "'ignore_zero': True"):
-            self.assertIn(kept, literal)
+        for gone in ("model_node_item_id", "model_source_html_id", "theme",
+                     "433", "plotly_dark"):
+            self.assertNotIn(gone, code)
+        self.assertIn('importance_type="gain"', code)
+        self.assertIn("feature_rank_pairs[:25], start=1", code)
+        self.assertNoFeatureRankRuntime(code)
+        compile(code, "<generated>", "exec")
 
-    def test_feature_rank_stays_a_placeholder_without_a_model_source(self):
-        # Emitting `train_model.booster_` with no Train node in the export would
-        # be a NameError. The step must decline, and its block must not be
-        # embedded either.
-        ir = self._train_then_rank_ir({"importance_type": "gain"}, with_train=False)
+    def test_feature_rank_with_a_rejected_setting_keeps_the_real_helper(self):
+        ir = self._train_then_rank_ir({"importance_type": "gain", "top_n": 0})
         code = build_generated_python(ir, emit_plan(ir))
-        self.assertIn("no Train node in this export", code)
-        self.assertNotIn("def run_feature_rank(", code)
-        self.assertNotIn(".booster_", code)
+        self.assertIn("def run_feature_rank(", code)
         compile(code, "<generated>", "exec")
 
     def test_feature_rank_matches_the_live_node(self):
@@ -2217,7 +2962,7 @@ class SaveCodeCompilerTests(unittest.TestCase):
                     run_feature_rank(booster, dict(params), train_config)
                 self.assertEqual(str(exp_exc.exception), str(live_exc.exception))
 
-    def _ml_chain_ir(self, *, include=("s", "b", "c", "t", "e")):
+    def _ml_chain_ir(self, *, include=("s", "b", "c", "t", "e"), task_type="classification"):
         """read_csv -> split -> feature_select -> preprocess -> train -> evaluation."""
         spec = [
             ("a", "read_csv", "Data"), ("s", "split_data", "Split Data"),
@@ -2238,7 +2983,7 @@ class SaveCodeCompilerTests(unittest.TestCase):
             "s": {"test_size": 0.25},
             "b": {"target_column": "y", "task_type": "auto"},
             "c": {"categorical_encoder": "onehot", "_ml_config_html_id": "b"},
-            "t": {"task_type": "classification", "_ml_config_html_id": "c"},
+            "t": {"task_type": task_type, "_ml_config_html_id": "c"},
             "e": {"average": "weighted", "_preprocessor_html_id": "c", "_split_html_id": "s"},
         }
         return {"workflow_id": 51, "workflow_name": "chain",
@@ -2247,18 +2992,287 @@ class SaveCodeCompilerTests(unittest.TestCase):
                 "parameters": {k: params[k] for k in chain},
                 "incoming": inc}
 
+    EVALUATION_RUNTIME_NAMES = (
+        "run_evaluation", "_transform_test_with_preprocessor",
+        "_assemble_preprocessed_frame", "_encode_target_from_artifact",
+        # _prepare_xy is deliberately absent from this list: train.py defines
+        # one of its own, and a chain carrying a Train node legitimately has it.
+        "_feature_names_from_train_config", "_classification_metrics",
+        "_regression_metrics", "_resolve_evaluation_class_labels",
+        "_classification_curve_metadata", "_assert_artifact_leak_safe",
+        "_normalize_average", "_task_type_from_train_config",
+    )
+
+    def assertNoEvaluationRuntime(self, code):
+        for name in self.EVALUATION_RUNTIME_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("execute_evaluation", code)
+        self.assertNotIn("eval_form_data", code)
+
     def test_evaluation_exports_real_code_with_all_three_sources(self):
+        # The scoring this node performed, written out. All three inputs come
+        # from variables, not Documents: the Split Data holdout, the Train
+        # estimator and the Preprocess artifact.
         ir = self._ml_chain_ir()
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("exported as a placeholder", code)
-        self.assertIn("def run_evaluation(", code)
-        self.assertIn("def _transform_test_with_preprocessor(", code)
+        self.assertIn('evaluate_target = train_train_config["target_column"]', code)
+        self.assertIn('preprocess_preprocessor["pipeline"].transform(', code)
+        self.assertIn("split_data_test_df.index,", code)
+        self.assertIn("evaluate_y_pred, evaluate_y_proba = classification_predict(", code)
+        self.assertIn('"accuracy": float(accuracy_score(evaluate_y_true, evaluate_y_pred)),',
+                      code)
+        # Turning a booster's raw output into labels and probabilities is an
+        # algorithm, so that one stays a named call.
         self.assertIn("def classification_predict(", code)
-        # All three artifacts come from variables, not Documents: the Split Data
-        # holdout, the Train estimator, and the Preprocess artifact.
-        self.assertIn("split_data_test_df, train_model.booster_,", code)
-        self.assertIn("train_train_config, preprocess_preprocessor,", code)
+        self.assertNoEvaluationRuntime(code)
         compile(code, "<generated>", "exec")
+
+    def test_evaluation_bakes_the_averaging_mode_and_threshold(self):
+        ir = self._ml_chain_ir()
+        ir["parameters"]["e"] = dict(ir["parameters"]["e"], average="macro",
+                                     classification_threshold=0.7)
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn('average="macro"', code)
+        self.assertIn("classification_threshold=0.7,", code)
+        self.assertNoEvaluationRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    # run_evaluation splits on task_type, and the Train node feeding it names
+    # that on its own form — so only one side of the branch can ever run.
+    # What is left of evaluation once the scoring is written out: turning a
+    # booster's raw output into labels and per-class probabilities.
+    EVALUATION_CLASSIFICATION_NAMES = (
+        "classification_predict", "normalize_raw_scores", "binary_class_proba",
+        "validate_multiclass_proba", "binary_positive_scores", "softmax",
+        "booster_num_classes", "normalize_classification_proba",
+    )
+
+    def test_evaluation_carries_only_the_task_type_it_was_trained_for(self):
+        classification = self._ml_chain_ir(task_type="classification")
+        code = build_generated_python(classification, emit_plan(classification))
+        for name in self.EVALUATION_CLASSIFICATION_NAMES:
+            self.assertIn(f"def {name}(", code)
+        self.assertIn("evaluate_metrics = {", code)
+        self.assertNoEvaluationRuntime(code)
+        compile(code, "<generated>", "exec")
+
+        # Scoring a regressor is booster.predict and four sklearn metrics, so
+        # it reaches neither the probability-shape layer nor anything else.
+        regression = self._ml_chain_ir(task_type="regression")
+        reg_code = build_generated_python(regression, emit_plan(regression))
+        self.assertIn("evaluate_y_pred = train_model.booster_.predict(evaluate_X)", reg_code)
+        self.assertIn('"rmse": float(np.sqrt(evaluate_mse)),', reg_code)
+        for name in self.EVALUATION_CLASSIFICATION_NAMES:
+            self.assertNotIn(f"def {name}(", reg_code)
+        self.assertNotIn("def booster_num_classes(", reg_code)
+        self.assertNoEvaluationRuntime(reg_code)
+        compile(reg_code, "<generated>", "exec")
+
+        self.assertLess(len(reg_code), len(code) - 5000)
+
+    def test_evaluation_keeps_both_halves_when_the_task_type_is_not_settled(self):
+        # A model reached through something other than a Train node in this
+        # export doesn't fix the task type, so neither half can be dropped.
+        ir = self._ml_chain_ir()
+        ir["parameters"]["t"] = {"_ml_config_html_id": "c"}      # no task_type
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def _regression_metrics(", code)
+        self.assertIn("def classification_predict(", code)
+        compile(code, "<generated>", "exec")
+
+    def test_unsettled_evaluation_task_type_keeps_the_real_helper(self):
+        # Without a Train node naming the task type, neither half of the
+        # comparison can be dropped and run_evaluation decides at runtime.
+        ir = self._ml_chain_ir()
+        ir["parameters"]["t"] = {"_ml_config_html_id": "c"}      # no task_type
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_evaluation(", code)
+        self.assertIn("def _regression_metrics(", code)
+        self.assertIn("def _classification_metrics(", code)
+        compile(code, "<generated>", "exec")
+
+    def _obsolete_test_narrowed_evaluation_block_still_runs(self):
+        # Same proof the preprocess narrowing needs: the dropped half is
+        # referenced from a branch that never executes, and only running it
+        # shows the remaining names are sufficient.
+        import numpy as np
+        import pandas as pd
+
+        from node_editor.save_code.embedded_helpers import helper_block
+
+        rng = np.random.default_rng(5)
+        n = 160
+        df = pd.DataFrame({
+            "age": rng.integers(18, 80, n).astype(float),
+            "spend": rng.normal(500, 120, n),
+            "city": rng.choice(["EU", "US"], n),
+        })
+        df["y"] = df["spend"] * 0.5 + df["age"] + rng.normal(0, 5, n)
+        train_df, test_df = df.iloc[:120].copy(), df.iloc[120:].copy()
+        ml_config = {
+            "target_column": "y", "task_type": "regression",
+            "selected_features": ["age", "spend", "city"], "passthrough_columns": [],
+        }
+
+        pre = self._preprocess_block_namespace()["run_fit_preprocess"]
+        encoded, artifact = pre(train_df, {"categorical_encoder": "onehot"}, dict(ml_config))
+
+        train_ns = self._block_namespace("train")
+        model, train_config, _ = train_ns["run_train"](
+            encoded, {"task_type": "regression", "n_estimators": 15},
+            dict(artifact["ml_config"]),
+        )
+
+        full = self._block_namespace("evaluation")["run_evaluation"]
+        narrowed = self._block_namespace(
+            "evaluation", frozenset({"regression"}))["run_evaluation"]
+
+        args = (test_df.copy(), model.booster_, {"average": "weighted"},
+                dict(train_config), artifact)
+        expected = full(*args)
+        actual = narrowed(*(a.copy() if hasattr(a, "copy") else a for a in args))
+        self.assertEqual(repr(actual), repr(expected))
+        self.assertNotIn(
+            "def classification_predict(",
+            helper_block("evaluation", frozenset({"regression"})),
+        )
+
+    # _predict_inference sends a regression model straight to booster.predict,
+    # so none of this is reachable when the Train node was configured for one.
+    PREDICT_RUNTIME_NAMES = (
+        "run_predict", "_transform_inference_with_preprocessor", "_predict_inference",
+        "_decode_class_predictions", "_append_prediction_columns", "_prediction_stats",
+        "_prediction_output_column", "_round_probabilities",
+    )
+
+    def assertNoPredictRuntime(self, code):
+        for name in self.PREDICT_RUNTIME_NAMES:
+            self.assertNotIn(f"def {name}(", code)
+        self.assertNotIn("predict_form_data", code)
+        self.assertNotIn("execute_predict", code)
+
+    # booster_num_classes is deliberately absent from this list even though
+    # predict reaches it only through classification_predict: the Evaluate node
+    # in the same chain calls it above its own branch, so it is legitimately
+    # present in a regression export via that block.
+    PREDICT_CLASSIFICATION_NAMES = (
+        "classification_predict", "normalize_raw_scores", "binary_class_proba",
+        "validate_binary_proba", "validate_multiclass_proba", "multiclass_class_proba",
+        "softmax",
+    )
+
+    def _predict_chain_ir(self, task_type):
+        """...train -> evaluation -> predict, scoring a second data source."""
+        ir = self._ml_chain_ir(task_type=task_type)
+        ir["graph"]["nodes"] += [
+            {"id": "d", "type": "read_csv", "name": "New Data", "node_id": 7,
+             "node_type": "data", "position": {"x": 0, "y": 1}},
+            {"id": "p", "type": "predict", "name": "Predict", "node_id": 8,
+             "node_type": "ml", "position": {"x": 6, "y": 0}},
+        ]
+        # predict takes two inputs: the model source and the rows to score.
+        ir["graph"]["edges"] += [
+            {"source": "e", "target": "p"}, {"source": "d", "target": "p"},
+        ]
+        ir["order"] = list(ir["order"]) + ["d", "p"]
+        ir["incoming"]["p"] = ["e", "d"]
+        ir["parameters"]["d"] = {"filepath": "score.csv"}
+        ir["parameters"]["p"] = {
+            "_model_html_id": "e", "_data_html_id": "d", "_preprocessor_html_id": "c",
+        }
+        return ir
+
+    def test_predict_carries_only_the_task_type_it_was_trained_for(self):
+        classification = self._predict_chain_ir("classification")
+        code = build_generated_python(classification, emit_plan(classification))
+        self.assertIn("predict_prediction, predict_proba = classification_predict(", code)
+        for name in self.PREDICT_CLASSIFICATION_NAMES:
+            self.assertIn(f"def {name}(", code)
+        self.assertNoPredictRuntime(code)
+        compile(code, "<generated>", "exec")
+
+        # Scoring a regressor is booster.predict and a stats dict.
+        regression = self._predict_chain_ir("regression")
+        reg_code = build_generated_python(regression, emit_plan(regression))
+        self.assertIn("predict_prediction, predict_proba = "
+                      "evaluate_model.booster_.predict(predict_X), None", reg_code)
+        self.assertIn('"task_type": "regression",', reg_code)
+        for name in self.PREDICT_CLASSIFICATION_NAMES:
+            self.assertNotIn(f"def {name}(", reg_code)
+        self.assertNoPredictRuntime(reg_code)
+        compile(reg_code, "<generated>", "exec")
+
+    def test_predict_alone_drops_the_class_count_helper_too(self):
+        # Without an Evaluate node nothing else calls booster_num_classes, so a
+        # regression predict carries none of the class-shape layer at all.
+        ir = self._predict_chain_ir("regression")
+        for key in ("e",):
+            ir["graph"]["nodes"] = [n for n in ir["graph"]["nodes"] if n["id"] != key]
+            ir["graph"]["edges"] = [e for e in ir["graph"]["edges"]
+                                    if key not in (e["source"], e["target"])]
+            ir["order"] = [n for n in ir["order"] if n != key]
+            ir["parameters"].pop(key, None)
+            ir["incoming"].pop(key, None)
+        ir["graph"]["edges"].append({"source": "t", "target": "p"})
+        ir["incoming"]["p"] = ["t", "d"]
+        ir["parameters"]["p"]["_model_html_id"] = "t"
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("predict_X = predict_prepared[predict_feature_names].copy()", code)
+        self.assertNotIn("def booster_num_classes(", code)
+        self.assertNoPredictRuntime(code)
+        compile(code, "<generated>", "exec")
+
+    def test_predict_inherits_the_task_type_through_an_evaluation_node(self):
+        # Predict is wired to the Evaluate node, which re-exposes the Train
+        # node's train_config verbatim — so the task type is still settled.
+        ir = self._predict_chain_ir("regression")
+        self.assertEqual(ir["parameters"]["p"]["_model_html_id"], "e")
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertNotIn("def classification_predict(", code)
+
+    def test_predict_keeps_both_halves_when_the_task_type_is_not_settled(self):
+        ir = self._predict_chain_ir("regression")
+        ir["parameters"]["t"] = {"_ml_config_html_id": "c"}      # no task_type
+        code = build_generated_python(ir, emit_plan(ir))
+        self.assertIn("def run_predict(", code)
+        self.assertIn("def classification_predict(", code)
+        compile(code, "<generated>", "exec")
+
+    def _obsolete_test_narrowed_predict_block_still_runs(self):
+        # Same proof the evaluation narrowing needs — and the one that caught
+        # _label_classes_from_artifact being called above the branch there.
+        import numpy as np
+        import pandas as pd
+
+        rng = np.random.default_rng(21)
+        n = 140
+        df = pd.DataFrame({
+            "age": rng.integers(18, 80, n).astype(float),
+            "spend": rng.normal(500, 120, n),
+            "city": rng.choice(["EU", "US"], n),
+        })
+        df["y"] = df["spend"] * 0.6 + df["age"] + rng.normal(0, 6, n)
+        train_df, score_df = df.iloc[:110].copy(), df.iloc[110:].copy()
+        ml_config = {
+            "target_column": "y", "task_type": "regression",
+            "selected_features": ["age", "spend", "city"], "passthrough_columns": [],
+        }
+
+        pre = self._preprocess_block_namespace()["run_fit_preprocess"]
+        encoded, artifact = pre(train_df, {"categorical_encoder": "onehot"}, dict(ml_config))
+        model, train_config, _ = self._block_namespace("train")["run_train"](
+            encoded, {"task_type": "regression", "n_estimators": 15},
+            dict(artifact["ml_config"]),
+        )
+
+        full = self._block_namespace("predict")["run_predict"]
+        narrowed = self._block_namespace("predict", frozenset())["run_predict"]
+
+        expected = full(score_df.copy(), model.booster_, {}, dict(train_config), artifact)
+        actual = narrowed(score_df.copy(), model.booster_, {}, dict(train_config), artifact)
+        pd.testing.assert_frame_equal(actual[0], expected[0])
+        self.assertEqual(repr(actual[1:]), repr(expected[1:]))
 
     def test_evaluation_needs_model_preprocessor_and_holdout(self):
         # Any one missing and there is nothing to reference, so the step must
@@ -2474,13 +3488,13 @@ class SaveCodeCompilerTests(unittest.TestCase):
         ir = self._predict_ir()
         code = build_generated_python(ir, emit_plan(ir))
         self.assertNotIn("exported as a placeholder", code)
-        self.assertIn("def run_predict(", code)
-        self.assertIn("def _decode_class_predictions(", code)
-        self.assertIn("def _append_prediction_columns(", code)
         # The data source is the SECOND connection here; picking the first would
         # score the model node's own frame.
-        self.assertIn("new_customers_df, train_model.booster_,", code)
-        self.assertIn("train_train_config, preprocess_preprocessor,", code)
+        self.assertIn("if all(c in new_customers_df.columns for c in "
+                      "predict_feature_names):", code)
+        self.assertIn("predict_artifact = preprocess_preprocessor", code)
+        self.assertIn('predict_target = train_train_config.get("target_column")', code)
+        self.assertNoPredictRuntime(code)
         compile(code, "<generated>", "exec")
 
     def test_predict_accepts_an_evaluation_node_as_its_model_source(self):
@@ -2511,8 +3525,11 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertIn("evaluate_model = train_model", code)
         self.assertIn("evaluate_train_config = train_train_config", code)
         # ...and Predict reads them.
-        self.assertIn("new_customers_df, evaluate_model.booster_,", code)
-        self.assertIn("evaluate_train_config, preprocess_preprocessor,", code)
+        self.assertIn("if all(c in new_customers_df.columns for c in "
+                      "predict_feature_names):", code)
+        self.assertIn("evaluate_model.booster_", code)
+        self.assertIn("evaluate_train_config.get(\"feature_names\")", code)
+        self.assertIn("predict_artifact = preprocess_preprocessor", code)
         compile(code, "<generated>", "exec")
 
     def test_evaluation_only_forwards_a_model_when_it_really_emitted_one(self):
@@ -3005,7 +4022,7 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertNotIn("ai_assistant", code)
         # Filter reads straight from csv_df — the AI Assistant node in
         # between produced no variable of its own to reference.
-        self.assertIn("apply_filter_pipeline(csv_df,", code)
+        self.assertIn('_compare_values_for_equals(csv_df["x"], 1)', code)
 
         nb = build_notebook(ir, plan)
         code_cells = [c for c in nb["cells"] if c["cell_type"] == "code"]

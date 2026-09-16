@@ -155,6 +155,44 @@ def _is_denied(output_type: str, target_category: Optional[str]) -> bool:
     )
 
 
+def input_port_count(node_type: Optional[str]) -> int:
+    """How many incoming wires this node type accepts in total (0 for sources).
+
+    Exposed so the Planner can be told, per existing node, whether there is room
+    for another wire or whether feeding it something new means REPLACING what is
+    already there. Without that it proposes an extra input into a full
+    single-input node, the edge is rejected, and the run is wasted on a
+    correction round-trip.
+    """
+    rule = _rule_for(node_type)
+    return len(_input_port_types(rule)) if rule else 0
+
+
+def free_input_slots(
+    node_type: Optional[str],
+    existing_source_types: Iterable[Optional[str]] = (),
+) -> int:
+    """Remaining incoming wires this node can accept, given what already feeds it.
+
+    Slot consumption mirrors evaluate_connection()'s widening exactly, so the
+    two never disagree about whether a node is full.
+    """
+    rule = _rule_for(node_type)
+    if not rule:
+        return 0
+    remaining = list(_input_port_types(rule))
+    for existing_type in existing_source_types:
+        existing_rule = _rule_for(existing_type)
+        if not existing_rule:
+            continue
+        existing_outputs = _output_types(existing_rule)
+        for idx, slot in enumerate(remaining):
+            if any(slot in _expand_compatible_types(t) for t in existing_outputs):
+                del remaining[idx]
+                break
+    return len(remaining)
+
+
 def evaluate_connection(
     source_type: Optional[str],
     target_type: Optional[str],

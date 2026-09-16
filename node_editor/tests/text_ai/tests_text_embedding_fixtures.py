@@ -1,7 +1,7 @@
 """
 The Text Embedding test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds semantic_pairs.json and a set of
+ruzivoflow-web/src/test-data/text-ai/text_embedding holds semantic_pairs.json and a set of
 .form.json files. Since the node moved off a hosted model, every one of them is
 deterministic — nothing can be updated on somebody else's server — so every
 number they publish is measured here rather than described.
@@ -40,7 +40,10 @@ from node_editor.utils.text_ai.text_embedding import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "text_embedding"
+)
 
 SOURCE_FILE = "semantic_pairs.json"
 REAL_MODEL = "en_core_web_md"

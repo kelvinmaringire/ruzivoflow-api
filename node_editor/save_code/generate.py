@@ -127,8 +127,10 @@ def _helper_block_specs(plan: List[Dict[str, Any]]) -> List[Tuple[int, str]]:
     point is not dragging in a block's ~150 lines of verbatim source (or
     the imports only its internals need) for a node that never calls it.
 
-    For a modular type (cleaning, schema_editor), each step also carries a
-    "helper_selector" — the specific step/op names IT uses. When the plan
+    For a modular type (aggregation, filter, cleaning, schema_editor), each
+    step also
+    carries a "helper_selector" — the specific step/op/comparison names IT
+    uses. When the plan
     has two nodes of the same modular type with different active steps
     (e.g. one cleaning node just deduping, another just validating), the
     selectors are unioned so the one shared block covers everything either
@@ -307,7 +309,11 @@ def _import_specs(
         specs.append((i, "import os"))
         specs.append((i, "import smtplib"))
         specs.append((i, "from email.message import EmailMessage"))
-    for pattern, line in ((r"\bre\.", "import re"), (r"\bast\.", "import ast")):
+    for pattern, line in (
+        (r"\bre\.", "import re"),
+        (r"\bast\.", "import ast"),
+        (r"\blgb\.", "import lightgbm as lgb"),
+    ):
         i = first_ref(pattern)
         if i is not None:
             specs.append((i, line))
@@ -361,11 +367,25 @@ def _import_specs(
         specs.append((i, "import math"))
         specs.append((i, "import lightgbm as lgb"))
         specs.append((i, "from lightgbm import LGBMClassifier, LGBMRegressor"))
+    else:
+        # A train step that writes its estimator out names the class it
+        # constructs, so scan for that rather than for the entry point. `lgb`
+        # itself is covered by the \blgb\. scan below, which the version
+        # string and the early-stopping callback trip.
+        estimators = [
+            name for name in ("LGBMClassifier", "LGBMRegressor")
+            if first_ref(rf"\b{name}\b") is not None
+        ]
+        if estimators:
+            specs.append((
+                min(first_ref(rf"\b{name}\b") for name in estimators),
+                "from lightgbm import " + ", ".join(estimators),
+            ))
     i = first_ref(r"\brun_fit_preprocess\b")
     if i is not None:
-        # Keyed off the entry point: the preprocess block is all-or-nothing,
-        # and its sklearn surface is wide enough that per-name scanning would
-        # only obscure what it needs.
+        # Keyed off the entry point: that block is all-or-nothing, and its
+        # sklearn surface is wide enough that per-name scanning would only
+        # obscure what it needs.
         specs.append((i, "import math"))
         specs.append((i, "import re"))
         specs.append((i, "from collections import defaultdict"))
@@ -379,6 +399,48 @@ def _import_specs(
         specs.append((i, "from sklearn.pipeline import Pipeline"))
         specs.append((i, "from sklearn.preprocessing import LabelEncoder, MinMaxScaler, "
                         "OneHotEncoder, OrdinalEncoder, RobustScaler, StandardScaler"))
+    else:
+        # A preprocess step that writes its transformations out names exactly
+        # the estimators it constructs, so here per-name scanning is the
+        # precise answer rather than the obscuring one.
+        for pattern, line in (
+            (r"\bColumnTransformer\b", "from sklearn.compose import ColumnTransformer"),
+            (r"\bPipeline\b", "from sklearn.pipeline import Pipeline"),
+            (r"\bVarianceThreshold\b", "from sklearn.feature_selection import VarianceThreshold"),
+            (r"\b(BaseEstimator|TransformerMixin)\b",
+             "from sklearn.base import BaseEstimator, TransformerMixin"),
+        ):
+            j = first_ref(pattern)
+            if j is not None:
+                specs.append((j, line))
+        estimators = [
+            name for name in (
+                "LabelEncoder", "MinMaxScaler", "OneHotEncoder",
+                "OrdinalEncoder", "RobustScaler", "StandardScaler",
+            )
+            if first_ref(rf"\b{name}\b") is not None
+        ]
+        if estimators:
+            specs.append((
+                min(first_ref(rf"\b{name}\b") for name in estimators),
+                "from sklearn.preprocessing import " + ", ".join(estimators),
+            ))
+    if first_ref(r"\brun_clustering\b") is None:
+        # A clustering step that writes its estimator out names exactly what it
+        # constructs; the block below keeps its own all-or-nothing import.
+        estimators = [
+            name for name in ("AgglomerativeClustering", "Birch", "DBSCAN", "KMeans")
+            if first_ref(rf"\b{name}\b") is not None
+        ]
+        if estimators:
+            specs.append((
+                min(first_ref(rf"\b{name}\b") for name in estimators),
+                "from sklearn.cluster import " + ", ".join(estimators),
+            ))
+        j = first_ref(r"\b(silhouette_score|davies_bouldin_score|calinski_harabasz_score)\b")
+        if j is not None:
+            specs.append((j, "from sklearn.metrics import calinski_harabasz_score, "
+                             "davies_bouldin_score, silhouette_score"))
     i = first_ref(r"\brun_clustering\b")
     if i is not None:
         # The clustering block is all-or-nothing, so it's keyed off its entry

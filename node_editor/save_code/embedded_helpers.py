@@ -31,10 +31,12 @@ from typing import Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 # below they can never be renamed away, because the call sites live in
 # emitters.py's f-strings, not in any block we rewrite here.
 _ENTRY_POINTS = frozenset({
-    "apply_filter_pipeline", "parse_filter_conditions", "run_aggregation",
+    "apply_filter_pipeline", "_compare_values_for_equals", "_mask_numeric_compare",
+    "run_aggregation", "_run_pivot", "_validate_time_bucket_column",
     "merge_pair", "run_fuzzy_join", "evaluate_condition", "resolve_column_value",
     "run_split_data", "_run_pipeline", "execute_schema_editor",
-    "resolve_compiled_ops", "run_clustering", "run_feature_schema",
+    "_apply_cast", "_apply_calculate",
+    "run_clustering", "run_feature_schema",
     "run_fit_preprocess", "run_train", "run_feature_rank", "run_evaluation",
     "run_predict", "run_rest_api", "load_text_document", "apply_text_cleaner",
     "apply_tokenizer", "apply_text_embedding", "apply_text_classification",
@@ -44,39 +46,6 @@ _ENTRY_POINTS = frozenset({
 
 # node type -> ordered (module_path, name) pairs to embed, in dependency order.
 _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
-    "filter": [
-        ("node_editor.utils.data.filter", "_OPERATOR_ALIASES"),
-        ("node_editor.utils.data.filter", "_SUPPORTED_OPS"),
-        ("node_editor.utils.data.filter", "_COMPARISON_OPS_REQUIRING_VALUE"),
-        ("node_editor.utils.data.filter", "normalize_filter_operator"),
-        ("node_editor.utils.data.filter", "_series_as_string"),
-        ("node_editor.utils.data.filter", "_try_parse_number"),
-        ("node_editor.utils.data.filter", "_try_parse_datetime"),
-        ("node_editor.utils.data.filter", "_numeric_equals_mask"),
-        ("node_editor.utils.data.filter", "_compare_values_for_equals"),
-        ("node_editor.utils.data.filter", "_apply_ordered_compare"),
-        ("node_editor.utils.data.filter", "_mask_numeric_compare"),
-        ("node_editor.utils.data.filter", "build_filter_mask"),
-        ("node_editor.utils.data.filter", "parse_filter_conditions"),
-        ("node_editor.utils.data.filter", "apply_filter_pipeline"),
-    ],
-    "aggregation": [
-        ("node_editor.utils.data.aggregation", "_TIME_FREQ"),
-        ("node_editor.utils.data.aggregation", "_OP_CANON"),
-        ("node_editor.utils.data.aggregation", "_pick"),
-        ("node_editor.utils.data.aggregation", "_truthy"),
-        ("node_editor.utils.data.aggregation", "_is_pivot_mode"),
-        ("node_editor.utils.data.aggregation", "_normalize_op"),
-        ("node_editor.utils.data.aggregation", "_eval_custom_expression"),
-        ("node_editor.utils.data.aggregation", "_apply_custom_expressions"),
-        ("node_editor.utils.data.aggregation", "_flatten_columns"),
-        ("node_editor.utils.data.aggregation", "_run_pivot"),
-        ("node_editor.utils.data.aggregation", "_dtype_label"),
-        ("node_editor.utils.data.aggregation", "_validate_time_bucket_column"),
-        ("node_editor.utils.data.aggregation", "_build_named_aggs"),
-        ("node_editor.utils.data.aggregation", "_run_groupby_agg"),
-        ("node_editor.utils.data.aggregation", "_post_process"),
-    ],
     "merge": [
         ("node_editor.utils.data.merge", "_JOIN_TYPES"),
         ("node_editor.utils.data.merge", "_CONFLICT_MODES"),
@@ -220,60 +189,6 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.machine_learning.feature_select", "_normalize_target_series"),
         ("node_editor.utils.machine_learning.feature_select", "_validate_schema_columns"),
     ],
-    # preprocess.py's fit path — the sklearn ColumnTransformer/Pipeline, the
-    # per-column encoder map, VarianceThreshold, optional univariate selection,
-    # target encoding, and the column mapping. Only two of its compute-path
-    # functions touch Django: _find_upstream_ml_config (a NodeItem walk) and
-    # execute_fit_preprocess itself, both re-expressed in _EXTRA_SOURCE against
-    # a plain ml_config dict. The fitted artifact stays a script variable
-    # instead of a joblib Document.
-    "preprocess": [
-        ("node_editor.utils.machine_learning.preprocess", "_TASK_TYPES"),
-        ("node_editor.utils.machine_learning.preprocess", "_NUMERIC_SCALERS"),
-        ("node_editor.utils.machine_learning.preprocess", "_CATEGORICAL_ENCODERS"),
-        ("node_editor.utils.machine_learning.preprocess", "_SCALER_CLASSES"),
-        ("node_editor.utils.machine_learning.preprocess", "_SCORE_FUNCS"),
-        ("node_editor.utils.machine_learning.preprocess", "_CLASSIFICATION_SCORES"),
-        ("node_editor.utils.machine_learning.preprocess", "_REGRESSION_SCORES"),
-        ("node_editor.utils.machine_learning.preprocess", "_MUTUAL_INFO_SCORES"),
-        ("node_editor.utils.machine_learning.preprocess", "_DEFAULT_RANDOM_STATE"),
-        ("node_editor.utils.machine_learning.preprocess", "_SELECTION_METHODS"),
-        ("node_editor.utils.machine_learning.preprocess", "_SELECTION_SCOPE"),
-        ("node_editor.utils.machine_learning.preprocess", "_SELECTION_LIMITATION"),
-        ("node_editor.utils.machine_learning.preprocess", "_CategoricalLabelEncoder"),
-        ("node_editor.utils.machine_learning.preprocess", "_pick"),
-        ("node_editor.utils.machine_learning.preprocess", "_truthy"),
-        ("node_editor.utils.machine_learning.preprocess", "_json_safe"),
-        ("node_editor.utils.machine_learning.preprocess", "_normalize_selection_method"),
-        ("node_editor.utils.machine_learning.preprocess", "_normalize_random_state"),
-        ("node_editor.utils.machine_learning.preprocess", "_target_for_scoring"),
-        ("node_editor.utils.machine_learning.preprocess", "_resolve_score_func"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_feature_selector"),
-        ("node_editor.utils.machine_learning.preprocess", "_feature_scores"),
-        ("node_editor.utils.machine_learning.preprocess", "_apply_feature_selection"),
-        ("node_editor.utils.machine_learning.preprocess", "_normalize_task_type"),
-        ("node_editor.utils.machine_learning.preprocess", "_resolve_task_type"),
-        ("node_editor.utils.machine_learning.preprocess", "_passthrough_columns"),
-        ("node_editor.utils.machine_learning.preprocess", "_resolve_target_column"),
-        ("node_editor.utils.machine_learning.preprocess", "_resolve_feature_columns"),
-        ("node_editor.utils.machine_learning.preprocess", "_split_column_types"),
-        ("node_editor.utils.machine_learning.preprocess", "_numeric_scaler"),
-        ("node_editor.utils.machine_learning.preprocess", "_normalize_encoder_name"),
-        ("node_editor.utils.machine_learning.preprocess", "_categorical_encoder"),
-        ("node_editor.utils.machine_learning.preprocess", "_categorical_encoders_map"),
-        ("node_editor.utils.machine_learning.preprocess", "_cat_transformer_name"),
-        ("node_editor.utils.machine_learning.preprocess", "_match_categorical_source_column"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_encoder_step"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_categorical_pipeline_for_encoder"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_numeric_pipeline"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_fitting_pipeline"),
-        ("node_editor.utils.machine_learning.preprocess", "_output_feature_names"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_column_mapping"),
-        ("node_editor.utils.machine_learning.preprocess", "_encode_target"),
-        ("node_editor.utils.machine_learning.preprocess", "_assemble_output_frame"),
-        ("node_editor.utils.machine_learning.preprocess", "_build_ml_config"),
-        ("node_editor.utils.machine_learning.preprocess", "_preprocess_config_from_form"),
-    ],
     # train.py's fit path. Only _find_upstream_ml_config, _resolve_target_column,
     # _resolve_feature_columns and execute_train touch a NodeItem; they're
     # re-expressed in _EXTRA_SOURCE against a plain ml_config dict. The fitted
@@ -313,78 +228,6 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
         ("node_editor.utils.machine_learning.feature_rank", "_resolve_ignore_zero"),
         ("node_editor.utils.machine_learning.feature_rank", "_resolve_feature_names"),
         ("node_editor.utils.machine_learning.feature_rank", "_ranked_importance"),
-    ],
-    # evaluation.py's holdout-scoring path, plus the shared LightGBM inference
-    # helpers it delegates prediction-shape handling to (lgb_inference is
-    # entirely pure — no Django at all).
-    #
-    # Everything Django-shaped in evaluation.py is about LOCATING three things:
-    # the model (_load_booster), the fitted preprocessor
-    # (_resolve_preprocessor_file_id + _load_preprocessor_artifact) and the raw
-    # holdout rows (_split_test_parquet_from_ancestors). In an export all three
-    # are already variables, so that layer drops out and only the transform +
-    # metric logic is embedded. The Plotly figures are left out for the same
-    # reason clustering's PCA scatter is; note the confusion MATRIX itself
-    # lives in metrics, so it survives — only the chart of it doesn't.
-    "evaluation": [
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "softmax"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "booster_num_classes"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "normalize_raw_scores"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "binary_class_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_binary_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_multiclass_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "normalize_classification_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "binary_positive_scores"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "multiclass_class_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "classification_predict"),
-        ("node_editor.utils.machine_learning.evaluation", "_TASK_TYPES"),
-        ("node_editor.utils.machine_learning.evaluation", "_AVERAGES"),
-        ("node_editor.utils.machine_learning.evaluation", "_pick"),
-        ("node_editor.utils.machine_learning.evaluation", "_json_safe"),
-        ("node_editor.utils.machine_learning.evaluation", "_normalize_average"),
-        ("node_editor.utils.machine_learning.evaluation", "_assert_artifact_leak_safe"),
-        ("node_editor.utils.machine_learning.evaluation", "_task_type_from_train_config"),
-        ("node_editor.utils.machine_learning.evaluation", "_target_from_train_config"),
-        ("node_editor.utils.machine_learning.evaluation", "_encode_target_from_artifact"),
-        ("node_editor.utils.machine_learning.evaluation", "_assemble_preprocessed_frame"),
-        ("node_editor.utils.machine_learning.evaluation", "_transform_test_with_preprocessor"),
-        ("node_editor.utils.machine_learning.evaluation", "_feature_names_from_train_config"),
-        ("node_editor.utils.machine_learning.evaluation", "_prepare_xy"),
-        ("node_editor.utils.machine_learning.evaluation", "_label_classes_from_artifact"),
-        ("node_editor.utils.machine_learning.evaluation", "_resolve_evaluation_class_labels"),
-        ("node_editor.utils.machine_learning.evaluation", "_classification_curve_metadata"),
-        ("node_editor.utils.machine_learning.evaluation", "_classification_metrics"),
-        ("node_editor.utils.machine_learning.evaluation", "_regression_metrics"),
-    ],
-    # predict.py's scoring path. Almost all of its Django surface —
-    # _resolve_upstream_node_ids, _resolve_model_context, _find_train_context,
-    # _resolve_preprocessor_file_id, _load_raw_inference_dataframe — exists to
-    # work out WHICH node holds the model, the inference rows and the fitted
-    # preprocessor. In an export the graph is already resolved, so those become
-    # variables and only the scoring, label-decoding and output assembly is
-    # embedded. lgb_inference is shared with the evaluation block.
-    "predict": [
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "softmax"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "booster_num_classes"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "normalize_raw_scores"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "binary_class_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_binary_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "validate_multiclass_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "multiclass_class_proba"),
-        ("node_editor.utils.machine_learning.utils.lgb_inference", "classification_predict"),
-        ("node_editor.utils.machine_learning.predict", "_TASK_TYPES"),
-        ("node_editor.utils.machine_learning.predict", "_PROBABILITY_DECIMAL_PLACES"),
-        ("node_editor.utils.machine_learning.predict", "_round_probabilities"),
-        ("node_editor.utils.machine_learning.predict", "_pick"),
-        ("node_editor.utils.machine_learning.predict", "_json_safe"),
-        ("node_editor.utils.machine_learning.predict", "_normalize_task_type"),
-        ("node_editor.utils.machine_learning.predict", "_transform_inference_with_preprocessor"),
-        ("node_editor.utils.machine_learning.predict", "_predict_inference"),
-        ("node_editor.utils.machine_learning.predict", "_label_classes_from_artifact"),
-        ("node_editor.utils.machine_learning.predict", "_decode_class_predictions"),
-        ("node_editor.utils.machine_learning.predict", "_prediction_output_column"),
-        ("node_editor.utils.machine_learning.predict", "_append_prediction_columns"),
-        ("node_editor.utils.machine_learning.predict", "_prediction_stats"),
     ],
     "split_data": [
         ("node_editor.utils.machine_learning.split_data", "_pick"),
@@ -768,14 +611,211 @@ _SOURCE_ITEMS: Dict[str, List[Tuple[str, str]]] = {
     ],
 }
 
-# node type -> modular spec, for dispatcher-style nodes (cleaning/schema_editor)
-# whose real implementation is a fixed entry point plus a handful of
-# independent per-step handlers. A single cleaning node using only
-# "duplicates" has no business dragging in the text-clean/outlier/
-# value-mapping/validation machinery it never calls — "core" is always
-# embedded, "steps" are embedded only for the step names actually active on
-# this plan's node(s) (see emitters.py's _step_helper_key/_step_helper_selector).
+# node type -> modular spec, for nodes whose real implementation is a fixed
+# entry point (or a short menu of them) plus a handful of independent
+# per-step handlers. A single cleaning node using only "duplicates" has no
+# business dragging in the text-clean/outlier/value-mapping/validation
+# machinery it never calls, and a filter comparing text has no business
+# dragging in the numeric one — "core" is always embedded, "steps" are
+# embedded only for the names actually active on this plan's node(s) (see
+# emitters.py's _step_helper_key/_step_helper_selector).
 _MODULAR_SPECS: Dict[str, dict] = {
+    # predict.py's scoring path. Almost all of its Django surface —
+    # _resolve_upstream_node_ids, _resolve_model_context, _find_train_context,
+    # _resolve_preprocessor_file_id, _load_raw_inference_dataframe — exists to
+    # work out WHICH node holds the model, the inference rows and the fitted
+    # preprocessor. In an export the graph is already resolved, so those become
+    # variables and only the scoring, label-decoding and output assembly is
+    # embedded. lgb_inference is shared with the evaluation block.
+    #
+    # _predict_inference sends a regression model straight to booster.predict,
+    # so the whole probability-shape layer belongs to classification — as does
+    # the probability rounding, which _append_prediction_columns skips when
+    # there is no proba matrix to round.
+    "predict": {
+        # What survives of predict.py once the scoring is written out: the
+        # LightGBM probability-shape layer, shared with evaluation. Turning a
+        # booster's raw output into labels and per-class probabilities is an
+        # algorithm, not a setting; a regression model never reaches it.
+        "module": "node_editor.utils.machine_learning.predict",
+        "extra_modules": {
+            'node_editor.utils.machine_learning.utils.lgb_inference': [
+                "softmax", "booster_num_classes", "normalize_raw_scores",
+                "binary_class_proba", "validate_binary_proba", "validate_multiclass_proba",
+                "multiclass_class_proba", "classification_predict",
+            ],
+        },
+        "core": [],
+        "steps": {
+            "scoring": [
+                "softmax", "booster_num_classes", "normalize_raw_scores",
+                "binary_class_proba", "validate_binary_proba", "validate_multiclass_proba",
+                "multiclass_class_proba", "classification_predict",
+            ],
+            # Only for a node whose task type this export can't settle, where
+            # run_predict has to decide at runtime.
+            "runtime": [
+                "_TASK_TYPES", "_PROBABILITY_DECIMAL_PLACES", "_round_probabilities",
+                "_pick", "_json_safe", "_normalize_task_type",
+                "_transform_inference_with_preprocessor", "_predict_inference",
+                "_label_classes_from_artifact", "_decode_class_predictions",
+                "_prediction_output_column", "_append_prediction_columns",
+                "_prediction_stats",
+            ],
+        },
+    },
+    # evaluation.py's holdout-scoring path, plus the shared LightGBM inference
+    # helpers it delegates prediction-shape handling to (lgb_inference is
+    # entirely pure — no Django at all).
+    #
+    # Everything Django-shaped in evaluation.py is about LOCATING three things:
+    # the model (_load_booster), the fitted preprocessor
+    # (_resolve_preprocessor_file_id + _load_preprocessor_artifact) and the raw
+    # holdout rows (_split_test_parquet_from_ancestors). In an export all three
+    # are already variables, so that layer drops out and only the transform +
+    # metric logic is embedded. The Plotly figures are left out for the same
+    # reason clustering's PCA scatter is; note the confusion MATRIX itself
+    # lives in metrics, so it survives — only the chart of it doesn't.
+    #
+    # run_evaluation then splits on task_type, and which side of that branch
+    # runs is fixed by the Train node's own form (see emitters.py's
+    # _train_task_type), so only one of the two travels: scoring a regression
+    # model has no use for the whole probability-shape layer.
+    "evaluation": {
+        # What survives of evaluation.py once the scoring is written out: the
+        # LightGBM probability-shape layer (lgb_inference is entirely pure — no
+        # Django at all). Turning a booster's raw output into labels and
+        # per-class probabilities is an algorithm, not a setting, so it stays a
+        # named call; a regression model never reaches it.
+        "module": "node_editor.utils.machine_learning.evaluation",
+        "extra_modules": {
+            'node_editor.utils.machine_learning.utils.lgb_inference': [
+                "softmax", "booster_num_classes", "normalize_raw_scores",
+                "binary_class_proba", "validate_binary_proba", "validate_multiclass_proba",
+                "normalize_classification_proba", "binary_positive_scores",
+                "multiclass_class_proba", "classification_predict",
+            ],
+        },
+        "core": [],
+        "steps": {
+            "scoring": [
+                "softmax", "booster_num_classes", "normalize_raw_scores",
+                "binary_class_proba", "validate_binary_proba", "validate_multiclass_proba",
+                "normalize_classification_proba", "binary_positive_scores",
+                "multiclass_class_proba", "classification_predict",
+            ],
+            # Only for a node whose task type this export can't settle, where
+            # run_evaluation has to decide at runtime.
+            "runtime": [
+                "_TASK_TYPES", "_AVERAGES", "_pick", "_json_safe", "_normalize_average",
+                "_assert_artifact_leak_safe", "_task_type_from_train_config",
+                "_target_from_train_config", "_encode_target_from_artifact",
+                "_assemble_preprocessed_frame", "_transform_test_with_preprocessor",
+                "_feature_names_from_train_config", "_prepare_xy",
+                "_label_classes_from_artifact", "_resolve_evaluation_class_labels",
+                "_classification_curve_metadata", "_classification_metrics",
+                "_regression_metrics",
+            ],
+        },
+    },
+    # preprocess.py's fit path — the sklearn ColumnTransformer/Pipeline, the
+    # per-column encoder map, VarianceThreshold, optional univariate
+    # selection, target encoding, and the column mapping. Only two of its
+    # compute-path functions touch Django: _find_upstream_ml_config (a
+    # NodeItem walk) and execute_fit_preprocess itself, both re-expressed in
+    # _EXTRA_SOURCE against a plain ml_config dict. The fitted artifact stays
+    # a script variable instead of a joblib Document.
+    #
+    # Unlike the other modular types this one has no reducible form: what the
+    # pipeline builds depends on which columns turn out to be numeric or
+    # categorical, so the fit path is "core" and always travels. What the
+    # form does decide is which of the two optional halves it can reach.
+    "preprocess": {
+        "module": "node_editor.utils.machine_learning.preprocess",
+        # Nothing is unconditional. A node that writes its transformations out
+        # needs at most the one estimator sklearn doesn't ship; only a
+        # configuration this emitter can't reduce — univariate selection —
+        # takes the whole fit path, and then it takes all of it.
+        "core": [],
+        "steps": {
+            # The written-out path's only dependency: _build_encoder_step's
+            # "label" branch is a transformer of preprocess.py's own.
+            "label_encoder": ["_CategoricalLabelEncoder"],
+            "runtime": [
+                "_TASK_TYPES", "_NUMERIC_SCALERS", "_CATEGORICAL_ENCODERS", "_SCALER_CLASSES",
+                "_SCORE_FUNCS", "_CLASSIFICATION_SCORES", "_REGRESSION_SCORES",
+                "_MUTUAL_INFO_SCORES", "_DEFAULT_RANDOM_STATE", "_SELECTION_METHODS",
+                "_SELECTION_SCOPE", "_SELECTION_LIMITATION",
+                "_pick", "_truthy", "_json_safe",
+                "_normalize_selection_method", "_normalize_random_state",
+                "_target_for_scoring", "_resolve_score_func", "_build_feature_selector",
+                "_feature_scores", "_apply_feature_selection",
+                "_normalize_task_type", "_resolve_task_type", "_passthrough_columns",
+                "_resolve_target_column", "_resolve_feature_columns", "_split_column_types",
+                "_numeric_scaler", "_normalize_encoder_name", "_categorical_encoder",
+                "_categorical_encoders_map", "_cat_transformer_name",
+                "_match_categorical_source_column", "_build_encoder_step",
+                "_build_categorical_pipeline_for_encoder", "_build_numeric_pipeline",
+                "_build_fitting_pipeline", "_output_feature_names", "_build_column_mapping",
+                "_encode_target", "_assemble_output_frame", "_build_ml_config",
+                "_preprocess_config_from_form",
+            ],
+        },
+    },
+    "aggregation": {
+        "module": "node_editor.utils.data.aggregation",
+        # Nothing is unconditional: a grouped aggregation, however it is
+        # configured, is written out as plain pandas. Only the two pieces
+        # whose behaviour comes from the data rather than the form are kept.
+        "core": [],
+        "steps": {
+            # pd.pivot_table's column layout depends on the values present,
+            # and _flatten_columns names and de-duplicates whatever came out.
+            "pivot": ["_OP_CANON", "_pick", "_normalize_op", "_flatten_columns", "_run_pivot"],
+            # Whether a column can carry date buckets is a dtype question.
+            "time_bucket": ["_dtype_label", "_validate_time_bucket_column"],
+        },
+        # Embedded only for a selector of None — a config the node rejects
+        # (an unsupported operation, no rules, no group_by), where the raw
+        # params go to the real run_aggregation so it raises the node's own
+        # error. run_aggregation itself is the hand-written glue in
+        # _EXTRA_SOURCE and travels with these.
+        "fallback_only": [
+            "_TIME_FREQ", "_OP_CANON", "_pick", "_truthy", "_is_pivot_mode",
+            "_normalize_op", "_eval_custom_expression", "_apply_custom_expressions",
+            "_flatten_columns", "_run_pivot", "_dtype_label",
+            "_validate_time_bucket_column", "_build_named_aggs",
+            "_run_groupby_agg", "_post_process",
+        ],
+    },
+    "filter": {
+        "module": "node_editor.utils.data.filter",
+        # Nothing here is unconditional. A node whose conditions all reduced
+        # to plain pandas gets no block at all (its emitter returns an empty
+        # selector); one that compares against a value keeps only the
+        # dtype-aware comparison that comparison needs.
+        "core": [],
+        "steps": {
+            "equals": [
+                "_series_as_string", "_try_parse_number", "_try_parse_datetime",
+                "_numeric_equals_mask", "_compare_values_for_equals",
+            ],
+            "ordered": [
+                "_series_as_string", "_try_parse_number", "_try_parse_datetime",
+                "_apply_ordered_compare", "_mask_numeric_compare",
+            ],
+        },
+        # Embedded only for a selector of None — a condition the emitter
+        # declined to reduce, where the raw config goes to the real
+        # apply_filter_pipeline so it raises the node's own error. Note
+        # parse_filter_conditions is absent even here: the emitter runs the
+        # real one at export time and bakes its result in, so no exported
+        # script has ever called it.
+        "fallback_only": [
+            "_OPERATOR_ALIASES", "_SUPPORTED_OPS", "_COMPARISON_OPS_REQUIRING_VALUE",
+            "normalize_filter_operator", "build_filter_mask", "apply_filter_pipeline",
+        ],
+    },
     "cleaning": {
         "module": "node_editor.utils.data.cleaning",
         "core": ["_coerce_bool", "_step_is_enabled", "_run_pipeline"],
@@ -800,47 +840,52 @@ _MODULAR_SPECS: Dict[str, dict] = {
     },
     "schema_editor": {
         "module": "node_editor.utils.data.schema_editor",
-        "core": [
-            # compile_schema_pipeline / _compile_ui_step (the UI-shaped
-            # schema_pipeline -> compiled-op compiler) are not here: whenever
-            # the emitter can resolve ops at export time it bakes the result
-            # into "compiled", and resolve_compiled_ops returns on that
-            # branch without ever reaching the compiler. See "fallback_only"
-            # for the case where it can't.
-            "SCHEMA_VERSION", "UnsupportedSchemaVersion", "SchemaOpError",
-            "_coerce_bool", "_strict", "_normalize_op",
-            "resolve_compiled_ops", "_require_columns", "apply_schema_op",
-            "EXECUTION_ORDER", "_order_ops", "execute_schema_editor",
-        ],
-        # Keys double as both the step map and the real _OP_HANDLERS keys —
+        # Nothing is unconditional. execute_schema_editor's whole job —
+        # version check, resolve, order, normalize, dispatch — is done at
+        # export time, and six of the eight ops are then written out as plain
+        # pandas, so a node that only renames and sorts carries no source at
+        # all. Only cast and calculate keep a handler, because what they do
+        # depends on the data rather than the config.
+        "core": [],
+        # Keys double as both the op map and the real _OP_HANDLERS keys —
         # order here is EXECUTION_ORDER's, purely for readable, stable output.
-        # _normalize_op's own "cast" branch (always embedded, in core) calls
-        # _map_ui_dtype too, but only when handed an op with op["op"]=="cast"
-        # — which only happens when "cast" is actually among this node's
-        # resolved ops — so it's a "cast"-step dependency, not core, despite
-        # being reachable from a core function.
+        # Every list repeats the small shared pieces (_coerce_bool/_strict/
+        # _require_columns/SchemaOpError) its handler needs; _modular_helper_parts
+        # de-duplicates them, so a narrow selector still gets exactly what it
+        # calls and the full block gets one copy of each.
         "steps": {
-            "rename": ["_apply_rename"],
-            "drop": ["_apply_drop"],
-            "duplicate": ["_apply_duplicate"],
-            "cast": ["UI_DTYPE_ALIASES", "_map_ui_dtype", "_parse_bool_series", "_cast_series", "_apply_cast"],
-            "reorder": ["_apply_reorder"],
-            "sort": ["_apply_sort"],
-            "rank": ["_apply_rank"],
+            "rename": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_rename"],
+            "drop": ["SchemaOpError", "_coerce_bool", "_strict", "_apply_drop"],
+            "duplicate": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_duplicate"],
+            "cast": [
+                "SchemaOpError", "_coerce_bool", "_strict", "_require_columns",
+                "UI_DTYPE_ALIASES", "_map_ui_dtype", "_parse_bool_series",
+                "_cast_series", "_apply_cast",
+            ],
+            "reorder": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_reorder"],
+            "sort": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_sort"],
+            "rank": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_rank"],
             "calculate": [
+                "SchemaOpError",
                 "_UNSAFE_CALCULATE_EXPR", "_ALLOWED_CALCULATE_BINOPS", "_ALLOWED_CALCULATE_UNARYOPS",
                 "_validate_calculate_ast", "_parse_calculate_expression", "_expression_has_string_literal",
                 "_series_for_concat", "_numeric_operand", "_apply_numeric_binop",
                 "_eval_calculate_ast", "_eval_calculate_expression", "_apply_calculate",
             ],
         },
-        # Embedded only for a selector of None — the emitter couldn't resolve
-        # this node's ops at export time (unparseable, or an empty pipeline),
-        # so it passes the raw config through and resolve_compiled_ops has to
-        # run the real UI-step compiler at runtime to fail, or succeed,
-        # exactly the way the live node does.
-        "fallback_only": ["UI_STEP_TO_OP", "UI_DTYPE_ALIASES", "_map_ui_dtype",
-                          "_step_is_enabled", "_compile_ui_step", "compile_schema_pipeline"],
+        # Embedded only for a selector of None — the emitter couldn't reduce
+        # this node (a schema_version the node rejects, an unparseable
+        # pipeline, an op it doesn't know), so the raw config goes to the real
+        # execute_schema_editor and it raises, or succeeds, exactly as the
+        # live node does. _OP_HANDLERS travels with these, since
+        # apply_schema_op is its only reader.
+        "fallback_only": [
+            "SCHEMA_VERSION", "UnsupportedSchemaVersion", "_step_is_enabled",
+            "UI_STEP_TO_OP", "UI_DTYPE_ALIASES", "_map_ui_dtype",
+            "_compile_ui_step", "compile_schema_pipeline", "resolve_compiled_ops",
+            "_normalize_op", "apply_schema_op", "EXECUTION_ORDER", "_order_ops",
+            "execute_schema_editor",
+        ],
         "handler_dict_name": "_OP_HANDLERS",
         "handler_fn_prefix": "_apply_",
     },
@@ -1828,6 +1873,14 @@ def _modular_helper_parts(
 ) -> List[Tuple[str, str]]:
     spec = _MODULAR_SPECS[ntype]
     mod = importlib.import_module(spec["module"])
+    # A name may live in a module other than the spec's own — evaluation's
+    # prediction-shape helpers are lgb_inference's, shared with predict.
+    # Keyed by name because within one block a name is unique either way.
+    other_modules = {
+        name: importlib.import_module(path)
+        for path, names in (spec.get("extra_modules") or {}).items()
+        for name in names
+    }
     all_steps: List[str] = list(spec["steps"].keys())
     active_steps = all_steps if selector is None else [s for s in all_steps if s in selector]
 
@@ -1841,10 +1894,18 @@ def _modular_helper_parts(
             if n not in names:
                 names.append(n)
 
-    parts = [(n, _get_toplevel_source(mod, n)) for n in names]
+    parts = [(n, _get_toplevel_source(other_modules.get(n, mod), n)) for n in names]
+
+    # The hand-written entry point in _EXTRA_SOURCE. "core" means every
+    # narrowing needs it (preprocess always calls run_fit_preprocess);
+    # otherwise only a selector of None does — aggregation writes its groupby
+    # out and reaches run_aggregation solely for a config the node rejects.
+    extra = _EXTRA_SOURCE.get(ntype)
+    if extra and (selector is None or spec.get("extra_source") == "core"):
+        parts.append((_toplevel_name(extra), extra))
 
     handler_dict_name = spec.get("handler_dict_name")
-    if handler_dict_name and active_steps:
+    if handler_dict_name and active_steps and selector is None:
         prefix = spec["handler_fn_prefix"]
         entries = ", ".join(f'"{s}": {prefix}{s}' for s in active_steps)
         parts.append((handler_dict_name, f"{handler_dict_name} = {{{entries}}}"))
@@ -1967,8 +2028,9 @@ def _resolve_collisions(
 def helper_block(ntype: str, selector: Optional[FrozenSet[str]] = None) -> str:
     """
     Render the embedded source block for one node type (empty if none
-    registered). For a modular type (cleaning, schema_editor), ``selector``
-    restricts embedding to that set of step/op names — None means "every
+    registered). For a modular type (aggregation, filter, cleaning,
+    schema_editor),
+    ``selector`` restricts embedding to that set of step/op names — None means "every
     step this type supports" (used when a node's config couldn't be safely
     narrowed, e.g. an unparseable pipeline — fall back to the full block).
 

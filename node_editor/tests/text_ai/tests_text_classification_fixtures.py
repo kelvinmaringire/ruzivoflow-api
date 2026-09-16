@@ -1,7 +1,7 @@
 """
 The Text Classification test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds support_messages.json and a set of
+ruzivoflow-web/src/test-data/text-ai/text_classification holds support_messages.json and a set of
 .form.json files. Because every row carries the label it should get, these
 fixtures publish something stronger than output samples: an accuracy. "Keywords
 scores 13 of 14, examples scores 12, and they fail on different rows" is the
@@ -31,7 +31,10 @@ from node_editor.utils.text_ai.text_classification import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "text_classification"
+)
 
 SOURCE_FILE = "support_messages.json"
 

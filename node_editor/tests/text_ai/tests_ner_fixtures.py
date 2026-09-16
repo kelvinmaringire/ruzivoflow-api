@@ -1,7 +1,7 @@
 """
 The Entity Recognition test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds news_snippets.json and a set of
+ruzivoflow-web/src/test-data/text-ai/ner holds news_snippets.json and a set of
 .form.json files, and those files publish numbers: 24 of 33 entities on the
 defaults, 28 with five custom phrases, 6 once a Text Cleaner has lowercased the
 corpus. They also publish, by name, every one of the nine misses.
@@ -39,7 +39,10 @@ from node_editor.utils.text_ai.ner import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "ner"
+)
 
 SOURCE_FILE = "news_snippets.json"
 PIPELINE_FILE = "ner_test_00_full_pipeline.json"

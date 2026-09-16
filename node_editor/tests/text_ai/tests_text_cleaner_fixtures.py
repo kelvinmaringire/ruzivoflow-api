@@ -1,7 +1,7 @@
 """
 The Text Cleaner test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds messy_reviews.json and a set of
+ruzivoflow-web/src/test-data/text-ai/text_cleaner holds messy_reviews.json and a set of
 .form.json files publishing exact character counts and cleaned row values for
 each preset. Those are what somebody checks their screen against while testing
 the node or taking documentation screenshots, so a change to any operation that
@@ -25,7 +25,10 @@ from node_editor.utils.text_ai.text_cleaner import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "text_cleaner"
+)
 
 SOURCE_FILE = "messy_reviews.json"
 

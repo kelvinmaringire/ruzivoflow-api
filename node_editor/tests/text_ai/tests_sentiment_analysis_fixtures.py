@@ -1,7 +1,7 @@
 """
 The Sentiment Analysis test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds product_reviews.json and a set of
+ruzivoflow-web/src/test-data/text-ai/sentiment_analysis holds product_reviews.json and a set of
 .form.json files. Every row carries the sentiment a person would give it, so
 these fixtures publish accuracies, and the accuracies are what the node's
 calibration is justified by: 15 of 16 on the defaults, 16 with one domain word,
@@ -34,7 +34,10 @@ from node_editor.utils.text_ai.sentiment_analysis import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "sentiment_analysis"
+)
 
 SOURCE_FILE = "product_reviews.json"
 

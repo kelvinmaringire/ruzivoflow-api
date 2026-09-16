@@ -1,7 +1,7 @@
 """
 The Tokenizer test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds tokenizer_samples.json and a set of
+ruzivoflow-web/src/test-data/text-ai/tokenizer holds tokenizer_samples.json and a set of
 .form.json files publishing exact token counts and quoted token lists for each
 mode. Those numbers are what someone checks their screen against, and this
 node's output is long enough that nobody re-reads it once it looks plausible —
@@ -28,7 +28,10 @@ from node_editor.utils.text_ai.tokenizer import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "tokenizer"
+)
 
 SOURCE_FILE = "tokenizer_samples.json"
 

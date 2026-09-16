@@ -514,6 +514,14 @@ class WorkflowAssistant(APIView):
             many=True,
             context=ctx,
         ).data
+        # Nodes the assistant reconfigured in place rather than created. They go
+        # back as full serialized items so the canvas can swap its copy without
+        # a refetch, the same way it does for new ones.
+        updated_node_items = NodeItemSerializer(
+            result.pop("updated_node_items", []),
+            many=True,
+            context=ctx,
+        ).data
         connections = ConnectionSerializer(
             result.pop("connections"),
             many=True,
@@ -525,6 +533,7 @@ class WorkflowAssistant(APIView):
             "workflow_id": workflow.id,
             "node_item_id": ai_node_item_id,
             "node_items": node_items,
+            "updated_node_items": updated_node_items,
             "connections": connections,
         }
         http_status = (

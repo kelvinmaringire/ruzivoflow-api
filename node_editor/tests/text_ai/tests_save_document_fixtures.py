@@ -1,7 +1,7 @@
 """
 The Save Document test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds policy_sections.json and a set of
+ruzivoflow-web/src/test-data/text-ai/save_document holds policy_sections.json and a set of
 .form.json files, and those files publish numbers: 10 of 12 rows written, 12
 paragraphs, 1518 bytes of plain text, four sections that become two once the
 table is sorted, 13 segments when the result is loaded back.
@@ -45,7 +45,10 @@ from node_editor.utils.text_ai.text_loader import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "save_document"
+)
 
 SOURCE_FILE = "policy_sections.json"
 PIPELINE_FILE = "save_document_test_00_full_pipeline.json"

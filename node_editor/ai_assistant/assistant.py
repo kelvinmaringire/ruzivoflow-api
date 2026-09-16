@@ -10,7 +10,7 @@ import logging
 import os
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import pandas as pd
 from django.db import transaction
@@ -21,7 +21,7 @@ from node_editor.utils.node_schemas import default_form_data
 from node_editor.utils.node_schemas import field_schema as node_field_shape
 from node_editor.utils.node_templates import resolve_node_template
 
-from .connection_rules import evaluate_connection
+from .connection_rules import evaluate_connection, free_input_slots, input_port_count
 from .node_field_schema import NODE_FIELD_SCHEMA, missing_required_fields
 
 logger = logging.getLogger(__name__)
@@ -252,15 +252,78 @@ def build_node_catalog(user=None) -> List[Dict[str, Any]]:
     return catalog
 
 
+def _summarize_value(value: Any, *, depth: int = 0) -> Any:
+    """Shrink one form_data value to something safe to put in the prompt.
+
+    The Planner has to be able to tell a configured node from an unconfigured
+    one — a schema_pipeline whose every step is "enabled": false looks exactly
+    like a configured one if all you report is the key name. But pasting whole
+    pipelines back verbatim would blow up the prompt on a large workflow, so
+    long collections are reported by shape and a sample rather than in full.
+    """
+    if isinstance(value, dict):
+        if depth >= _SUMMARY_MAX_DEPTH:
+            return f"<{len(value)} keys>"
+        return {k: _summarize_value(v, depth=depth + 1) for k, v in list(value.items())[:_SUMMARY_MAX_ITEMS]}
+    if isinstance(value, list):
+        if depth >= _SUMMARY_MAX_DEPTH:
+            return f"<{len(value)} items>"
+        head = [_summarize_value(v, depth=depth + 1) for v in value[:_SUMMARY_MAX_ITEMS]]
+        if len(value) > _SUMMARY_MAX_ITEMS:
+            head.append(f"<+{len(value) - _SUMMARY_MAX_ITEMS} more>")
+        return head
+    if isinstance(value, str) and len(value) > _SUMMARY_MAX_STRING:
+        return value[:_SUMMARY_MAX_STRING] + "…"
+    return value
+
+
+_SUMMARY_MAX_ITEMS = 8
+_SUMMARY_MAX_DEPTH = 3
+_SUMMARY_MAX_STRING = 200
+# Infrastructure nodes that live on the canvas but are not part of the data
+# graph. The Planner must never rewire or delete these.
+PROTECTED_ORIGINAL_IDS = frozenset({"ai_assistant", "save_code", "scheduler"})
+
+
+def _summarize_form_data(form_data: Any) -> Dict[str, Any]:
+    if not isinstance(form_data, dict):
+        return {}
+    return {
+        k: _summarize_value(v)
+        for k, v in form_data.items()
+        if k != "node_item_id"
+    }
+
+
 def build_workflow_snapshot(workflow: Workflow) -> Dict[str, Any]:
+    """What the Planner sees of the canvas as it actually is right now.
+
+    This is the input to the reconciliation pass (prompt.txt "Working on an
+    existing canvas"): for each node it reports not just that the node exists
+    but whether it is configured, what feeds it, what it feeds, and how much
+    room is left on its input ports. A plan can only choose between reusing,
+    reconfiguring, rewiring and creating if it can see those four things.
+    """
     nodes = list(NodeItem.objects.filter(workflow=workflow).select_related("node"))
     edges = list(Connection.objects.filter(workflow=workflow))
+
+    incoming: Dict[str, List[str]] = {}
+    outgoing: Dict[str, List[str]] = {}
+    for e in edges:
+        incoming.setdefault(e.targetId, []).append(e.sourceId)
+        outgoing.setdefault(e.sourceId, []).append(e.targetId)
+
+    type_by_html_id = {n.html_id: n.original_id for n in nodes}
+
     snapshot_nodes: List[Dict[str, Any]] = []
     for n in nodes:
         style = n.style_object if isinstance(n.style_object, dict) else {}
         stats = {}
         if isinstance(n.response_data, dict):
             stats = n.response_data.get("stats") or {}
+        form_data = n.formData if isinstance(n.formData, dict) else {}
+        inputs = incoming.get(n.html_id, [])
+        missing = missing_required_fields(n.original_id, form_data)
         snapshot_nodes.append({
             "html_id": n.html_id,
             "name": n.name,
@@ -270,7 +333,20 @@ def build_workflow_snapshot(workflow: Workflow) -> Dict[str, Any]:
                 "left": _pick(style, "left", "x", default="0px"),
                 "top": _pick(style, "top", "y", default="0px"),
             },
-            "formData_keys": list((n.formData or {}).keys()),
+            "form_data": _summarize_form_data(form_data),
+            # Explicit rather than inferable from form_data: a pipeline field can
+            # be present and still be a no-op, and "needs configuration" is the
+            # single most useful signal for deciding reuse vs. replace.
+            "configured": not missing,
+            "missing_fields": missing,
+            "inputs": inputs,
+            "outputs": outgoing.get(n.html_id, []),
+            "max_inputs": input_port_count(n.original_id),
+            "free_input_slots": free_input_slots(
+                n.original_id,
+                (type_by_html_id.get(s) for s in inputs),
+            ),
+            "protected": n.original_id in PROTECTED_ORIGINAL_IDS,
             "stats": stats,
         })
     return {
@@ -531,6 +607,115 @@ def _validate_edges(
     return accepted, rejected
 
 
+def _plan_step_refs(spec: Dict[str, Any]) -> set[str]:
+    """Refs of the nodes this plan creates — valid rewire sources."""
+    return {
+        str(n.get("ref")).strip()
+        for n in (spec.get("nodes") or [])
+        if isinstance(n, dict) and str(n.get("ref") or "").strip()
+    }
+
+
+def _classify_rewires(
+    spec: Dict[str, Any], existing_node_ids: Iterable[str]
+) -> Tuple[set[str], set[str], List[Dict[str, str]]]:
+    """Split the plan's rewires into the ones that can actually be carried out
+    and the ones that cannot.
+
+    A rewire naming only sources that will not exist — a node this same plan
+    deletes, or an id that was never on the canvas — is refused outright rather
+    than half-applied. Clearing the target's inputs and then failing to attach
+    the replacement would leave it with no input at all: strictly worse than
+    the wiring it had, and achieved by destroying it.
+
+    Returns (effective, resupplied, refused):
+      effective  — targets whose incoming wires should be cleared and redrawn.
+      resupplied — targets the plan has accounted for, so deleting their current
+                   source is safe. Effective rewires, plus deliberate detaches
+                   ("from": [], which asks for no input on purpose).
+      refused    — rewires that cannot be carried out, with a reason.
+    """
+    known = set(existing_node_ids) | _plan_step_refs(spec)
+    doomed = {str(h).strip() for h in (spec.get("delete") or []) if str(h).strip()}
+
+    effective: set[str] = set()
+    resupplied: set[str] = set()
+    refused: List[Dict[str, str]] = []
+
+    for update in spec.get("updates") or []:
+        if not isinstance(update, dict) or "rewire" not in update:
+            continue
+        html_id = str(update.get("html_id") or "").strip()
+        if not html_id:
+            continue
+        sources = update["rewire"]
+        if not sources:
+            # An explicit detach: nothing to attach, nothing to refuse.
+            effective.add(html_id)
+            resupplied.add(html_id)
+            continue
+        usable = [s for s in sources if s in known and s not in doomed]
+        if usable:
+            effective.add(html_id)
+            resupplied.add(html_id)
+        else:
+            refused.append({
+                "html_id": html_id,
+                "reason": (
+                    f"Cannot rewire from {', '.join(sources)} — "
+                    "no such node will exist once this plan is applied; "
+                    "its current input was left alone."
+                ),
+            })
+
+    return effective, resupplied, refused
+
+
+def _rewired_targets(spec: Dict[str, Any], existing_node_ids: Iterable[str] = ()) -> set[str]:
+    """html_ids whose incoming wiring an update actually replaces."""
+    effective, _, _ = _classify_rewires(spec, existing_node_ids)
+    return effective
+
+
+def _surviving_incoming(
+    spec_snapshot: Dict[str, Any], spec: Dict[str, Any]
+) -> Dict[str, List[str]]:
+    """Incoming edges that will still exist once the plan's removals are applied.
+
+    Cardinality has to be judged against the graph as it will be, not as it is.
+    Seeding it from the untouched snapshot is what made a legitimate rewire look
+    illegal: the plan disconnects a single-input node's old source and feeds it a
+    new one, but the validator still saw the old wire, called the port full, and
+    rejected the new edge — then burned both correction attempts failing to fix a
+    plan that was correct to begin with.
+    """
+    deleted = {str(h).strip() for h in (spec.get("delete") or []) if str(h).strip()}
+    rewired = _rewired_targets(
+        spec,
+        [n.get("html_id") for n in (spec_snapshot.get("nodes") or []) if n.get("html_id")],
+    )
+    dropped = {
+        (str(d.get("from") or "").strip(), str(d.get("to") or "").strip())
+        for d in (spec.get("disconnect") or [])
+        if isinstance(d, dict)
+    }
+
+    incoming: Dict[str, List[str]] = {}
+    for e in spec_snapshot.get("edges") or []:
+        source = str(e.get("sourceId") or "").strip()
+        target = str(e.get("targetId") or "").strip()
+        if not source or not target:
+            continue
+        if source in deleted or target in deleted:
+            continue
+        if target in rewired:
+            continue
+        if (source, target) in dropped:
+            continue
+        incoming.setdefault(target, []).append(source)
+    return incoming
+
+
 def find_invalid_edges(spec: Dict[str, Any], snapshot: Dict[str, Any]) -> List[Dict[str, str]]:
     """Pure pre-flight check: same rules as materialize_graph's edge gate, run
     against Gemini's raw proposed spec with no DB writes. Used by run_assistant
@@ -562,6 +747,12 @@ def find_invalid_edges(spec: Dict[str, Any], snapshot: Dict[str, Any]) -> List[D
         if html_id and original_id:
             existing_types[html_id] = original_id
 
+    # A node the plan deletes is gone by the time edges are created, so it must
+    # not resolve as an endpoint here either.
+    deleted = {str(h).strip() for h in (spec.get("delete") or []) if str(h).strip()}
+    for html_id in deleted:
+        existing_types.pop(html_id, None)
+
     def _resolve_ref(ref: str) -> Optional[str]:
         ref = str(ref).strip()
         if ref in ref_to_type or ref in existing_types:
@@ -571,11 +762,7 @@ def find_invalid_edges(spec: Dict[str, Any], snapshot: Dict[str, Any]) -> List[D
     def _resolve_type(node_id: str) -> Optional[str]:
         return ref_to_type.get(node_id) or existing_types.get(node_id)
 
-    target_incoming: Dict[str, List[str]] = {}
-    for e in snapshot.get("edges") or []:
-        target = e.get("targetId")
-        if target:
-            target_incoming.setdefault(target, []).append(e.get("sourceId"))
+    target_incoming = _surviving_incoming(snapshot, spec)
 
     _, rejected = _validate_edges(
         raw_edges,
@@ -602,6 +789,11 @@ def _build_correction_prompt(
         "target's inputs respect the rules (e.g. chain single-input nodes sequentially "
         "instead of fanning multiple sources into one). Keep every other node and edge "
         "from your previous response unchanged unless it also needs to shift to fix this.\n\n"
+        "If the reason above is that the target's inputs are already full, you almost "
+        "certainly meant to REPLACE that node's input rather than add a second one. Do "
+        'that with an "updates" entry — {"html_id": "<the existing node>", "from": '
+        '["<the new source>"]} — which drops its current incoming wires and rewires it '
+        "in one step. Do NOT duplicate the existing node to work around a full port.\n\n"
         "Your previous response:\n"
         f"{json.dumps(prior_spec, indent=2)}"
     )
@@ -628,6 +820,89 @@ def _default_step_positions(count: int) -> List[Dict[str, int]]:
     ]
 
 
+_REWIRE_SENTINEL = "__rewire__"
+
+
+def _normalize_edit_ops(
+    plan: Dict[str, Any],
+) -> Tuple[List[Dict[str, Any]], List[str], List[Dict[str, str]], List[Dict[str, str]]]:
+    """Pull the three edit operations out of a Plan and normalize their shapes.
+
+    A Plan may carry, alongside "steps" (which only ever create new nodes):
+
+      "updates":    [{"html_id", "name"?, "form_data"?, "from"?}]
+      "delete":     ["html_id", ...]
+      "disconnect": [{"from", "to"}]
+
+    An update's "from" is a REPLACEMENT of that node's incoming wiring, not an
+    addition — that distinction is the whole point of the operation. It is
+    expressed here as ordinary edges plus a rewire marker; materialize_graph
+    turns the marker into "drop every existing incoming edge of this node that
+    the plan did not re-state" once it can see the real connection rows.
+
+    Returns (updates, deletes, disconnects, rewire_edges).
+    """
+    updates: List[Dict[str, Any]] = []
+    rewire_edges: List[Dict[str, str]] = []
+
+    raw_updates = plan.get("updates")
+    if isinstance(raw_updates, list):
+        for raw in raw_updates:
+            if not isinstance(raw, dict):
+                continue
+            html_id = str(_pick(raw, "html_id", "id", "target", default="")).strip()
+            if not html_id:
+                continue
+            entry: Dict[str, Any] = {"html_id": html_id}
+
+            name = str(_pick(raw, "name", default="")).strip()
+            if name:
+                entry["name"] = name[:15]
+
+            form_data = raw.get("form_data")
+            if not isinstance(form_data, dict):
+                form_data = raw.get("formData")
+            if isinstance(form_data, dict) and form_data:
+                entry["form_data"] = dict(form_data)
+
+            sources = raw.get("from")
+            if sources is not None:
+                if not isinstance(sources, list):
+                    sources = [sources]
+                cleaned = [str(s).strip() for s in sources if str(s).strip()]
+                # An explicit empty "from" is meaningful: detach this node.
+                entry["rewire"] = cleaned
+                for source_ref in cleaned:
+                    rewire_edges.append(
+                        {"from": source_ref, "to": html_id, "kind": _REWIRE_SENTINEL}
+                    )
+
+            updates.append(entry)
+
+    deletes: List[str] = []
+    raw_deletes = _pick(plan, "delete", "remove", "delete_nodes", default=None)
+    if isinstance(raw_deletes, list):
+        for raw in raw_deletes:
+            if isinstance(raw, dict):
+                raw = _pick(raw, "html_id", "id", default="")
+            html_id = str(raw).strip()
+            if html_id and html_id not in deletes:
+                deletes.append(html_id)
+
+    disconnects: List[Dict[str, str]] = []
+    raw_disconnects = _pick(plan, "disconnect", "remove_edges", default=None)
+    if isinstance(raw_disconnects, list):
+        for raw in raw_disconnects:
+            if not isinstance(raw, dict):
+                continue
+            source = str(_pick(raw, "from", "source", "sourceId", default="")).strip()
+            target = str(_pick(raw, "to", "target", "targetId", default="")).strip()
+            if source and target:
+                disconnects.append({"from": source, "to": target})
+
+    return updates, deletes, disconnects, rewire_edges
+
+
 def plan_to_spec(plan: Dict[str, Any]) -> Dict[str, Any]:
     """
     Builder: turn the Planner's Workflow Plan (an ordered list of steps —
@@ -649,8 +924,10 @@ def plan_to_spec(plan: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(raw_steps, list):
         raw_steps = []
 
+    updates, deletes, disconnects, rewire_edges = _normalize_edit_ops(plan)
+
     nodes: List[Dict[str, Any]] = []
-    edges: List[Dict[str, str]] = []
+    edges: List[Dict[str, str]] = list(rewire_edges)
     positions = _default_step_positions(len(raw_steps))
 
     for i, step in enumerate(raw_steps):
@@ -683,7 +960,169 @@ def plan_to_spec(plan: Dict[str, Any]) -> Dict[str, Any]:
             if source_ref:
                 edges.append({"from": source_ref, "to": ref})
 
-    return {"nodes": nodes, "edges": edges}
+    return {
+        "nodes": nodes,
+        "edges": edges,
+        "updates": updates,
+        "delete": deletes,
+        "disconnect": disconnects,
+    }
+
+
+def _apply_edit_ops(workflow: Workflow, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply the plan's delete/disconnect/update operations to an existing graph.
+
+    Runs inside materialize_graph's transaction, before any node is created.
+    Order within this pass matters too: deletes take their own wires with them,
+    then explicit disconnects, then rewires clear the inputs of the nodes whose
+    wiring is being replaced, and only then are form_data/name updates written.
+
+    A delete is refused — not silently skipped — when something downstream still
+    feeds off the node and the plan has not said what should feed that dependent
+    instead. Deleting anyway would leave a node dangling with no input, which is
+    a worse outcome than declining and saying so.
+
+    Returns a record of what actually happened, including refusals, so the user
+    is told rather than left to spot the difference on the canvas.
+    """
+    deletes = [str(h).strip() for h in (spec.get("delete") or []) if str(h).strip()]
+    disconnects = spec.get("disconnect") or []
+    updates = spec.get("updates") or []
+
+    items_by_html_id: Dict[str, NodeItem] = {
+        item.html_id: item
+        for item in NodeItem.objects.filter(workflow=workflow)
+    }
+    edges = list(Connection.objects.filter(workflow=workflow))
+    outgoing: Dict[str, List[str]] = {}
+    for e in edges:
+        outgoing.setdefault(e.sourceId, []).append(e.targetId)
+
+    requested_deletes = set(deletes)
+    # `resupplied` is what makes deleting a node's current source safe: the plan
+    # has said what should feed the dependent instead, and that instruction can
+    # actually be carried out. A rewire that cannot is refused here rather than
+    # silently leaving the dependent with nothing.
+    rewired, resupplied, refused = _classify_rewires(spec, items_by_html_id)
+
+    deleted_nodes: List[Dict[str, Any]] = []
+
+    for html_id in deletes:
+        item = items_by_html_id.get(html_id)
+        if item is None:
+            refused.append({"html_id": html_id, "reason": "No such node on the canvas."})
+            continue
+        if item.original_id in PROTECTED_ORIGINAL_IDS:
+            refused.append({
+                "html_id": html_id,
+                "reason": f"{item.name} is managed by the editor and cannot be deleted.",
+            })
+            continue
+        orphaned = [
+            target for target in outgoing.get(html_id, [])
+            if target not in requested_deletes and target not in resupplied
+        ]
+        if orphaned:
+            refused.append({
+                "html_id": html_id,
+                "reason": (
+                    f"{item.name} still feeds {', '.join(orphaned)}; "
+                    "rewire or delete those first."
+                ),
+            })
+            continue
+        deleted_nodes.append({
+            "id": item.id,
+            "html_id": html_id,
+            "name": item.name,
+        })
+
+    deleted_ids = {d["html_id"] for d in deleted_nodes}
+    removed_connections: List[Dict[str, Any]] = []
+    seen_conn_ids: set[int] = set()
+
+    def _drop(conn: Connection) -> None:
+        if conn.id in seen_conn_ids:
+            return
+        seen_conn_ids.add(conn.id)
+        removed_connections.append({
+            "id": conn.id,
+            "sourceId": conn.sourceId,
+            "targetId": conn.targetId,
+        })
+
+    for conn in edges:
+        if conn.sourceId in deleted_ids or conn.targetId in deleted_ids:
+            _drop(conn)
+            continue
+        for raw in disconnects:
+            if not isinstance(raw, dict):
+                continue
+            if conn.sourceId == str(raw.get("from") or "").strip() and \
+                    conn.targetId == str(raw.get("to") or "").strip():
+                _drop(conn)
+                break
+        else:
+            # A rewire replaces the target's inputs wholesale, so every current
+            # incoming wire goes — including one the plan re-states, which is
+            # then recreated by the edge pass and comes out identical.
+            if conn.targetId in rewired:
+                _drop(conn)
+
+    if removed_connections:
+        Connection.objects.filter(
+            workflow=workflow, id__in=[c["id"] for c in removed_connections]
+        ).delete()
+    if deleted_nodes:
+        NodeItem.objects.filter(
+            workflow=workflow, id__in=[d["id"] for d in deleted_nodes]
+        ).delete()
+
+    updated_items: List[NodeItem] = []
+    for raw in updates:
+        if not isinstance(raw, dict):
+            continue
+        html_id = str(raw.get("html_id") or "").strip()
+        item = items_by_html_id.get(html_id)
+        if item is None or html_id in deleted_ids:
+            continue
+        if item.original_id in PROTECTED_ORIGINAL_IDS:
+            refused.append({
+                "html_id": html_id,
+                "reason": f"{item.name} is managed by the editor and cannot be reconfigured.",
+            })
+            continue
+
+        changed_fields: List[str] = []
+
+        form_data = raw.get("form_data")
+        if isinstance(form_data, dict) and form_data:
+            # Layer over what is already stored rather than replacing it: an
+            # update names only the fields it means to change, exactly as a
+            # step's form_data names only the fields it is confident about.
+            merged = {**(item.formData or {}), **form_data}
+            merged["node_item_id"] = item.id
+            item.formData = merged
+            changed_fields.append("formData")
+
+        name = str(raw.get("name") or "").strip()
+        if name and name != item.name:
+            item.name = name[:15]
+            changed_fields.append("name")
+
+        if changed_fields:
+            item.save(update_fields=changed_fields)
+        # A refused rewire changed nothing, so it does not belong in the list of
+        # nodes the canvas is told to refresh.
+        if changed_fields or html_id in rewired:
+            updated_items.append(item)
+
+    return {
+        "deleted_nodes": deleted_nodes,
+        "removed_connections": removed_connections,
+        "updated_items": updated_items,
+        "refused": refused,
+    }
 
 
 def materialize_graph(
@@ -692,7 +1131,13 @@ def materialize_graph(
     *,
     primary_file_id: Optional[int] = None,
     default_reader: Optional[str] = None,
-) -> Tuple[List[NodeItem], List[Connection], List[Dict[str, str]], List[Dict[str, Any]]]:
+) -> Tuple[
+    List[NodeItem],
+    List[Connection],
+    List[Dict[str, str]],
+    List[Dict[str, Any]],
+    Dict[str, Any],
+]:
     raw_nodes = spec.get("nodes") or []
     raw_edges = spec.get("edges") or []
     if not isinstance(raw_nodes, list):
@@ -724,6 +1169,13 @@ def materialize_graph(
     )
 
     with transaction.atomic():
+        # Edits first, creation second. Deleting a node, dropping a wire and
+        # replacing a node's inputs all free capacity that the new edges below
+        # may need, and the edge gate reads the connection rows as they stand
+        # once this block has run — so ordering is what makes a rewire possible
+        # at all rather than a rejected duplicate input.
+        edits = _apply_edit_ops(workflow, spec)
+
         for idx, gnode in enumerate(pending_nodes):
             ref = str(_pick(gnode, "ref", "id", default=""))
             node_html_id = str(_pick(gnode, "node_html_id", "original_id", "type", default=""))
@@ -848,7 +1300,27 @@ def materialize_graph(
                 rejected["from"], rejected["to"], rejected["reason"],
             )
 
-    return created_items, created_connections, rejected_edges, incomplete_nodes
+        # An update can leave a node under-configured just as a fresh node can
+        # (say it swaps in a schema_pipeline whose steps are all disabled), so
+        # updated nodes go through the same required-field check.
+        for node_item in edits["updated_items"]:
+            missing = missing_required_fields(node_item.original_id, node_item.formData or {})
+            if missing:
+                incomplete_nodes.append({
+                    "html_id": node_item.html_id,
+                    "name": node_item.name,
+                    "missing": missing,
+                })
+
+    return created_items, created_connections, rejected_edges, incomplete_nodes, edits
+
+
+def _spec_has_work(spec: Dict[str, Any]) -> bool:
+    """Whether a spec asks for anything at all — creation or edit."""
+    return any(
+        isinstance(spec.get(key), list) and spec.get(key)
+        for key in ("nodes", "updates", "delete", "disconnect")
+    )
 
 
 def apply_result(
@@ -866,23 +1338,39 @@ def apply_result(
     connections: List[Connection] = []
     rejected_edges: List[Dict[str, str]] = []
     incomplete_nodes: List[Dict[str, Any]] = []
+    edits: Dict[str, Any] = {
+        "deleted_nodes": [],
+        "removed_connections": [],
+        "updated_items": [],
+        "refused": [],
+    }
     raw_nodes = spec.get("nodes") or []
-    if isinstance(raw_nodes, list) and raw_nodes:
-        node_items, connections, rejected_edges, incomplete_nodes = materialize_graph(
+    # A plan that only edits the existing canvas has no new nodes at all, so
+    # materialize_graph has to run whenever there is any work of any kind —
+    # gating on "nodes" alone silently dropped every delete/rewire/reconfigure.
+    if _spec_has_work(spec):
+        node_items, connections, rejected_edges, incomplete_nodes, edits = materialize_graph(
             workflow,
             spec,
             primary_file_id=context.get("primary_file_id"),
             default_reader=context.get("default_reader"),
         )
 
+    changes = []
+    if node_items:
+        changes.append(f"added {len(node_items)} node(s)")
+    if edits["updated_items"]:
+        changes.append(f"reconfigured {len(edits['updated_items'])} node(s)")
+    if edits["deleted_nodes"]:
+        changes.append(f"removed {len(edits['deleted_nodes'])} node(s)")
+    if edits["removed_connections"]:
+        changes.append(f"removed {len(edits['removed_connections'])} connection(s)")
+    fallback = f"Workflow updated — {', '.join(changes)}." if changes else "No suggestions."
+
     summary = str(spec.get("summary") or "")
-    message = str(
-        spec.get("message")
-        or summary
-        or (f"Created {len(node_items)} nodes for your workflow." if node_items else "No suggestions.")
-    )
-    if not summary and node_items:
-        summary = f"Created {len(node_items)} nodes for your workflow."
+    message = str(spec.get("message") or summary or fallback)
+    if not summary and changes:
+        summary = fallback
     # run_assistant already gave the Planner a chance to self-correct any connection-rule
     # violation before calling materialize_graph (see the correction loop there), so
     # by this point a rejection means the correction attempts didn't fully resolve it.
@@ -891,6 +1379,9 @@ def apply_result(
     if incomplete_nodes:
         details = "; ".join(f"{n['name']} (missing {', '.join(n['missing'])})" for n in incomplete_nodes)
         message += f"\n\n**Note:** {len(incomplete_nodes)} node(s) still need configuration before they'll run — {details}"
+    if edits["refused"]:
+        details = "; ".join(f"{r['html_id']}: {r['reason']}" for r in edits["refused"])
+        message += f"\n\n**Not applied:** {details}"
 
     return {
         "message": message,
@@ -904,12 +1395,19 @@ def apply_result(
             "edges_planned": len(spec.get("edges") or []),
             "nodes_added": len(node_items),
             "edges_added": len(connections),
+            "nodes_updated": len(edits["updated_items"]),
+            "nodes_deleted": len(edits["deleted_nodes"]),
+            "connections_removed": len(edits["removed_connections"]),
             "edges_rejected": rejected_edges,
             "nodes_incomplete": incomplete_nodes,
+            "edits_refused": edits["refused"],
             "correction_attempts": correction_attempts,
         },
         "node_items": node_items,
+        "updated_node_items": edits["updated_items"],
         "connections": connections,
+        "removed_node_ids": [d["id"] for d in edits["deleted_nodes"]],
+        "removed_connection_ids": [c["id"] for c in edits["removed_connections"]],
     }
 
 

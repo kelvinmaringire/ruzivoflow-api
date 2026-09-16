@@ -1,7 +1,7 @@
 """
 The Text Loader test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds three copies of one sample handbook
+ruzivoflow-web/src/test-data/text-ai/text_loader holds three copies of one sample handbook
 (.pdf, .docx, .txt) and a set of .form.json files that publish exact row,
 character and word counts for each split mode. Those numbers are what someone
 checks their screen against while testing the node or taking documentation
@@ -27,7 +27,10 @@ from node_editor.models import Node, NodeCategory, NodeItem, Workflow
 from node_editor.utils.text_ai.text_loader import text_loader
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "text_loader"
+)
 
 MEDIA_ROOT = tempfile.mkdtemp()
 

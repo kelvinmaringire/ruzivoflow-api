@@ -100,7 +100,7 @@ class MaterializeGraphConditionRouterTestCase(TestCase):
             ],
         }
         spec = plan_to_spec(plan)
-        created_items, connections, rejected_edges, _incomplete = materialize_graph(
+        created_items, connections, rejected_edges, _incomplete, _edits = materialize_graph(
             self.workflow, spec,
         )
 

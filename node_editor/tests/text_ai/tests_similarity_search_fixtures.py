@@ -1,7 +1,7 @@
 """
 The Similarity Search test-data fixtures shipped with the frontend.
 
-ruzivoflow-web/src/test-data/text-ai holds help_centre_articles.json and a set
+ruzivoflow-web/src/test-data/text-ai/similarity_search holds help_centre_articles.json and a set
 of .form.json files, and those files publish numbers: 0.831645 for the best
 match, a corpus mean of 0.3247 for the query that works and 0.5737 for the one
 that does not, a similarity floor of 0.533 between any two rows.
@@ -42,7 +42,10 @@ from node_editor.utils.text_ai.text_embedding import (
 )
 
 _API_ROOT = Path(node_editor.__file__).resolve().parent.parent
-FIXTURE_DIR = _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+FIXTURE_DIR = (
+    _API_ROOT.parent / "ruzivoflow-web" / "src" / "test-data" / "text-ai"
+    / "similarity_search"
+)
 
 SOURCE_FILE = "help_centre_articles.json"
 PIPELINE_FILE = "similarity_search_test_00_full_pipeline.json"
