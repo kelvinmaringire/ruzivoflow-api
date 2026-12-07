@@ -1,0 +1,1 @@
+import{Q as r}from"./QPageContainer.4570fb13.js";import{g as a,h as n,i as c,w as e,l as t,bC as s}from"./index.d7c6405d.js";import{_}from"./plugin-vue_export-helper.21dcd24c.js";const f={};function i(u,l){const o=a("router-view");return n(),c(s,{view:"hhh lpR fff"},{default:e(()=>[t(r,null,{default:e(()=>[t(o)]),_:1})]),_:1})}var d=_(f,[["render",i]]);export{d as default};
