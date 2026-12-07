@@ -77,9 +77,6 @@ class SocialMediaItemBlockField(Field):
         return data
 
 
-<<<<<<< Updated upstream
-   
-=======
 class SectionField(Field):
     """Serializes a landing-page section: its heading, artwork, and repeated items.
 
@@ -194,4 +191,3 @@ class ShowcaseField(Field):
             }
 
         return None
->>>>>>> Stashed changes

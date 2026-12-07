@@ -33,14 +33,10 @@ INSTALLED_APPS = [
     "accounts",
     "node_editor",
     "blog",
-<<<<<<< Updated upstream
-    
-=======
     "pricing",
     "services",
     "documentation",
 
->>>>>>> Stashed changes
     "wagtail.contrib.forms",
     "wagtail.contrib.redirects",
     "wagtail.embeds",

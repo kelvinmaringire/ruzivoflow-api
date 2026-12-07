@@ -33,20 +33,11 @@ urlpatterns = [
     path("documents/", include(wagtaildocs_urls)),
     
     # Other app routes
-<<<<<<< Updated upstream
-    path("search/", search_views.search, name="search"),
-    path('accounts/', include('accounts.urls')),
-    path('content_api/', include('content_api.urls')),
-    path('node_editor/', include('node_editor.urls')),
-    path('thedataeditor/', include('node_editor.urls')),  # Alias for frontend compatibility
-    path('blog/', include('blog.urls')),
-=======
     path('api/accounts/', include('accounts.urls')),
     path('api/content_api/', include('content_api.urls')),
     path('api/node_editor/', include('node_editor.urls')),
     path('api/blog/', include('blog.urls')),
     path('api/pricing/', include('pricing.urls')),
->>>>>>> Stashed changes
     
     # Serve static assets from www/assets at /assets/
     path('assets/<path:path>', serve, {
