@@ -58,5 +58,25 @@ class FooterView(APIView):
 
 @never_cache
 def serve_spa(request, path=''):
-    """Serve the Vue SPA build (www/index.html) under /app/."""
-    return FileResponse(open(os.path.join(WWW_ROOT, 'index.html'), 'rb'), content_type='text/html')
+    """
+    Serve the Vue SPA build under /app/. Real files in www/ (e.g. sitemap.xml)
+    are served as-is; anything else falls back to index.html for client-side
+    routing. Nothing served here is content-hashed, so it is never cached.
+
+    In local development www/ holds whatever build was last copied there, which
+    quietly shadows the live dev server (:9000), so the SPA root redirects to
+    the Wagtail admin instead. Deep links and real files are untouched.
+    """
+    if not path and is_local_dev(request):
+        # Temporary on purpose: a 301 would be cached by the browser.
+        return HttpResponseRedirect(reverse('wagtailadmin_home'))
+
+    if path:
+        candidate = os.path.realpath(os.path.join(WWW_ROOT, path))
+        if candidate.startswith(os.path.realpath(WWW_ROOT) + os.sep) and os.path.isfile(candidate):
+            return FileResponse(open(candidate, 'rb'))
+
+    index_path = os.path.join(WWW_ROOT, 'index.html')
+    if os.path.exists(index_path):
+        return FileResponse(open(index_path, 'rb'), content_type='text/html')
+    raise Http404("SPA index.html not found")
