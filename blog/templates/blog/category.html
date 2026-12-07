@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block title %}{{ category.name }} · Blog{% endblock %}
+{% block body_class %}template-blog{% endblock %}
+{% block extra_head %}
+<meta name="description" content="{% if category.description %}{{ category.description|truncatechars:160 }}{% else %}Browse posts in {{ category.name }}{% endif %}" />
+{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-[1200px] px-4 pt-[108px] pb-14 min-[900px]:px-[18px] min-[900px]:pt-[120px] min-[900px]:pb-16">
+    <nav aria-label="Breadcrumb" class="mb-4">
+        <a href="/blog" class="inline-flex items-center gap-1.5 px-1 py-1.5 text-[0.88rem] font-semibold text-white/60 transition-colors hover:text-[#ffb74d]">
+            <span class="material-icons" style="font-size:16px" aria-hidden="true">arrow_back</span>
+            All articles
+        </a>
+    </nav>
+
+    <section aria-labelledby="category-title" class="mb-9 rounded-[20px] border border-white/10 bg-white/3 px-5 pt-6 pb-7 backdrop-blur-md min-[900px]:mb-12">
+        <div class="text-xs font-medium uppercase tracking-[0.14em] text-white/55">Category</div>
+        <h1 id="category-title" class="mt-2 bg-linear-to-b from-[#ff9800] to-white/90 bg-clip-text pb-1 text-[clamp(1.8rem,4.5vw,2.8rem)] font-black leading-[1.05] text-transparent">{{ category.name }}</h1>
+        <p class="mt-3.5 max-w-[38em] border-t border-white/10 pt-3.5 text-[1.05rem] leading-[1.7] text-white/70">{{ category.description|default:"Posts in this category" }}</p>
+    </section>
+
+    {% if posts %}
+        {% include "blog/partials/post_grid.html" with heading="Articles" %}
+    {% else %}
+        {% include "blog/partials/empty.html" with message="No posts in this category" %}
+    {% endif %}
+
+    {% include "blog/partials/category_chips.html" with heading="Other categories" %}
+</div>
+{% endblock content %}

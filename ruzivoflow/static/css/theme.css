@@ -1,0 +1,42 @@
+/*
+ * Ruzivoflow brand tokens.
+ *
+ * Mirrors the Quasar frontend (ruzivoflow-web/src/css/quasar.variables.scss):
+ * same palette, always-dark surfaces, and the same Roboto typeface. The site
+ * has no light theme and no theme switcher; <html data-theme="dark"> in
+ * base.html selects daisyUI's dark scheme and these tokens override it.
+ *
+ * No selectors beyond :root, no component rules - those belong in ruzivoflow.css.
+ * This file is unlayered, so it wins over daisyUI's @layer base.
+ */
+
+:root {
+    /* Same stack as Quasar's body */
+    --default-font-family: "Roboto", "-apple-system", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    --font-sans: var(--default-font-family);
+    font-family: var(--default-font-family);
+
+    /* Quasar $primary / $secondary / $accent */
+    --color-primary: #FF9800;
+    --color-primary-content: #ffffff;
+    --color-secondary: #1976D2;
+    --color-secondary-content: #ffffff;
+    --color-accent: #26A69A;
+    --color-accent-content: #ffffff;
+
+    /* Quasar $dark-page (page) / $dark (cards, bars) */
+    --color-base-100: #121212;
+    --color-base-200: #1D1D1D;
+    --color-base-300: #2A2A2A;
+    --color-base-content: #ffffff;
+
+    /* Quasar $info / $positive / $warning / $negative */
+    --color-info: #31CCEC;
+    --color-info-content: #000000;
+    --color-success: #21BA45;
+    --color-success-content: #ffffff;
+    --color-warning: #F2C037;
+    --color-warning-content: #000000;
+    --color-error: #C10015;
+    --color-error-content: #ffffff;
+}

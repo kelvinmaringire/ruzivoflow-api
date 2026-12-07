@@ -1,0 +1,54 @@
+{% load static %}
+{# Fixed navbar: transparent over the hero, solid once scrolled. Drawer below the lg breakpoint. #}
+<header x-data="{ open: false, solid: false }"
+        x-init="solid = window.scrollY > 12"
+        @scroll.window.passive="solid = window.scrollY > 12"
+        @keydown.escape.window="open = false">
+
+    <div class="navbar fixed inset-x-0 top-0 z-30 gap-2 px-3 border-b border-transparent transition-colors duration-300"
+         :class="solid ? 'bg-[#0b0f17] shadow-[0_1px_0_rgba(0,0,0,0.35)]' : '{% if request.path != '/' %}bg-[#0b0f17]/25 backdrop-blur-[10px] !border-white/6{% endif %}'">
+        <div class="flex-1 min-w-0">
+            <a href="/" hx-boost="true" aria-label="Homepage" class="inline-flex max-w-full">
+                <img src="{% static 'assets/logo.png' %}" alt="Ruzivoflow" class="w-[300px] max-w-full h-auto" width="802" height="166" />
+            </a>
+        </div>
+
+        <nav class="flex-none hidden lg:block" aria-label="Main">
+            <ul class="menu menu-horizontal flex-nowrap items-center gap-1 p-0 font-semibold text-white/85
+                       [&_a]:rounded-full [&_a]:gap-1.5 [&_a]:px-3">
+                <li><a href="/" hx-boost="true" {% if request.path == '/' %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">home</span>Home</a></li>
+                <li><a href="/services" {% if request.path == '/services' or request.path == '/services/' %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">design_services</span>Services</a></li>
+                <li><a href="/pricing" {% if request.path == '/pricing' or request.path == '/pricing/' %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">payments</span>Pricing</a></li>
+                <li><a href="/documentation" {% if request.path|slice:":14" == "/documentation" %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">school</span>Documentation</a></li>
+                <li><a href="/blog" {% if request.path|slice:":5" == "/blog" %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">article</span>Blog</a></li>
+                <li x-show="!$store.auth.signedIn"><a href="/auth/login" class="bg-primary text-[#1b1b1b] hover:!bg-[#ffa726]"><span class="material-icons" aria-hidden="true">login</span>Login</a></li>
+                <li x-show="$store.auth.signedIn" x-cloak><a href="/dashboard" class="text-[#26a69a]"><span class="material-icons" aria-hidden="true">dashboard</span>Dashboard</a></li>
+            </ul>
+        </nav>
+
+        <button type="button" class="btn btn-ghost btn-circle flex-none lg:hidden" aria-label="Menu"
+                aria-controls="mobile-menu" :aria-expanded="open" @click="open = true">
+            <span class="material-icons" aria-hidden="true">menu</span>
+        </button>
+    </div>
+
+    {# Mobile drawer #}
+    <div x-show="open" x-cloak x-transition.opacity class="fixed inset-0 z-40 bg-black/50 lg:hidden" @click="open = false"></div>
+    <aside id="mobile-menu" x-show="open" x-cloak
+           x-transition:enter="transition duration-200" x-transition:enter-start="-translate-x-full"
+           x-transition:leave="transition duration-200" x-transition:leave-end="-translate-x-full"
+           class="fixed inset-y-0 left-0 z-50 w-[260px] overflow-y-auto border-r border-white/10 bg-[#0b0f17] lg:hidden">
+        <a href="/" hx-boost="true" aria-label="Homepage" class="block px-3 py-3">
+            <img src="{% static 'assets/logo.png' %}" alt="Ruzivoflow" class="w-[200px] h-auto" width="802" height="166" />
+        </a>
+        <ul class="menu w-full gap-1.5 px-2.5 text-base text-white/80 [&_a]:rounded-2xl [&_a]:gap-4 [&_a]:py-3" @click="open = false">
+            <li><a href="/" hx-boost="true" {% if request.path == '/' %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">home</span>Home</a></li>
+            <li><a href="/services" {% if request.path == '/services' or request.path == '/services/' %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">design_services</span>Services</a></li>
+            <li><a href="/pricing" {% if request.path == '/pricing' or request.path == '/pricing/' %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">payments</span>Pricing</a></li>
+            <li><a href="/documentation" {% if request.path|slice:":14" == "/documentation" %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">school</span>Documentation</a></li>
+            <li><a href="/blog" {% if request.path|slice:":5" == "/blog" %}class="!text-[#ffb74d] font-bold" aria-current="page"{% endif %}><span class="material-icons" aria-hidden="true">article</span>Blog</a></li>
+            <li x-show="!$store.auth.signedIn"><a href="/auth/login" class="border border-[#ff9800]/30 bg-[#ff9800]/15 text-[#ffb74d]"><span class="material-icons" aria-hidden="true">login</span>Login</a></li>
+            <li x-show="$store.auth.signedIn" x-cloak><a href="/dashboard" class="text-[#4db6ac]"><span class="material-icons" aria-hidden="true">dashboard</span>Dashboard</a></li>
+        </ul>
+    </aside>
+</header>

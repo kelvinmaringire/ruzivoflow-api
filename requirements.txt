@@ -22,6 +22,14 @@ filetype==1.2.0
 gunicorn==20.0.4
 idna==3.10
 laces==0.1.2
+<<<<<<< Updated upstream
+=======
+lightgbm==4.6.0
+lxml==6.1.1
+Markdown==3.7
+matplotlib==3.11.1
+numexpr==2.14.1
+>>>>>>> Stashed changes
 numpy==2.3.3
 openpyxl==3.1.5
 packaging==26.0

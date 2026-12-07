@@ -1,0 +1,13 @@
+{# Expects tags; max=3 collapses the rest into a "+N" pill (the +N count assumes max is 3). #}
+<div class="flex flex-wrap items-center gap-2">
+    {% for tag in tags %}
+        {% if not max or forloop.counter <= max %}
+        <a href="/blog/tag/{{ tag.slug }}" class="inline-flex items-center gap-[5px] rounded-full border border-white/14 bg-white/3 px-[11px] py-1 text-[0.78rem] font-semibold leading-relaxed text-white/65 transition-colors hover:border-white/30 hover:bg-white/7 hover:text-white/90">
+            <span class="material-icons" style="font-size:11px" aria-hidden="true">sell</span>{{ tag.name }}
+        </a>
+        {% endif %}
+    {% endfor %}
+    {% if max and tags|length > max %}
+    <span class="rounded-full border border-dashed border-white/14 px-[11px] py-1 text-[0.78rem] font-semibold text-white/50">+{{ tags|length|add:"-3" }}</span>
+    {% endif %}
+</div>

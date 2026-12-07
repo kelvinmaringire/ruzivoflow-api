@@ -1,0 +1,16 @@
+{% if prev_page or next_page %}
+<nav class="doc-pager" aria-label="Previous and next page">
+    {% if prev_page %}
+    <a class="doc-pager__link" href="{{ prev_page.url }}" rel="prev">
+        <span class="doc-pager__label">Previous</span>
+        <span class="doc-pager__title"><span class="material-icons" aria-hidden="true">arrow_back</span>{{ prev_page.title }}</span>
+    </a>
+    {% else %}<span></span>{% endif %}
+    {% if next_page %}
+    <a class="doc-pager__link doc-pager__link--next" href="{{ next_page.url }}" rel="next">
+        <span class="doc-pager__label">Next</span>
+        <span class="doc-pager__title">{{ next_page.title }}<span class="material-icons" aria-hidden="true">arrow_forward</span></span>
+    </a>
+    {% endif %}
+</nav>
+{% endif %}

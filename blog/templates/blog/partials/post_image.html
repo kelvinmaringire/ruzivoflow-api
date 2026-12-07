@@ -1,0 +1,10 @@
+{# Image scaled to fill the whole frame (small images are enlarged), cropping what overflows. Expects image, alt, ratio. #}
+<div class="relative w-full overflow-hidden bg-white/4 {{ ratio }}">
+    {% if image %}
+    <img src="{{ image.file.url }}" alt="{{ alt }}" loading="{% if eager %}eager{% else %}lazy{% endif %}" class="absolute inset-0 block size-full object-cover" />
+    {% else %}
+    <div class="absolute inset-0 flex items-center justify-center">
+        <span class="material-icons text-white/35" style="font-size:36px" aria-hidden="true">article</span>
+    </div>
+    {% endif %}
+</div>

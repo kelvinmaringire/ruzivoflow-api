@@ -77,4 +77,121 @@ class SocialMediaItemBlockField(Field):
         return data
 
 
+<<<<<<< Updated upstream
    
+=======
+class SectionField(Field):
+    """Serializes a landing-page section: its heading, artwork, and repeated items.
+
+    Subclasses list the item keys they carry; every section is capped at one
+    block, so the field represents the first one or None. `extra_keys` carries
+    the plain-text fields a single section adds on top of the shared heading.
+    """
+
+    item_keys = ()
+    extra_keys = ()
+
+    def to_representation(self, value):
+        request = self.context.get("request")
+
+        for item in value:
+            block = item.value
+            return {
+                "eyebrow": block.get("eyebrow") or "",
+                "title": block.get("title") or "",
+                "subtitle": block.get("subtitle") or "",
+                "image": image_payload(block.get("image"), request),
+                **{key: block.get(key) or "" for key in self.extra_keys},
+                "items": [
+                    {key: entry.get(key) for key in self.item_keys}
+                    for entry in (block.get("items") or [])
+                ],
+            }
+
+        return None
+
+
+class PainPointsField(SectionField):
+    item_keys = ("icon", "title", "description")
+    extra_keys = ("note",)
+
+
+class AudiencesField(SectionField):
+    item_keys = ("icon", "title", "description")
+
+
+class CapabilitiesField(SectionField):
+    item_keys = ("icon", "title", "description")
+
+
+class HowItWorksField(SectionField):
+    item_keys = ("icon", "title", "description")
+
+
+class PopularNodesField(SectionField):
+    item_keys = ("icon", "title", "category")
+
+
+class AiField(SectionField):
+    item_keys = ("icon", "title", "description", "linkLabel", "linkHref")
+
+
+class DownloadField(Field):
+    """Serializes the desktop-download section.
+
+    `downloadUrl` collapses the document and the fallback URL into the single
+    value the button needs, so the frontend never has to know which one an
+    editor used.
+    """
+
+    def to_representation(self, value):
+        request = self.context.get("request")
+
+        for item in value:
+            block = item.value
+            installer = document_payload(block.get("installer"), request)
+            released_on = block.get("releasedOn")
+
+            return {
+                "eyebrow": block.get("eyebrow") or "",
+                "title": block.get("title") or "",
+                "subtitle": block.get("subtitle") or "",
+                "image": image_payload(block.get("image"), request),
+                "installer": installer,
+                "downloadUrl": (installer or {}).get("url") or block.get("fallbackUrl") or "",
+                "version": block.get("version") or "",
+                "releasedOn": released_on.isoformat() if released_on else "",
+                "buttonLabel": block.get("buttonLabel") or "",
+                "buttonIcon": block.get("buttonIcon") or "",
+                "docsLabel": block.get("docsLabel") or "",
+                "docsHref": block.get("docsHref") or "",
+                "requirements": list(block.get("requirements") or []),
+                "note": block.get("note") or "",
+                "items": [
+                    {key: entry.get(key) for key in ("icon", "title", "description")}
+                    for entry in (block.get("items") or [])
+                ],
+            }
+
+        return None
+
+
+class ShowcaseField(Field):
+    def to_representation(self, value):
+        request = self.context.get("request")
+
+        for item in value:
+            block = item.value
+            return {
+                "eyebrow": block.get("eyebrow") or "",
+                "title": block.get("title"),
+                "description": block.get("description"),
+                "image": image_payload(block.get("image"), request),
+                "imageAlt": block.get("imageAlt") or "",
+                "bullets": list(block.get("bullets") or []),
+                "bulletIcon": block.get("bulletIcon") or "",
+                "badgeLabel": block.get("badgeLabel") or "",
+            }
+
+        return None
+>>>>>>> Stashed changes

@@ -1,0 +1,16 @@
+<div class="flex flex-col gap-2">
+    {% if post.category %}
+    <a href="/blog/category/{{ post.category.slug }}" class="inline-flex items-center gap-1.5 self-start rounded-full border border-[#26a69a]/45 bg-[#26a69a]/16 px-2.5 py-1 text-[0.76rem] font-bold text-[#b2ebe3] transition-colors hover:border-[#26a69a]/80 hover:bg-[#26a69a]/26">
+        <span class="material-icons" style="font-size:12px" aria-hidden="true">category</span>{{ post.category.name }}
+    </a>
+    {% endif %}
+    <div class="flex flex-wrap items-center gap-1.5 text-[0.82rem] text-white/60 [&>span]:inline-flex [&>span]:items-center [&>span]:gap-[5px] [&>span]:whitespace-nowrap">
+        <span><span class="material-icons" style="font-size:14px" aria-hidden="true">person</span>{{ post.author.get_full_name|default:post.author.username }}</span>
+        <span class="text-white/30" aria-hidden="true">·</span>
+        <span><span class="material-icons" style="font-size:14px" aria-hidden="true">event</span>{% firstof post.published_at|date:"F j, Y" post.created_at|date:"F j, Y" %}</span>
+        {% if show_views %}
+        <span class="text-white/30" aria-hidden="true">·</span>
+        <span class="text-white/45"><span class="material-icons" style="font-size:14px" aria-hidden="true">visibility</span>{{ post.views }} view{{ post.views|pluralize }}</span>
+        {% endif %}
+    </div>
+</div>

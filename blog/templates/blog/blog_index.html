@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}Blog{% endblock %}
+{% block body_class %}template-blog{% endblock %}
+{% block extra_head %}
+<meta name="description" content="Latest articles and insights from Ruzivoflow on data workflows, automation, and the node editor." />
+<meta name="keywords" content="Ruzivoflow blog, data workflow articles, node editor insights, data automation news" />
+{% endblock %}
+
+{# Django twin of ruzivoflow-web/src/pages/Blog/BlogPage.vue #}
+{% block content %}
+<div class="mx-auto max-w-[1200px] px-4 pt-[108px] pb-14 min-[900px]:px-[18px] min-[900px]:pt-[120px] min-[900px]:pb-16">
+    {% include "blog/partials/index_hero.html" %}
+
+    {% if posts %}
+        {% include "blog/partials/post_grid.html" with heading="Latest articles" %}
+    {% else %}
+        <div class="p-12 text-center">
+            <span class="material-icons text-white/40" style="font-size:64px" aria-hidden="true">article</span>
+            <div class="mt-4 text-xl font-medium text-white/60">No posts found</div>
+            <div class="mt-2 text-sm text-white/50">Check back later for new content</div>
+        </div>
+    {% endif %}
+
+    {% include "blog/partials/category_chips.html" with heading="Browse by category" %}
+</div>
+{% endblock content %}

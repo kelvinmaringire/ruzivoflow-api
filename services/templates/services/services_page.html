@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+
+{% block body_class %}template-servicespage{% endblock %}
+
+{# Django twin of ruzivoflow-web/src/pages/ServicesPage.vue. All copy comes from the Wagtail Services page. #}
+{% block content %}
+<div class="mx-auto max-w-[1200px] px-4 pt-[108px] pb-14">
+    {% if page %}
+        {% include "services/partials/hero_section.html" %}
+        {% include "services/partials/catalog_section.html" %}
+        {% include "services/partials/hosting_section.html" %}
+    {% else %}
+        <div class="flex flex-col items-center gap-3.5 pt-20 text-center">
+            <span class="material-icons text-[#ffa726]" style="font-size:40px" aria-hidden="true">cloud_off</span>
+            <p class="text-white/65">We couldn't load our services right now. Please try again in a moment.</p>
+        </div>
+    {% endif %}
+</div>
+{% endblock content %}

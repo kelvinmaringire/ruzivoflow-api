@@ -1,0 +1,23 @@
+<section aria-labelledby="services-title"
+         class="grid grid-cols-1 items-center gap-7 pt-9 pb-3 {% if page.heroImage %}min-[1000px]:grid-cols-[1.1fr_0.9fr] min-[1000px]:gap-10 min-[1000px]:pt-[52px] min-[1000px]:pb-5{% endif %}">
+    <div>
+        {% if page.heroEyebrow %}
+        <div class="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{{ page.heroEyebrow }}</div>
+        {% endif %}
+        <h1 id="services-title" class="mt-1.5 bg-linear-to-b from-white to-white/70 bg-clip-text pb-1 text-[clamp(2rem,5vw,3.1rem)] font-black leading-[1.1] text-transparent">{{ page.pageTitle }}</h1>
+        {% if page.pageTagline %}
+        <p class="mt-3.5 text-[clamp(1.05rem,2vw,1.3rem)] font-bold text-[#ffb74d]">{{ page.pageTagline }}</p>
+        {% endif %}
+        {% if page.pageSubtitle %}
+        <p class="mt-3 max-w-[60ch] text-[1.02rem] leading-[1.65] text-white/70">{{ page.pageSubtitle }}</p>
+        {% endif %}
+    </div>
+
+    {% if page.heroImage %}
+    <div>
+        <img src="{{ page.heroImage.file.url }}" alt="{{ page.heroImageAlt }}" {% if not page.heroImageAlt %}aria-hidden="true"{% endif %}
+             width="520" height="400"
+             class="mx-auto block h-auto w-[min(460px,84vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[1000px]:mx-0 min-[1000px]:w-full" />
+    </div>
+    {% endif %}
+</section>

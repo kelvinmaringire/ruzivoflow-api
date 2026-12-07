@@ -1,0 +1,32 @@
+{% with s=page.painPoints.0.value %}
+{% if s %}
+<section class="bg-[radial-gradient(680px_340px_at_85%_10%,rgba(255,152,0,0.07),transparent_60%)] px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]">
+    <div class="mx-auto max-w-[1200px]">
+        {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle %}
+
+        {# A checklist rather than a feature grid: visitors tick off their own week first. #}
+        <ul class="grid grid-cols-1 gap-3.5 min-[700px]:grid-cols-2 min-[1000px]:grid-cols-4">
+            {% for item in s.items %}
+            <li data-reveal="{% widthratio forloop.counter0 1 60 %}"
+                class="flex items-start gap-3.5 rounded-[14px] border border-white/8 bg-white/[0.035] p-[18px] transition duration-[220ms] hover:-translate-y-1 hover:border-[#ff9800]/30 hover:bg-white/[0.055] motion-reduce:hover:translate-y-0 min-[1000px]:flex-col min-[1000px]:gap-3">
+                <span class="inline-flex size-[42px] shrink-0 items-center justify-center rounded-xl border border-[#ff9800]/25 bg-[#ff9800]/12 text-[#ff9800]">
+                    <span class="material-icons" style="font-size:22px" aria-hidden="true">{{ item.icon }}</span>
+                </span>
+                <span class="flex flex-col gap-1">
+                    <strong class="text-base font-extrabold leading-snug text-white/95">{{ item.title }}</strong>
+                    {% if item.description %}<span class="text-[0.9rem] leading-[1.55] text-white/60">{{ item.description }}</span>{% endif %}
+                </span>
+            </li>
+            {% endfor %}
+        </ul>
+
+        {% if s.note %}
+        <p data-reveal class="mt-7 flex items-start gap-3 rounded-[14px] border border-[#ff9800]/30 bg-[radial-gradient(520px_260px_at_0%_0%,rgba(255,152,0,0.14),transparent_60%),rgba(255,255,255,0.04)] px-5 py-[18px] text-[1.02rem] leading-relaxed text-white/90">
+            <span class="material-icons mt-0.5 shrink-0 text-[#ff9800]" style="font-size:20px" aria-hidden="true">bolt</span>
+            <span>{{ s.note }}</span>
+        </p>
+        {% endif %}
+    </div>
+</section>
+{% endif %}
+{% endwith %}

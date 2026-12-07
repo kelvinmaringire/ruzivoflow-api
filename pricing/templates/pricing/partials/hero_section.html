@@ -1,0 +1,22 @@
+<section aria-labelledby="pricing-title"
+         class="mb-7 grid grid-cols-1 items-center gap-7 min-[900px]:mb-9 {% if page.heroImage %}min-[900px]:grid-cols-[1.1fr_0.9fr] min-[900px]:gap-9{% endif %}">
+    <div>
+        {% if page.heroEyebrow %}
+        <div class="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{{ page.heroEyebrow }}</div>
+        {% endif %}
+        <h1 id="pricing-title" class="mt-2 bg-linear-to-b from-[#ff9800] to-white/90 bg-clip-text pb-1 text-[clamp(2rem,5vw,3.2rem)] font-black leading-[1.05] text-transparent">{{ page.pageTitle }}</h1>
+        {% if page.pageTagline %}
+        <p class="mt-3.5 text-[clamp(1rem,2.1vw,1.3rem)] font-bold leading-[1.45] text-white/90">{{ page.pageTagline }}</p>
+        {% endif %}
+        {% if page.pageSubtitle %}
+        <p class="mt-3.5 max-w-[38em] border-t border-white/10 pt-3.5 text-[1.05rem] leading-[1.7] text-white/70">{{ page.pageSubtitle }}</p>
+        {% endif %}
+    </div>
+
+    {% if page.heroImage %}
+    <div class="flex items-center justify-center">
+        <img src="{{ page.heroImage.file.url }}" alt="{{ page.heroImageAlt }}" {% if not page.heroImageAlt %}aria-hidden="true"{% endif %}
+             width="520" height="400" class="hero-bounce h-auto w-[min(480px,92vw)]" />
+    </div>
+    {% endif %}
+</section>

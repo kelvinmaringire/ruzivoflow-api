@@ -1,0 +1,24 @@
+{% if page.bottomCtaTitle or page.bottomCtaText or page.bottomCtaButtons %}
+<section class="mt-12">
+    <div class="rounded-[18px] border border-white/8 bg-[radial-gradient(720px_360px_at_10%_0%,rgba(255,152,0,0.14),transparent_58%),radial-gradient(560px_320px_at_90%_10%,rgba(0,188,212,0.12),transparent_55%),rgba(255,255,255,0.04)] px-[22px] py-7 text-center">
+        {% if page.bottomCtaTitle %}
+        <h2 class="text-[1.45rem] font-extrabold text-white/95">{{ page.bottomCtaTitle }}</h2>
+        {% endif %}
+        {% if page.bottomCtaText %}
+        <p class="mx-auto mt-2.5 max-w-[36em] leading-relaxed text-white/65">{{ page.bottomCtaText }}</p>
+        {% endif %}
+        {% if page.bottomCtaButtons %}
+        <div class="mt-[18px] flex flex-col items-stretch gap-2.5 min-[900px]:flex-row min-[900px]:justify-center">
+            {% for item in page.bottomCtaButtons %}{% with button=item.value %}
+            <a href="{{ button.href }}"
+               {% if button.audience == "authenticated" %}x-show="$store.auth.signedIn" x-cloak{% elif button.audience == "anonymous" %}x-show="!$store.auth.signedIn"{% endif %}
+               class="btn rounded-full font-extrabold min-[900px]:min-w-[200px] {% if button.kind == 'outline' %}btn-outline border-white/40 text-white/80 hover:bg-white/10{% elif button.kind == 'accent' %}btn-accent{% else %}btn-primary{% endif %}">
+                {% if button.icon %}<span class="material-icons" aria-hidden="true">{{ button.icon }}</span>{% endif %}
+                {{ button.label }}
+            </a>
+            {% endwith %}{% endfor %}
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endif %}

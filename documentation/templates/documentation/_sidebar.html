@@ -1,0 +1,51 @@
+{# Docs sidebar: search, guide sections from _nav.yaml, then nodes grouped by category. #}
+<div class="doc-search" x-data="docSearch" @click.outside="open = false" @keydown.escape="open = false">
+    <label class="doc-search__box">
+        <span class="material-icons" aria-hidden="true">search</span>
+        <input type="search" placeholder="Search docs" aria-label="Search documentation" autocomplete="off"
+               x-model="query" @focus="load(); open = true" @input="open = true"
+               @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.enter.prevent="go()" />
+    </label>
+    <ul class="doc-search__results" x-show="open && query.trim()" x-cloak role="listbox">
+        <template x-for="(r, i) in results" :key="r.url">
+            <li :class="i === active && 'is-active'">
+                <a :href="r.url" @mouseenter="active = i">
+                    <span class="doc-search__title" x-text="r.title"></span>
+                    <span class="doc-search__meta" x-text="r.section"></span>
+                    <span class="doc-search__excerpt" x-text="r.excerpt"></span>
+                </a>
+            </li>
+        </template>
+        <li class="doc-search__empty" x-show="loaded && !results.length">No results</li>
+        <li class="doc-search__empty" x-show="!loaded">Loading…</li>
+    </ul>
+</div>
+
+{% for section in repo.sections %}
+<div class="doc-nav__group">
+    <p class="doc-nav__heading">{{ section.title }}</p>
+    <ul>
+        {% for p in section.pages %}
+        <li><a href="{{ p.url }}" {% if p.key == page.key %}class="is-active" aria-current="page"{% endif %}>{{ p.nav_title }}</a></li>
+        {% endfor %}
+    </ul>
+</div>
+{% endfor %}
+
+<div class="doc-nav__group">
+    <p class="doc-nav__heading">Nodes by category</p>
+    {% for group in repo.node_categories %}
+    <details class="doc-nav__details" {% if page.is_node and page.category == group.title %}open{% endif %}>
+        <summary>{{ group.title }} <span class="doc-nav__count">{{ group.pages|length }}</span></summary>
+        <ul>
+            {% for p in group.pages %}
+            <li><a href="{{ p.url }}" {% if p.key == page.key %}class="is-active" aria-current="page"{% endif %}>{{ p.title }}</a></li>
+            {% endfor %}
+        </ul>
+    </details>
+    {% endfor %}
+</div>
+
+<p class="doc-nav__machine">
+    For AI tools: <a href="/documentation/llms.txt">llms.txt</a> · <a href="/documentation/llms-full.txt">llms-full.txt</a> · <a href="/documentation/index.json">index.json</a>
+</p>

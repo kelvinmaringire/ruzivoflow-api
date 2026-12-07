@@ -1,0 +1,50 @@
+{% load wagtailsettings_tags %}
+{% get_settings %}
+<article class="relative flex flex-col gap-4 rounded-[18px] border px-5 pt-[22px] pb-6 backdrop-blur-[10px]
+                {% if plan.highlighted %}border-[#ff9800]/45 bg-[radial-gradient(600px_280px_at_50%_0%,rgba(255,152,0,0.12),transparent_60%),rgba(255,255,255,0.05)] shadow-[0_18px_40px_rgba(2,6,23,0.35)] min-[900px]:-translate-y-1.5 motion-reduce:translate-y-0{% else %}border-white/8 bg-white/4{% endif %}">
+    {% if plan.badge %}
+    <div class="absolute -top-[11px] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#ff9800] px-3 py-1 text-[0.72rem] font-extrabold uppercase tracking-[0.04em] text-[#1b1b1b]">{{ plan.badge }}</div>
+    {% endif %}
+
+    <header>
+        {% if plan.icon %}
+        <div class="mb-3 inline-flex size-[46px] items-center justify-center rounded-[13px] border border-[#ff9800]/25 bg-[#ff9800]/12 text-[#ff9800]">
+            <span class="material-icons" style="font-size:26px" aria-hidden="true">{{ plan.icon }}</span>
+        </div>
+        {% endif %}
+        <h2 class="text-[1.35rem] font-extrabold text-white/95">{{ plan.name }}</h2>
+        <p class="mt-1.5 text-[0.92rem] leading-normal text-white/60">{{ plan.description }}</p>
+    </header>
+
+    <div class="grid min-h-[52px] items-center">
+        <div x-show="interval === 'monthly'" class="flex flex-wrap items-baseline gap-1.5">
+            {% include "pricing/partials/price.html" with label=plan.priceLabel.monthly amount=plan.price.monthly period=page.monthlyPeriodLabel %}
+        </div>
+        <div x-show="interval === 'yearly'" x-cloak class="flex flex-wrap items-baseline gap-1.5">
+            {% include "pricing/partials/price.html" with label=plan.priceLabel.yearly amount=plan.price.yearly period=page.yearlyPeriodLabel %}
+        </div>
+    </div>
+
+    {% with cta=plan.cta %}
+    {% if cta %}
+    {# "to_name" holds a Vue route name, so map the known ones to their paths. #}
+    <a {% if cta.action == "tawk" %}href="{{ settings.home.FooterSettings.contact_chat_url|default:'https://tawk.to/chat/69ef786dfac2aa1c33941ce2/1jn7msrj6' }}" target="_blank" rel="noopener noreferrer" data-tawk-open
+       {% elif cta.to_name == "register" %}href="/auth/register"
+       {% elif cta.to_name == "login" %}href="/auth/login"
+       {% elif cta.to_name == "dashboard" %}href="/dashboard"
+       {% else %}href="/{{ cta.to_name }}"{% endif %}
+       class="btn min-h-11 w-full rounded-full font-extrabold {% if cta.kind == 'primary' %}border-[#ff9800] bg-[#ff9800] text-[#1b1b1b] hover:bg-[#ffa726]{% else %}border-white/16 bg-white/4 text-white/90 hover:bg-white/8{% endif %}">
+        {{ cta.label }}
+    </a>
+    {% endif %}
+    {% endwith %}
+
+    <ul class="mt-1 flex flex-col gap-2.5">
+        {% for feature in plan.features %}
+        <li class="flex items-start gap-2.5 text-[0.9rem] leading-[1.45] {% if feature.included %}text-white/80{% else %}text-white/40{% endif %}">
+            <span class="material-icons mt-px shrink-0 {% if feature.included %}text-[#ff9800]{% else %}text-[#616161]{% endif %}" style="font-size:20px" aria-hidden="true">{% if feature.icon %}{{ feature.icon }}{% elif feature.included %}{{ page.featureIncludedIcon }}{% else %}{{ page.featureExcludedIcon }}{% endif %}</span>
+            <span>{% if not feature.included %}<span class="sr-only">Not included: </span>{% endif %}{{ feature.text }}</span>
+        </li>
+        {% endfor %}
+    </ul>
+</article>

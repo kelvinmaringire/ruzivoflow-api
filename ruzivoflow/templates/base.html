@@ -1,46 +1,106 @@
-{% load static wagtailcore_tags wagtailuserbar %}
+{% load static wagtailcore_tags %}
 
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
     <head>
         <meta charset="utf-8" />
         <title>
-            {% block title %}
-            {% if page.seo_title %}{{ page.seo_title }}{% else %}{{ page.title }}{% endif %}
-            {% endblock %}
-            {% block title_suffix %}
-            {% wagtail_site as current_site %}
-            {% if current_site and current_site.site_name %}- {{ current_site.site_name }}{% endif %}
-            {% endblock %}
+            {% block title %}{% if page.seo_title %}{{ page.seo_title }}{% elif page.title %}{{ page.title }}{% else %}Ruzivoflow{% endif %}{% endblock %}
         </title>
-        {% if page.search_description %}
-        <meta name="description" content="{{ page.search_description }}" />
-        {% endif %}
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+        {% if page.search_description %}<meta name="description" content="{{ page.search_description }}" />{% endif %}
 
-        {# Force all links in the live preview panel to be opened in a new tab #}
+        {# Favicon #}
+        <link rel="icon" type="image/png" href="{% static 'assets/favicon.png' %}" />
+
         {% if request.in_preview_panel %}
         <base target="_blank">
         {% endif %}
 
-        {# Global stylesheets #}
-        <link rel="stylesheet" type="text/css" href="{% static 'css/ruzivoflow.css' %}">
+        {# Vendored: daisyUI, Tailwind browser build, Alpine, htmx (all in ruzivoflow/static) #}
+        <link href="{% static 'css/daisyui.min.css' %}" rel="stylesheet" type="text/css" />
+        <script src="{% static 'js/tailwindcss-browser.min.js' %}"></script>
 
-        {% block extra_css %}
-        {# Override this in templates to add extra stylesheets #}
-        {% endblock %}
+        {# App typeface: Roboto, self-hosted (same family as the Quasar frontend) #}
+        <link rel="stylesheet" type="text/css" href="{% static 'css/roboto.css' %}">
+
+        {# Icons: Google Material Icons (same set as the Quasar frontend) #}
+        <link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons">
+
+        {# Project styles last so they override daisyUI/Tailwind #}
+        <link rel="stylesheet" type="text/css" href="{% static 'css/theme.css' %}">
+        <link rel="stylesheet" type="text/css" href="{% static 'css/ruzivoflow.css' %}?v=4">
+
+        {# Signed-in state: the Vue app keeps its JWT pair in localStorage on this origin. #}
+        <script>
+            document.addEventListener('alpine:init', () => {
+                const alive = (jwt) => {
+                    try {
+                        return JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000 > Date.now();
+                    } catch { return false; }
+                };
+                let pair = null;
+                try { pair = JSON.parse(localStorage.getItem('token')); } catch { /* signed out */ }
+                Alpine.store('auth', { signedIn: Boolean(pair && (alive(pair.access) || alive(pair.refresh))) });
+            });
+        </script>
+        <script defer src="{% static 'js/htmx.min.js' %}"></script>
+        <script defer src="{% static 'js/alpine.min.js' %}"></script>
+
+        {% block extra_css %}{% endblock %}
+        {% block extra_head %}{% endblock %}
     </head>
 
-    <body class="{% block body_class %}{% endblock %}">
-        {% wagtailuserbar %}
+    <body x-data class="{% block body_class %}{% endblock %}">
+        {% include "partials/main_layout.html" %}
 
-        {% block content %}{% endblock %}
+        <main>
+            {% block content %}{% endblock %}
+        </main>
 
-        {# Global javascript #}
-        <script type="text/javascript" src="{% static 'js/ruzivoflow.js' %}"></script>
+        {% include "partials/footer.html" %}
 
-        {% block extra_js %}
-        {# Override this in templates to add extra javascript #}
+        {# Last in <body> so reveal targets are hidden before first paint #}
+        <script src="{% static 'js/ruzivoflow.js' %}?v=1"></script>
+
+        {% comment %}
+            Tawk.to chat widget — same property as the Vue app (src/App.vue). Loaded when
+            the browser is idle so its ~15 requests never compete with the page itself.
+            No `crossorigin` attribute: Tawk's script isn't served with CORS headers.
+        {% endcomment %}
+        {% block tawkto %}
+        <script>
+            (function () {
+                function loadTawkTo() {
+                    if (document.getElementById('tawkto-widget')) return;
+                    window.Tawk_API = window.Tawk_API || {};
+                    window.Tawk_LoadStart = new Date();
+                    var s1 = document.createElement('script');
+                    s1.id = 'tawkto-widget';
+                    s1.async = true;
+                    s1.src = 'https://embed.tawk.to/69ef786dfac2aa1c33941ce2/1jn7msrj6';
+                    s1.charset = 'UTF-8';
+                    var s0 = document.getElementsByTagName('script')[0];
+                    (s0 && s0.parentNode ? s0.parentNode : document.head).insertBefore(s1, s0 || null);
+                }
+                // Chat buttons ([data-tawk-open]) open the widget in place; until it
+                // has loaded they fall back to their href, the hosted chat page.
+                document.addEventListener('click', function (event) {
+                    var link = event.target.closest('[data-tawk-open]');
+                    var api = window.Tawk_API;
+                    if (!link || !api || typeof api.maximize !== 'function') return;
+                    event.preventDefault();
+                    api.maximize();
+                });
+                if (typeof window.requestIdleCallback === 'function') {
+                    window.requestIdleCallback(loadTawkTo, { timeout: 4000 });
+                } else {
+                    setTimeout(loadTawkTo, 2000);
+                }
+            })();
+        </script>
         {% endblock %}
+
+        {% block extra_js %}{% endblock %}
     </body>
 </html>

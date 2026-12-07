@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% load wagtailcore_tags %}
+
+{% block title %}{{ post.title }} · Blog{% endblock %}
+{% block body_class %}template-blog{% endblock %}
+{% block extra_head %}
+<meta name="description" content="{{ meta_description }}" />
+<meta name="keywords" content="{{ meta_keywords }}" />
+{% endblock %}
+
+{% block content %}
+<article class="mx-auto max-w-[1200px] px-4 pt-[108px] pb-14 min-[900px]:px-[18px] min-[900px]:pt-[120px] min-[900px]:pb-16">
+    <header class="mb-6 overflow-hidden rounded-[20px] border border-white/10 bg-white/3 backdrop-blur-md">
+        {% if post.featured_image %}
+            {% include "blog/partials/post_image.html" with image=post.featured_image alt=post.title ratio="aspect-[21/9]" eager=True %}
+        {% endif %}
+        <div class="px-[18px] pt-5 pb-6 min-[600px]:px-8 min-[600px]:pt-7 min-[600px]:pb-8">
+            <nav aria-label="Breadcrumb" class="-mt-2 mb-3 flex flex-wrap items-center gap-1 text-[0.88rem] font-semibold text-white/60 [&_a]:px-1 [&_a]:py-1.5 [&_a]:transition-colors [&_a:hover]:text-[#ffb74d]">
+                <a href="/blog" class="inline-flex items-center gap-1.5">
+                    <span class="material-icons" style="font-size:16px" aria-hidden="true">arrow_back</span>Blog
+                </a>
+                {% if post.category %}
+                <span class="material-icons text-white/30" style="font-size:16px" aria-hidden="true">chevron_right</span>
+                <a href="/blog/category/{{ post.category.slug }}">{{ post.category.name }}</a>
+                {% endif %}
+            </nav>
+            <h1 class="mb-4 bg-linear-to-b from-[#ff9800] to-white/90 bg-clip-text pb-1 text-[clamp(1.7rem,2.6vw,2.6rem)] font-black leading-[1.1] text-transparent">{{ post.title }}</h1>
+            {% include "blog/partials/post_meta.html" with show_views=True %}
+            {% with tags=post.tags.all %}
+            {% if tags %}<div class="mt-4">{% include "blog/partials/tag_list.html" %}</div>{% endif %}
+            {% endwith %}
+        </div>
+    </header>
+
+    <div class="mb-12 rounded-[20px] border border-white/10 bg-white/3 px-[18px] py-[22px] backdrop-blur-md min-[600px]:px-10 min-[600px]:py-8">
+        <div class="post-content">{{ post.content|richtext }}</div>
+    </div>
+
+    <div class="mt-4 text-center">
+        <a href="/blog" class="btn btn-outline btn-primary rounded-full">
+            <span class="material-icons" aria-hidden="true">arrow_back</span>Back to Blog
+        </a>
+    </div>
+</article>
+{% endblock content %}

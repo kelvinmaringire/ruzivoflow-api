@@ -1,0 +1,90 @@
+{# Rendered only once an editor picks an installer or sets a fallback URL: no dead download button. #}
+{% with s=page.download.0.value %}
+{% if s.installer or s.fallbackUrl %}
+{# flush: no gutter of its own, for pages that already provide one (pricing). #}
+<section id="desktop-app" class="scroll-mt-[72px] {% if flush %}pt-8 pb-2{% else %}px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]{% endif %}">
+    <div class="mx-auto max-w-[1200px]">
+        {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle %}
+
+        <div data-reveal
+             class="grid grid-cols-1 gap-7 rounded-[20px] border border-white/8 bg-[radial-gradient(700px_320px_at_12%_0%,rgba(255,152,0,0.10),transparent_60%),rgba(255,255,255,0.04)] px-6 py-[30px] min-[900px]:items-center min-[900px]:px-8 min-[900px]:py-[34px] {% if s.image %}min-[900px]:grid-cols-[1.15fr_0.85fr]{% endif %}">
+            {# Without artwork the panel splits into CTA | details; with it, those stack beside the art. #}
+            <div class="grid gap-7 {% if not s.image %}min-[900px]:grid-cols-[0.95fr_1.05fr] min-[900px]:items-center{% endif %}">
+                <div class="flex flex-col items-start gap-3.5">
+                    <div class="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/6 px-3.5 py-1.5 text-[0.8rem] font-bold text-white/80">
+                        <span class="material-icons" style="font-size:22px" aria-hidden="true">desktop_windows</span>
+                        <span>Windows 10 &amp; 11 · 64-bit</span>
+                    </div>
+
+                    <a href="{% if s.installer %}{{ s.installer.url }}{% else %}{{ s.fallbackUrl }}{% endif %}" download
+                       class="btn btn-primary btn-lg rounded-full px-[26px] font-extrabold shadow-[0_14px_30px_rgba(255,152,0,0.22)]">
+                        <span class="material-icons" aria-hidden="true">{{ s.buttonIcon|default:"download" }}</span>
+                        {{ s.buttonLabel|default:"Download for Windows" }}
+                    </a>
+
+                    {# Exact file, size and version so nobody has to guess what they clicked. #}
+                    {% if s.installer or s.version or s.releasedOn %}
+                    <p class="text-[0.84rem] leading-normal text-white/55 [&>span+span]:before:mx-1.5 [&>span+span]:before:content-['·']">
+                        {% if s.installer %}<span>{{ s.installer.filename }}</span>{% with size=s.installer.get_file_size %}{% if size %}<span>{{ size|filesizeformat }}</span>{% endif %}{% endwith %}{% endif %}
+                        {% if s.version %}<span>Version {{ s.version }}</span>{% endif %}
+                        {% if s.releasedOn %}<span>{{ s.releasedOn|date:"j M Y" }}</span>{% endif %}
+                    </p>
+                    {% endif %}
+
+                    {% if s.docsHref and s.docsLabel %}
+                    <a href="{{ s.docsHref }}" class="btn btn-ghost -ml-2 rounded-full font-semibold text-white/75"
+                       {% if "://" in s.docsHref %}target="_blank" rel="noopener"{% endif %}>
+                        <span class="material-icons" aria-hidden="true">menu_book</span>
+                        {{ s.docsLabel }}
+                    </a>
+                    {% endif %}
+                </div>
+
+                <div class="grid content-start gap-[18px]">
+                    {% if s.requirements %}
+                    <div>
+                        <div class="mb-2.5 text-[0.76rem] font-extrabold uppercase tracking-[0.12em] text-[#ff9800]">What you need</div>
+                        <ul class="grid gap-[9px]">
+                            {% for line in s.requirements %}
+                            <li class="flex items-start gap-2.5 text-[0.92rem] leading-normal text-white/70">
+                                <span class="material-icons mt-[3px] shrink-0 text-[#00bcd4]" style="font-size:16px" aria-hidden="true">check_circle</span>
+                                <span>{{ line }}</span>
+                            </li>
+                            {% endfor %}
+                        </ul>
+                    </div>
+                    {% endif %}
+
+                    {% if s.note %}
+                    <p class="flex items-start gap-2.5 rounded-xl border border-[#ff9800]/22 bg-[#ff9800]/8 px-3.5 py-3 text-[0.85rem] leading-[1.55] text-white/70">
+                        <span class="material-icons mt-0.5 shrink-0 text-[#ff9800]" style="font-size:16px" aria-hidden="true">shield</span>
+                        <span>{{ s.note }}</span>
+                    </p>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if s.image %}
+            <img src="{{ s.image.file.url }}" alt="" aria-hidden="true" loading="lazy"
+                 class="mx-auto block w-[min(320px,74vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[900px]:mx-0 min-[900px]:w-full" />
+            {% endif %}
+        </div>
+
+        {% if s.items %}
+        <div class="mt-[22px] grid grid-cols-1 gap-[18px] min-[700px]:grid-cols-2 min-[900px]:grid-cols-4">
+            {% for item in s.items %}
+            <article data-reveal="{% widthratio forloop.counter0 1 70 %}"
+                     class="rounded-2xl border border-white/8 bg-white/4 px-5 py-6 transition duration-[220ms] hover:-translate-y-1.5 hover:border-[#ff9800]/35 hover:bg-white/6 motion-reduce:hover:translate-y-0">
+                <div class="mb-3.5 inline-flex size-12 items-center justify-center rounded-[14px] border border-[#ff9800]/25 bg-[#ff9800]/12 text-[#ff9800]">
+                    <span class="material-icons" style="font-size:26px" aria-hidden="true">{{ item.icon }}</span>
+                </div>
+                <h3 class="mb-2 text-[1.05rem] font-extrabold text-white/95">{{ item.title }}</h3>
+                <p class="text-[0.9rem] leading-[1.55] text-white/60">{{ item.description }}</p>
+            </article>
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
+</section>
+{% endif %}
+{% endwith %}

@@ -1,0 +1,31 @@
+{% with s=page.capabilities.0.value %}
+{% if s %}
+<section class="bg-[radial-gradient(640px_320px_at_12%_20%,rgba(255,152,0,0.06),transparent_60%)] px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]">
+    <div class="mx-auto grid max-w-[1200px] grid-cols-1 items-center gap-8 {% if s.image %}min-[900px]:grid-cols-[0.85fr_1.15fr] min-[900px]:gap-12{% endif %}">
+        {% if s.image %}
+        <img data-reveal src="{{ s.image.file.url }}" alt="" aria-hidden="true" loading="lazy"
+             class="mx-auto w-[min(420px,82vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[900px]:mx-0 min-[900px]:w-full" />
+        {% endif %}
+
+        <div>
+            {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle left=True %}
+
+            <ul class="flex flex-col gap-3.5">
+                {% for item in s.items %}
+                <li data-reveal="{% widthratio forloop.counter0 1 60 %}"
+                    class="flex items-start gap-3.5 rounded-[14px] border border-white/6 bg-white/3 px-4 py-3.5 transition duration-200 hover:translate-x-1 hover:border-[#ff9800]/30 hover:bg-white/5 motion-reduce:hover:translate-x-0">
+                    <span class="inline-flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#ff9800]/12 text-[#ff9800]">
+                        <span class="material-icons" style="font-size:20px" aria-hidden="true">{{ item.icon }}</span>
+                    </span>
+                    <span class="flex flex-col gap-0.5 text-[0.92rem] leading-normal text-white/60">
+                        <strong class="text-[0.98rem] font-bold text-white/90">{{ item.title }}</strong>
+                        <span>{{ item.description }}</span>
+                    </span>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endwith %}

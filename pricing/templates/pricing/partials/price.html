@@ -1,0 +1,9 @@
+{# A price label wins; otherwise the number, or the "contact us" copy when there is none. #}
+{% if label %}
+    <span class="text-[1.75rem] font-black leading-none text-white/95">{{ label }}</span>
+{% elif amount is None %}
+    <span class="text-[1.75rem] font-black leading-none text-white/95">{{ page.contactPriceLabel }}</span>
+{% else %}
+    <span class="text-[2.4rem] font-black leading-none tracking-[-0.02em] text-white/95"><span class="mr-0.5 text-[1.2rem] font-extrabold text-white/70">{{ page.currencySymbol }}</span>{{ amount }}</span>
+    <span class="text-[0.9rem] text-white/50">/ {{ period }}</span>
+{% endif %}

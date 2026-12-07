@@ -1,0 +1,63 @@
+{% extends "documentation/page.html" %}
+{% comment %}
+    Node Reference overview: a filterable card grid for people. The Markdown copy
+    (node-reference/overview.md) is the same list as plain links, for RAG.
+{% endcomment %}
+
+{% block prose %}
+<div class="doc-prose" x-data="{ q: '', cat: '' }">
+    <h1 id="node-reference">{{ page.title }}</h1>
+    <p>Every node you can place on the canvas, grouped by library category. Open a node to see when to use it, its inputs and outputs, every setting, and an example workflow.</p>
+
+    <div class="doc-nodefilter">
+        <label class="doc-search__box">
+            <span class="material-icons" aria-hidden="true">filter_list</span>
+            <input type="search" x-model="q" placeholder="Filter nodes by name or description" aria-label="Filter nodes" />
+        </label>
+        <div class="doc-chips" role="group" aria-label="Category">
+            <button type="button" class="doc-chip" :class="cat === '' && 'is-active'" @click="cat = ''">All</button>
+            {% for group in repo.node_categories %}
+            <button type="button" class="doc-chip" :class="cat === '{{ group.slug }}' && 'is-active'" @click="cat = '{{ group.slug }}'">{{ group.title }}</button>
+            {% endfor %}
+        </div>
+    </div>
+
+    {% for group in node_groups %}
+    <section x-show="cat === '' || cat === '{{ group.slug }}'"
+             x-effect="$el.hidden = q.trim() !== '' && ![...$el.querySelectorAll('.doc-nodecard')].some((c) => c.dataset.search.includes(q.trim().toLowerCase()))">
+        <h2 id="{{ group.slug }}">{{ group.title }}</h2>
+        <ul class="doc-nodegrid">
+            {% for item in group.items %}
+            {% with p=item.page %}
+            <li class="doc-nodecard" data-search="{{ p.title|lower }} {{ p.description|lower }}"
+                x-effect="$el.hidden = q.trim() !== '' && !$el.dataset.search.includes(q.trim().toLowerCase())">
+                <a href="{{ p.url }}">
+                    <span class="doc-nodecard__icon" aria-hidden="true">
+                        {% if item.icon_url %}
+                        <img src="{{ item.icon_url }}" alt="" width="28" height="28" loading="lazy" />
+                        {% else %}
+                        <span class="material-icons">{{ item.fallback_icon }}</span>
+                        {% endif %}
+                    </span>
+                    <span class="doc-nodecard__body">
+                        <span class="doc-nodecard__title">{{ p.title }}</span>
+                        <span class="doc-nodecard__desc">{{ p.description }}</span>
+                    </span>
+                </a>
+            </li>
+            {% endwith %}
+            {% endfor %}
+        </ul>
+    </section>
+    {% endfor %}
+</div>
+{% endblock %}
+
+{% block toc %}
+<p class="doc-toc__title">Categories</p>
+<ul>
+    {% for group in repo.node_categories %}
+    <li><a href="#{{ group.slug }}" data-toc-link="{{ group.slug }}">{{ group.title }}</a></li>
+    {% endfor %}
+</ul>
+{% endblock %}

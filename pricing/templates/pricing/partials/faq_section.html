@@ -1,0 +1,21 @@
+{% if page.faqs %}
+<section class="mt-12" {% if page.faqsTitle %}aria-labelledby="pricing-faq-title"{% endif %}>
+    {% if page.faqsTitle %}
+    <h2 id="pricing-faq-title" class="mb-4 text-[1.4rem] font-extrabold text-white/95">{{ page.faqsTitle }}</h2>
+    {% endif %}
+    <div class="divide-y divide-white/8 overflow-hidden rounded-2xl border border-white/8 bg-white/3">
+        {# A shared <details name> keeps only one answer open at a time. #}
+        {% for item in page.faqs %}{% with faq=item.value %}
+        <details name="pricing-faq" class="collapse collapse-arrow rounded-none">
+            <summary class="collapse-title flex items-center gap-4 text-[0.95rem] text-white/90">
+                {% if faq.icon %}<span class="material-icons shrink-0 text-white/70" style="font-size:24px" aria-hidden="true">{{ faq.icon }}</span>{% endif %}
+                <span>{{ faq.question }}</span>
+            </summary>
+            <div class="collapse-content border-t border-white/6 text-[0.9rem] leading-relaxed text-white/70">
+                <p class="pt-3">{{ faq.answer }}</p>
+            </div>
+        </details>
+        {% endwith %}{% endfor %}
+    </div>
+</section>
+{% endif %}

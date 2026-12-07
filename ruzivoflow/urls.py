@@ -16,7 +16,10 @@ from rest_framework_simplejwt.views import (
 )
 
 from .api import api_router
-from home.views import serve_spa  # Import the SPA view
+from home.views import HomeView, serve_spa  # Import the SPA view
+from services.views import ServicesView
+from pricing.page_views import PricingPageView
+from documentation.views import home as documentation_home
 
 urlpatterns = [
     # API routes (must come before SPA catch-all)
@@ -30,12 +33,20 @@ urlpatterns = [
     path("documents/", include(wagtaildocs_urls)),
     
     # Other app routes
+<<<<<<< Updated upstream
     path("search/", search_views.search, name="search"),
     path('accounts/', include('accounts.urls')),
     path('content_api/', include('content_api.urls')),
     path('node_editor/', include('node_editor.urls')),
     path('thedataeditor/', include('node_editor.urls')),  # Alias for frontend compatibility
     path('blog/', include('blog.urls')),
+=======
+    path('api/accounts/', include('accounts.urls')),
+    path('api/content_api/', include('content_api.urls')),
+    path('api/node_editor/', include('node_editor.urls')),
+    path('api/blog/', include('blog.urls')),
+    path('api/pricing/', include('pricing.urls')),
+>>>>>>> Stashed changes
     
     # Serve static assets from www/assets at /assets/
     path('assets/<path:path>', serve, {
@@ -66,6 +77,14 @@ if settings.DEBUG:
 # This must be last to catch all non-API routes
 # Replace Wagtail's catch-all with SPA serving
 urlpatterns += [
-    path('', serve_spa, name='spa'),
-    path('<path:path>', serve_spa),  # Catch-all for SPA routes
+    path('', HomeView.as_view(), name='home'),
+    path('services', ServicesView.as_view(), name='services'),
+    path('services/', ServicesView.as_view()),
+    path('pricing', PricingPageView.as_view(), name='pricing'),
+    path('pricing/', PricingPageView.as_view()),
+    path('blog', include('blog.page_urls')),
+    path('documentation', documentation_home, name='documentation'),
+    path('documentation/', include('documentation.urls')),
+    path('app/', serve_spa, name='spa'),
+    path('app/<path:path>', serve_spa),  # Client-side SPA routes
 ]

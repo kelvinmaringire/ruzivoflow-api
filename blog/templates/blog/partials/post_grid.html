@@ -1,0 +1,38 @@
+{# Post cards with pagination. htmx swaps just this section when paging; the links still work without it. #}
+<section id="blog-posts" aria-label="{{ heading }}" class="scroll-mt-24">
+    <div class="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+        <h2 class="text-[1.15rem] font-bold text-white/90">{{ heading }}</h2>
+        {% if posts.paginator %}
+        <div class="text-xs tracking-[0.02em] text-white/55">Showing {{ posts.start_index }}–{{ posts.end_index }} of {{ posts.paginator.count }}</div>
+        {% endif %}
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {% for post in posts %}
+            {% include "blog/partials/post_card.html" %}
+        {% endfor %}
+    </div>
+
+    {% if posts.has_other_pages %}
+    <nav aria-label="Blog pages" class="mt-7 flex justify-center pt-2"
+         hx-boost="true" hx-target="#blog-posts" hx-select="#blog-posts" hx-swap="outerHTML show:top">
+        <div class="join">
+            {% if posts.has_previous %}
+            <a href="?page={{ posts.previous_page_number }}" class="btn btn-ghost join-item" aria-label="Previous page"><span class="material-icons" aria-hidden="true">chevron_left</span></a>
+            {% endif %}
+            {% for number in page_numbers %}
+                {% if number == posts.number %}
+                <span class="btn btn-primary join-item text-[#1b1b1b]" aria-current="page">{{ number }}</span>
+                {% elif number == posts.paginator.ELLIPSIS %}
+                <span class="btn btn-ghost btn-disabled join-item">{{ number }}</span>
+                {% else %}
+                <a href="?page={{ number }}" class="btn btn-ghost join-item text-white/60">{{ number }}</a>
+                {% endif %}
+            {% endfor %}
+            {% if posts.has_next %}
+            <a href="?page={{ posts.next_page_number }}" class="btn btn-ghost join-item" aria-label="Next page"><span class="material-icons" aria-hidden="true">chevron_right</span></a>
+            {% endif %}
+        </div>
+    </nav>
+    {% endif %}
+</section>

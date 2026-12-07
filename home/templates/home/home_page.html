@@ -1,21 +1,16 @@
 {% extends "base.html" %}
-{% load static %}
 
 {% block body_class %}template-homepage{% endblock %}
 
-{% block extra_css %}
-
-{% comment %}
-Delete the line below if you're just getting started and want to remove the welcome screen!
-{% endcomment %}
-<link rel="stylesheet" href="{% static 'css/welcome_page.css' %}">
-{% endblock extra_css %}
-
+{# Same order as the Vue landing page (ruzivoflow-web/src/pages/IndexPage.vue). Each section hides itself when its CMS block is empty. #}
 {% block content %}
-
-{% comment %}
-Delete the line below if you're just getting started and want to remove the welcome screen!
-{% endcomment %}
-{% include 'home/welcome_page.html' %}
-
+    {% include "home/partials/hero_section.html" %}
+    {% include "home/partials/pain_points_section.html" %}
+    {% include "home/partials/audience_section.html" %}
+    {% include "home/partials/capabilities_section.html" %}
+    {% include "home/partials/how_it_works_section.html" %}
+    {% include "home/partials/showcase_section.html" %}
+    {% include "home/partials/ai_section.html" %}
+    {% include "home/partials/popular_nodes_section.html" %}
+    {% include "home/partials/download_section.html" %}
 {% endblock content %}

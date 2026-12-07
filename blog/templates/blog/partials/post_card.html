@@ -1,0 +1,18 @@
+<article class="flex h-full flex-col overflow-hidden rounded-[18px] border border-white/8 bg-white/3 backdrop-blur-[10px] transition duration-[180ms] hover:-translate-y-[3px] hover:border-white/14 hover:shadow-[0_18px_40px_rgba(2,6,23,0.35)] motion-reduce:hover:translate-y-0">
+    <a href="/blog/post/{{ post.slug }}" tabindex="-1" aria-hidden="true" class="block">
+        {% include "blog/partials/post_image.html" with image=post.featured_image alt=post.title ratio="aspect-[16/10]" %}
+    </a>
+    <div class="flex flex-1 flex-col gap-3 px-[18px] pt-[18px] pb-4">
+        {% include "blog/partials/post_meta.html" %}
+        <a href="/blog/post/{{ post.slug }}" class="block hover:text-[#ffb74d]">
+            <h3 class="line-clamp-2 text-[1.06rem] font-extrabold leading-[1.3]">{{ post.title }}</h3>
+        </a>
+        {% if post.excerpt %}<div class="line-clamp-2 break-words text-[0.9rem] leading-relaxed text-white/60">{{ post.excerpt }}</div>{% endif %}
+        {% with tags=post.tags.all %}
+        {% if tags %}{% include "blog/partials/tag_list.html" with max=3 %}{% endif %}
+        {% endwith %}
+        <a href="/blog/post/{{ post.slug }}" class="mt-auto inline-flex items-center gap-1.5 self-start pt-2 text-[0.86rem] font-bold text-[#ffb74d] transition-[gap] hover:gap-2.5">
+            Read article<span class="material-icons" style="font-size:16px" aria-hidden="true">arrow_forward</span>
+        </a>
+    </div>
+</article>

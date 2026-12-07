@@ -1,0 +1,46 @@
+# Sidebar order. Each page is content/<section>/<page>.md.
+# Node pages are listed automatically from content/node-reference/*.md, grouped by "category".
+sections:
+  - id: getting-started
+    title: "Getting Started"
+    pages:
+      - id: introduction
+        title: "Introduction"
+      - id: quick-start
+        title: "Quick Start"
+  - id: user-guide
+    title: "User Guide"
+    pages:
+      - id: workflows
+        title: "Workflows & Canvas"
+      - id: documents
+        title: "Documents & Files"
+      - id: running-workflows
+        title: "Running Workflows"
+      - id: settings-results
+        title: "How Settings & Results Work"
+  - id: ai-assistant
+    title: "AI Assistant"
+    pages:
+      - id: build-with-ai
+        title: "Build with AI"
+      - id: python-with-ai
+        title: "Python Code with AI"
+  - id: tutorials
+    title: "Tutorials"
+    pages:
+      - id: first-pipeline
+        title: "Your First Pipeline"
+      - id: join-tables
+        title: "Join Two Tables"
+      - id: build-chart
+        title: "Build a Chart"
+      - id: ml-workflow
+        title: "Machine Learning Workflow"
+      - id: rest-api
+        title: "Send Data to an API"
+  - id: node-reference
+    title: "Node Reference"
+    pages:
+      - id: overview
+        title: "Overview"

@@ -1,0 +1,113 @@
+{% load static wagtailsettings_tags %}
+{% get_settings %}
+{# Site-wide footer from Wagtail Settings → Footer. Empty lists fall back to the built-in ones, as in the Vue app. #}
+{% with f=settings.home.FooterSettings %}
+<footer class="border-t border-white/8 bg-black px-4 pt-[22px] pb-[calc(18px+env(safe-area-inset-bottom,0px))] min-[601px]:px-5 min-[601px]:pt-7 min-[601px]:pb-[calc(20px+env(safe-area-inset-bottom,0px))]">
+    <div class="mx-auto w-full max-w-[1120px]">
+        <div class="grid grid-cols-1 items-start gap-[22px] min-[601px]:grid-cols-2 min-[601px]:gap-x-8 min-[601px]:gap-y-7 min-[981px]:grid-cols-[1.2fr_0.9fr_1.2fr_1.3fr]
+                    [&_h3]:mb-3 [&_h3]:text-[0.78rem] [&_h3]:font-bold [&_h3]:uppercase [&_h3]:tracking-[0.08em] [&_h3]:text-white/90
+                    [&_.flink]:text-white/70 [&_.flink]:transition-colors [&_.flink:hover]:text-[#ff9800] [&_.flink:focus-visible]:text-[#ff9800]">
+
+            <section aria-label="Brand">
+                <h3>{{ f.brand }}</h3>
+                <p class="text-[0.86rem] leading-[1.45] text-white/60">{{ f.tagline }}</p>
+                <div class="mt-3.5 flex flex-wrap gap-2" aria-label="Social media">
+                    {% if f.social_links %}
+                        {% for item in f.social_links %}{% with social=item.value %}
+                        <a href="{{ social.url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ social.name }}" title="{{ social.name }}"
+                           class="inline-flex size-[34px] items-center justify-center rounded-[10px] border border-white/8 bg-white/5 text-white/80 transition hover:border-[#ff9800]/35 hover:bg-[#ff9800]/10 hover:text-[#ff9800]">
+                            {% include "partials/social_icon.html" with icon=social.icon %}
+                        </a>
+                        {% endwith %}{% endfor %}
+                    {% else %}
+                        <a href="https://www.linkedin.com/company/ruzivoflow" target="_blank" rel="noopener noreferrer" aria-label="LinkedIn" title="LinkedIn" class="inline-flex size-[34px] items-center justify-center rounded-[10px] border border-white/8 bg-white/5 text-white/80 transition hover:border-[#ff9800]/35 hover:bg-[#ff9800]/10 hover:text-[#ff9800]">{% include "partials/social_icon.html" with icon="linkedin" %}</a>
+                        <a href="https://www.youtube.com/@ruzivoflow" target="_blank" rel="noopener noreferrer" aria-label="YouTube" title="YouTube" class="inline-flex size-[34px] items-center justify-center rounded-[10px] border border-white/8 bg-white/5 text-white/80 transition hover:border-[#ff9800]/35 hover:bg-[#ff9800]/10 hover:text-[#ff9800]">{% include "partials/social_icon.html" with icon="youtube" %}</a>
+                        <a href="https://www.facebook.com/ruzivoflow" target="_blank" rel="noopener noreferrer" aria-label="Facebook" title="Facebook" class="inline-flex size-[34px] items-center justify-center rounded-[10px] border border-white/8 bg-white/5 text-white/80 transition hover:border-[#ff9800]/35 hover:bg-[#ff9800]/10 hover:text-[#ff9800]">{% include "partials/social_icon.html" with icon="facebook" %}</a>
+                    {% endif %}
+                </div>
+            </section>
+
+            <section aria-label="Site">
+                <h3>{{ f.site_links_heading }}</h3>
+                <nav class="flex flex-col gap-2 text-[0.9rem] leading-snug">
+                    {% if f.site_links %}
+                        {% for item in f.site_links %}
+                        <a class="flink" href="{{ item.value.href }}" {% if "://" in item.value.href %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.value.label }}</a>
+                        {% endfor %}
+                    {% else %}
+                        <a class="flink" href="/">Home</a>
+                        <a class="flink" href="/pricing">Pricing</a>
+                        <a class="flink" href="/documentation">Documentation</a>
+                        <a class="flink" href="/blog">Blog</a>
+                        <a class="flink" href="/privacy-policy">Privacy Policy</a>
+                        <a class="flink" href="/terms-of-service">Terms of Service</a>
+                    {% endif %}
+                </nav>
+            </section>
+
+            <section aria-label="Contact">
+                <h3>{{ f.contact_heading }}</h3>
+                <ul class="flex flex-col gap-2.5 text-[0.88rem] leading-[1.4] text-white/70 [&_li]:flex [&_li]:items-start [&_li]:gap-2 [&_.material-icons]:mt-0.5 [&_.material-icons]:shrink-0 [&_.material-icons]:text-[#ff9800]/85">
+                    {% if f.contact_email %}
+                    <li><span class="material-icons" style="font-size:16px" aria-hidden="true">email</span><a class="flink" href="mailto:{{ f.contact_email }}">{{ f.contact_email }}</a></li>
+                    {% endif %}
+                    {% if f.contact_phone %}
+                    <li><span class="material-icons" style="font-size:16px" aria-hidden="true">phone</span><a class="flink" href="{{ f.contact_phone_href }}">{{ f.contact_phone }}</a></li>
+                    {% endif %}
+                    {% if f.contact_address %}
+                    <li><span class="material-icons" style="font-size:16px" aria-hidden="true">location_on</span>
+                        <a class="flink" target="_blank" rel="noopener noreferrer"
+                           href="{% if f.contact_maps_url %}{{ f.contact_maps_url }}{% else %}https://www.google.com/maps/search/?api=1&query={{ f.contact_address|urlencode }}{% endif %}">{{ f.contact_address }}</a></li>
+                    {% endif %}
+                    {% if f.contact_chat_url %}
+                    <li><span class="material-icons" style="font-size:16px" aria-hidden="true">chat_bubble</span><a class="flink" href="{{ f.contact_chat_url }}" target="_blank" rel="noopener noreferrer">{{ f.contact_chat_label }}</a></li>
+                    {% endif %}
+                </ul>
+            </section>
+
+            <section aria-label="Also from Ruzivoflow">
+                <h3>{{ f.ecosystem_heading }}</h3>
+                {% if f.ecosystem_apps %}
+                    {% for item in f.ecosystem_apps %}{% with app=item.value %}
+                    <article class="mb-4 flex flex-col gap-2 last:mb-0">
+                        <a href="{{ app.websiteUrl }}" target="_blank" rel="noopener noreferrer" aria-label="{{ app.name }} website"
+                           class="inline-flex self-start rounded-[10px] border border-white/12 bg-white px-2.5 py-1.5 text-black transition-opacity hover:opacity-90">
+                            {% if app.logo %}<img src="{{ app.logo.file.url }}" alt="{{ app.name }}" class="block h-7 w-auto max-w-[120px] object-contain" />{% else %}{{ app.name }}{% endif %}
+                        </a>
+                        {% if app.platformLabel %}<div class="text-[0.75rem] text-white/50">{{ app.platformLabel }}</div>{% endif %}
+                        <p class="max-w-[280px] text-[0.86rem] leading-[1.45] text-white/60 max-[600px]:max-w-none">
+                            {{ app.tagline }}{% if app.tagline and app.description %}{% if app.tagline|slice:"-1:" != "." %}.{% endif %} {% endif %}{{ app.description }}
+                        </p>
+                        <div class="flex flex-wrap items-center gap-2 text-[0.86rem]">
+                            {% if app.websiteUrl %}<a class="flink font-semibold !text-white/80 hover:!text-[#ff9800]" href="{{ app.websiteUrl }}" target="_blank" rel="noopener noreferrer">{{ app.websiteLabel|default:"Visit site" }}</a>{% endif %}
+                            {% if app.websiteUrl and app.playStoreUrl %}<span class="select-none opacity-40" aria-hidden="true">·</span>{% endif %}
+                            {% if app.playStoreUrl %}<a class="flink font-semibold !text-white/80 hover:!text-[#ff9800]" href="{{ app.playStoreUrl }}" target="_blank" rel="noopener noreferrer">{{ app.playStoreLabel }}</a>{% endif %}
+                        </div>
+                    </article>
+                    {% endwith %}{% endfor %}
+                {% else %}
+                    <article class="flex flex-col gap-2">
+                        <a href="https://itaplan.ruzivoflow.com/" target="_blank" rel="noopener noreferrer" aria-label="Ita Plan website"
+                           class="inline-flex self-start rounded-[10px] border border-white/12 bg-white px-2.5 py-1.5 transition-opacity hover:opacity-90">
+                            <img src="{% static 'assets/itaplan_logo.png' %}" alt="Ita Plan" class="block h-7 w-auto max-w-[120px] object-contain" />
+                        </a>
+                        <div class="text-[0.75rem] text-white/50">Android · Free on Google Play</div>
+                        <p class="max-w-[280px] text-[0.86rem] leading-[1.45] text-white/60 max-[600px]:max-w-none">
+                            Offline-first productivity. Notes, checklists, contacts, and quotations — private on your device.
+                        </p>
+                        <div class="flex flex-wrap items-center gap-2 text-[0.86rem]">
+                            <a class="flink font-semibold !text-white/80 hover:!text-[#ff9800]" href="https://itaplan.ruzivoflow.com/" target="_blank" rel="noopener noreferrer">Visit site</a>
+                            <span class="select-none opacity-40" aria-hidden="true">·</span>
+                            <a class="flink font-semibold !text-white/80 hover:!text-[#ff9800]" href="https://play.google.com/store/apps/details?id=com.itaplan.app" target="_blank" rel="noopener noreferrer">Google Play</a>
+                        </div>
+                    </article>
+                {% endif %}
+            </section>
+        </div>
+
+        <div class="mt-6 flex flex-col items-start gap-3 border-t border-white/6 pt-4 min-[601px]:flex-row min-[601px]:items-center min-[601px]:justify-between">
+            <div class="text-[0.84rem] tracking-[0.15px] text-white/55">{{ f.copyright_line }}</div>
+        </div>
+    </div>
+</footer>
+{% endwith %}

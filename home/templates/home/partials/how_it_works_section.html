@@ -1,0 +1,37 @@
+{% with s=page.howItWorks.0.value %}
+{% if s %}
+<section class="px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]">
+    <div class="mx-auto max-w-[1200px]">
+        {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle %}
+
+        <div class="flex flex-col items-center gap-7 min-[900px]:flex-row min-[900px]:gap-10">
+            {% if s.image %}
+            <img data-reveal src="{{ s.image.file.url }}" alt="" aria-hidden="true" loading="lazy"
+                 class="w-[min(280px,60vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[900px]:w-[260px] min-[900px]:shrink-0" />
+            {% endif %}
+
+            {# Vertical list with down arrows on phones, a row with right arrows from 900px. #}
+            <ol class="flex w-full flex-col gap-1 min-[900px]:flex-row min-[900px]:items-start min-[900px]:gap-0">
+                {% for step in s.items %}
+                <li data-reveal="{% widthratio forloop.counter0 1 90 %}"
+                    class="group relative flex items-center gap-[18px] px-1 py-4 min-[900px]:flex-1 min-[900px]:flex-col min-[900px]:px-3.5 min-[900px]:py-1 min-[900px]:text-center">
+                    <div class="relative inline-flex size-14 shrink-0 items-center justify-center rounded-full border border-[#ff9800]/30 bg-[#ff9800]/12 text-[#ff9800] transition duration-[220ms] group-hover:scale-[1.08] group-hover:shadow-[0_0_0_6px_rgba(255,152,0,0.08)]">
+                        <span class="material-icons" style="font-size:22px" aria-hidden="true">{{ step.icon }}</span>
+                        <span class="absolute -top-1.5 -right-1.5 inline-flex size-5 items-center justify-center rounded-full bg-[#ff9800] text-[0.68rem] font-extrabold text-[#1d1d1d]">{{ forloop.counter }}</span>
+                    </div>
+                    <div>
+                        <h3 class="mb-1 text-[1.05rem] font-extrabold text-white/95">{{ step.title }}</h3>
+                        <p class="text-[0.9rem] leading-normal text-white/60">{{ step.description }}</p>
+                    </div>
+                    {% if not forloop.last %}
+                    <span class="material-icons absolute -bottom-1.5 left-[22px] text-[#ff9800]/45 min-[900px]:hidden" style="font-size:20px" aria-hidden="true">arrow_downward</span>
+                    <span class="material-icons absolute top-[26px] -right-4 hidden text-[#ff9800]/45 min-[900px]:inline-flex" style="font-size:20px" aria-hidden="true">arrow_forward</span>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ol>
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endwith %}

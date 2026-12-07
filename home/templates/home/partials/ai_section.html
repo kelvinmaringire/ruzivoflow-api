@@ -1,0 +1,40 @@
+{% with s=page.ai.0.value %}
+{% if s %}
+<section class="px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]">
+    <div class="mx-auto max-w-[1200px]">
+        <div data-reveal
+             class="relative grid grid-cols-1 items-center gap-7 overflow-hidden rounded-3xl border border-white/8 bg-[radial-gradient(720px_360px_at_15%_0%,rgba(255,152,0,0.16),transparent_58%),radial-gradient(560px_320px_at_90%_100%,rgba(0,188,212,0.1),transparent_55%),rgba(255,255,255,0.04)] px-7 py-10 min-[900px]:px-10 min-[900px]:py-12 {% if s.image %}min-[900px]:grid-cols-[1.35fr_0.65fr]{% endif %}">
+            <div>
+                {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle left=True %}
+
+                <div class="-mt-3 grid grid-cols-1 gap-3.5 min-[720px]:grid-cols-2">
+                    {% for item in s.items %}
+                    {# An <a> without href is a plain block, so linked and unlinked cards share markup. #}
+                    <a {% if item.linkHref %}href="{{ item.linkHref }}"{% endif %}
+                       data-reveal="{% widthratio forloop.counter0 1 80 %}"
+                       class="block rounded-2xl border border-white/8 bg-white/4 px-[18px] py-5 transition duration-[220ms] {% if item.linkHref %}hover:-translate-y-1 hover:border-[#ff9800]/35 hover:bg-white/6 motion-reduce:hover:translate-y-0{% endif %}">
+                        <div class="mb-3.5 inline-flex size-[46px] items-center justify-center rounded-[13px] border border-[#ff9800]/25 bg-[#ff9800]/12 text-[#ff9800]">
+                            <span class="material-icons" style="font-size:26px" aria-hidden="true">{{ item.icon }}</span>
+                        </div>
+                        <h3 class="mb-2 text-[1.05rem] font-extrabold text-white/95">{{ item.title }}</h3>
+                        <p class="text-[0.92rem] leading-[1.55] text-white/60">{{ item.description }}</p>
+                        {% if item.linkHref and item.linkLabel %}
+                        <span class="mt-3 inline-flex items-center gap-1.5 text-[0.86rem] font-extrabold text-[#ff9800]">
+                            {{ item.linkLabel }}
+                            <span class="material-icons" style="font-size:16px" aria-hidden="true">arrow_forward</span>
+                        </span>
+                        {% endif %}
+                    </a>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {% if s.image %}
+            <img src="{{ s.image.file.url }}" alt="" aria-hidden="true" loading="lazy"
+                 class="ai-float mx-auto w-[min(280px,70vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[900px]:mx-0 min-[900px]:w-full" />
+            {% endif %}
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endwith %}

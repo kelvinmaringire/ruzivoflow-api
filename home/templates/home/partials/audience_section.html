@@ -1,0 +1,28 @@
+{% with s=page.audiences.0.value %}
+{% if s %}
+<section class="px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]">
+    <div class="mx-auto max-w-[1200px]">
+        <div class="mb-8 grid grid-cols-1 items-center gap-6 {% if s.image %}min-[900px]:grid-cols-[1.1fr_0.9fr]{% endif %}">
+            {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle left=True %}
+            {% if s.image %}
+            <img data-reveal="80" src="{{ s.image.file.url }}" alt="" aria-hidden="true" loading="lazy"
+                 class="mx-auto w-[min(320px,70vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[900px]:mx-0 min-[900px]:w-full" />
+            {% endif %}
+        </div>
+
+        <div class="grid grid-cols-1 gap-[18px] min-[700px]:grid-cols-2 min-[900px]:grid-cols-3">
+            {% for item in s.items %}
+            <article data-reveal="{% widthratio forloop.counter0 1 70 %}"
+                     class="group rounded-2xl border border-white/8 bg-white/4 px-[22px] py-[26px] transition duration-[220ms] hover:-translate-y-1.5 hover:border-[#ff9800]/35 hover:bg-white/6 motion-reduce:hover:translate-y-0">
+                <div class="mb-4 inline-flex size-[52px] items-center justify-center rounded-[14px] border border-[#ff9800]/25 bg-[#ff9800]/12 text-[#ff9800] transition duration-[220ms] group-hover:-rotate-4 group-hover:scale-[1.08]">
+                    <span class="material-icons" style="font-size:28px" aria-hidden="true">{{ item.icon }}</span>
+                </div>
+                <h3 class="mb-2 text-[1.1rem] font-extrabold text-white/95">{{ item.title }}</h3>
+                <p class="text-[0.92rem] leading-[1.55] text-white/60">{{ item.description }}</p>
+            </article>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endwith %}

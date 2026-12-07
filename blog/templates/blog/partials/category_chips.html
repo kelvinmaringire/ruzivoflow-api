@@ -1,0 +1,15 @@
+{% if categories %}
+<div class="mt-12 border-t border-white/8 pt-7">
+    <h2 class="mb-3.5 text-[1.15rem] font-bold text-white/90">{{ heading }}</h2>
+    <div class="flex flex-wrap gap-2.5">
+        {% for cat in categories %}
+        <a href="/blog/category/{{ cat.slug }}" {% if cat.slug == category.slug %}aria-current="page"{% endif %}
+           class="inline-flex items-center gap-2 rounded-full border px-3.5 py-2 text-[0.92rem] font-semibold transition-colors hover:border-[#26a69a]/70 hover:bg-[#26a69a]/18 hover:text-white
+                  {% if cat.slug == category.slug %}border-[#26a69a]/85 bg-[#26a69a]/28 text-white{% else %}border-[#26a69a]/30 bg-[#26a69a]/6 text-[#b2ebe3]{% endif %}">
+            <span>{{ cat.name }}</span>
+            {% if cat.posts_count %}<span class="min-w-[1.4em] rounded-full bg-[#26a69a]/90 px-[7px] py-px text-center text-xs font-bold text-[#06231f]">{{ cat.posts_count }}</span>{% endif %}
+        </a>
+        {% endfor %}
+    </div>
+</div>
+{% endif %}

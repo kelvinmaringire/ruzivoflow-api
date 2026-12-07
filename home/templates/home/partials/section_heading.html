@@ -1,0 +1,10 @@
+{# Shared section heading. Pass eyebrow, heading, subtitle; left=True to left-align. #}
+<div data-reveal class="mb-9 max-w-[640px] {% if not left %}mx-auto text-center{% endif %}">
+    {% if eyebrow %}
+    <div class="mb-2.5 inline-block text-[0.76rem] font-extrabold uppercase tracking-[0.14em] text-[#ff9800]">{{ eyebrow }}</div>
+    {% endif %}
+    <h2 class="bg-linear-to-b from-white to-white/75 bg-clip-text text-[clamp(1.6rem,3.6vw,2.4rem)] font-black leading-[1.15] text-transparent">{{ heading }}</h2>
+    {% if subtitle %}
+    <p class="mt-3.5 text-[1.02rem] leading-[1.65] text-white/70">{{ subtitle }}</p>
+    {% endif %}
+</div>

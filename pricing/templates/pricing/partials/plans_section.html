@@ -1,0 +1,35 @@
+{# Billing toggle and plan cards. Both prices are rendered; Alpine shows the chosen one. #}
+<div x-data="{ interval: 'monthly' }">
+    {% if page.plans %}
+    <div class="mt-2 mb-7 flex flex-col items-center gap-3">
+        <div role="group" aria-label="Billing interval" class="inline-flex gap-1 rounded-full border border-white/10 bg-white/4 p-1">
+            <button type="button" @click="interval = 'monthly'" :aria-pressed="interval === 'monthly'"
+                    class="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2.5 text-[0.9rem] font-bold transition-colors"
+                    :class="interval === 'monthly' ? 'bg-[#ff9800]/18 text-[#ffb74d] shadow-[inset_0_0_0_1px_rgba(255,152,0,0.35)]' : 'text-white/70'">
+                {{ page.billingMonthlyLabel }}
+            </button>
+            <button type="button" @click="interval = 'yearly'" :aria-pressed="interval === 'yearly'"
+                    class="inline-flex cursor-pointer items-center gap-2 rounded-full px-4 py-2.5 text-[0.9rem] font-bold transition-colors"
+                    :class="interval === 'yearly' ? 'bg-[#ff9800]/18 text-[#ffb74d] shadow-[inset_0_0_0_1px_rgba(255,152,0,0.35)]' : 'text-white/70'">
+                {{ page.billingYearlyLabel }}
+                {% if page.yearly_save_hint %}
+                <span class="rounded-full bg-[#38bdf8]/16 px-[7px] py-0.5 text-[0.7rem] font-extrabold uppercase tracking-[0.02em] text-[#7dd3fc]">{{ page.yearly_save_hint }}</span>
+                {% endif %}
+            </button>
+        </div>
+        {% if page.billingNote %}
+        <p class="text-center text-[0.85rem] text-white/50">{{ page.billingNote }}</p>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <section aria-label="Pricing plans" class="grid grid-cols-1 items-stretch gap-[18px] min-[900px]:grid-cols-3 min-[900px]:gap-5">
+        {% for item in page.plans %}
+            {% include "pricing/partials/plan_card.html" with plan=item.value %}
+        {% endfor %}
+    </section>
+
+    {% if page.comparisonNote %}
+    <p class="mx-auto mt-[22px] max-w-[52em] text-center text-[0.85rem] leading-[1.55] text-white/50">{{ page.comparisonNote }}</p>
+    {% endif %}
+</div>

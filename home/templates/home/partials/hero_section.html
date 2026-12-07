@@ -1,0 +1,67 @@
+{% load wagtailcore_tags %}
+{# Content comes from the HomePage "hero" and "download" blocks in Wagtail. #}
+{% with hero=page.hero.0.value download=page.download.0.value %}
+{% if hero %}
+<section id="hero-section" class="hero px-4 pt-32 pb-14 lg:pt-40 lg:pb-20">
+    <div class="hero-content w-full max-w-[1200px] p-0">
+        <div class="grid w-full items-center gap-7 lg:grid-cols-[1.1fr_0.9fr] lg:gap-9">
+            <div class="max-w-[640px]">
+                <h1 class="bg-linear-to-b from-[#ff9800] to-white/90 bg-clip-text pb-1 text-[clamp(2rem,5.2vw,3.5rem)] font-black leading-[1.05] text-transparent">
+                    {{ hero.heroTitle }}
+                </h1>
+
+                {% if hero.heroTagline %}
+                <p class="mt-3.5 max-w-[38em] text-[clamp(1rem,2.1vw,1.3rem)] font-bold leading-snug text-white/90">
+                    {{ hero.heroTagline }}
+                </p>
+                {% endif %}
+
+                <div class="text-[1.05rem] leading-[1.7] text-white/70 [&_a]:link [&_ol]:list-decimal [&_ol]:pl-5 [&_ul]:list-disc [&_ul]:pl-5 [&_p+p]:mt-3
+                            {% if hero.heroTagline %}mt-3.5 border-t border-white/10 pt-3.5{% else %}mt-4{% endif %}">
+                    {{ hero.heroSubtitle }}
+                </div>
+
+                <div class="mt-5 flex flex-col items-start gap-2.5 lg:flex-row lg:items-center lg:gap-3">
+                    {% if hero.heroOutlineButtonTitle and hero.heroOutlineButtonHref %}
+                    <a href="{{ hero.heroOutlineButtonHref }}"
+                       {% if hero.heroOutlineButtonAuthenticatedHref %}
+                       data-guest="{{ hero.heroOutlineButtonHref }}" data-member="{{ hero.heroOutlineButtonAuthenticatedHref }}"
+                       :href="$store.auth.signedIn ? $el.dataset.member : $el.dataset.guest"
+                       {% endif %}
+                       class="btn btn-outline btn-primary rounded-full font-extrabold shadow-[0_12px_28px_rgba(255,152,0,0.18)]">
+                        {{ hero.heroOutlineButtonTitle }}
+                        {% if hero.heroOutlineButtonIcon %}<span class="material-icons" aria-hidden="true">{{ hero.heroOutlineButtonIcon }}</span>{% endif %}
+                    </a>
+                    {% endif %}
+
+                    {% if hero.heroFlatButtonTitle and hero.heroFlatButtonHref %}
+                    <a href="{{ hero.heroFlatButtonHref }}" class="btn btn-ghost rounded-full border-white/15 bg-white/5 font-extrabold text-white/85">
+                        {{ hero.heroFlatButtonTitle }}
+                        {% if hero.heroFlatButtonIcon %}<span class="material-icons" aria-hidden="true">{{ hero.heroFlatButtonIcon }}</span>{% endif %}
+                    </a>
+                    {% endif %}
+                </div>
+
+                {# Scrolls to the download section; downloads directly while that section isn't on the page. #}
+                {% if hero.heroDesktopButtonTitle %}{% if download.installer or download.fallbackUrl %}
+                <a href="{% if download.installer %}{{ download.installer.url }}{% else %}{{ download.fallbackUrl }}{% endif %}"
+                   data-target="{{ hero.heroDesktopButtonTarget|default:'desktop-app' }}"
+                   @click="const t = document.getElementById($el.dataset.target); if (t) { $event.preventDefault(); t.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }"
+                   class="btn mt-3.5 rounded-full border-[#0078d4]/45 bg-[#0078d4]/10 font-extrabold text-white/90 hover:border-[#0078d4]/75 hover:bg-[#0078d4]/20">
+                    <svg viewBox="0 0 24 24" class="size-[17px]" aria-hidden="true"><path fill="#0078D4" d="M2.4 3.6 11.2 2.4v9.05H2.4zm10-1.35L22.4 1v10.45h-10zM2.4 12.55h8.8v9.05L2.4 20.4zm10 0h10V23l-10-1.25z"/></svg>
+                    {{ hero.heroDesktopButtonTitle }}
+                    <span class="material-icons text-white/55" aria-hidden="true">expand_more</span>
+                </a>
+                {% endif %}{% endif %}
+            </div>
+
+            <div class="flex items-center justify-center">
+                {% if hero.heroImage %}
+                <img src="{{ hero.heroImage.file.url }}" alt="{{ hero.heroImage.title }}" class="hero-bounce w-[min(520px,92vw)] h-auto" onerror="this.style.display='none'" />
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endwith %}

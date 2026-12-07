@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{{ page.title }} · Ruzivoflow Documentation{% endblock %}
+{% block body_class %}template-documentation{% endblock %}
+
+{% block extra_head %}
+<meta name="description" content="{{ page.description }}" />
+<link rel="canonical" href="{{ canonical_url }}" />
+{# Machine-readable copies of this page, for LLM / RAG loaders #}
+<link rel="alternate" type="text/markdown" href="{{ markdown_url }}" title="{{ page.title }} (Markdown)" />
+<link rel="alternate" type="text/plain" href="/documentation/llms.txt" title="llms.txt" />
+<link rel="sitemap" type="application/xml" href="/documentation/sitemap.xml" />
+<meta property="og:title" content="{{ page.title }} · Ruzivoflow Documentation" />
+<meta property="og:description" content="{{ page.description }}" />
+<meta property="og:type" content="article" />
+<link rel="stylesheet" type="text/css" href="{% static 'css/documentation.css' %}?v=4" />
+{% endblock %}
+
+{% block content %}
+<div class="doc-shell" x-data="{ nav: false }" @keydown.escape.window="nav = false">
+
+    {# Mobile: bar that opens the docs sidebar as a drawer #}
+    <div class="doc-mobilebar">
+        <button type="button" class="btn btn-ghost btn-sm gap-1.5" @click="nav = true" aria-controls="doc-sidebar" :aria-expanded="nav">
+            <span class="material-icons" aria-hidden="true">menu_book</span>Menu
+        </button>
+        <span class="truncate text-sm text-white/60">{{ page.meta.section_title }} · {{ page.title }}</span>
+    </div>
+    <div class="doc-scrim" x-show="nav" x-cloak x-transition.opacity @click="nav = false"></div>
+
+    <aside id="doc-sidebar" class="doc-sidebar" :class="nav && 'is-open'" aria-label="Documentation">
+        {% include "documentation/_sidebar.html" %}
+    </aside>
+
+    <div class="doc-main" id="doc-main">
+        <article class="doc-article" data-doc-id="{{ page.key }}">
+            <nav class="doc-breadcrumb" aria-label="Breadcrumb">
+                <a href="/documentation/">Docs</a>
+                <span class="material-icons" aria-hidden="true">chevron_right</span>
+                {% if page.is_node %}
+                    <a href="/documentation/node-reference/">Node Reference</a>
+                    <span class="material-icons" aria-hidden="true">chevron_right</span>
+                    <span>{{ page.category }}</span>
+                {% else %}
+                    <span>{{ page.meta.section_title }}</span>
+                {% endif %}
+            </nav>
+
+            {% block prose %}
+            <div class="doc-prose">
+                {% if node_icon %}
+                {# Node pages: the editor's node icon beside the title #}
+                <header class="doc-nodehead">
+                    <span class="doc-nodecard__icon doc-nodehead__icon" aria-hidden="true">
+                        {% if node_icon.icon_url %}
+                        <img src="{{ node_icon.icon_url }}" alt="" width="34" height="34" />
+                        {% else %}
+                        <span class="material-icons">{{ node_icon.fallback_icon }}</span>
+                        {% endif %}
+                    </span>
+                    <h1 id="{{ page.slug }}">{{ page.title }}</h1>
+                </header>
+                {{ page.body_html|safe }}
+                {% else %}
+                {{ page.html|safe }}
+                {% endif %}
+            </div>
+            {% endblock %}
+
+            <p class="doc-source">
+                <span class="material-icons" aria-hidden="true">description</span>
+                <a href="{{ page.md_url }}">View as Markdown</a>
+                {% if page.meta.last_updated %}<span>· Updated {{ page.meta.last_updated }}</span>{% endif %}
+            </p>
+
+            {% include "documentation/_pager.html" %}
+        </article>
+    </div>
+
+    <nav class="doc-toc" aria-label="On this page">
+        {% block toc %}
+        {% if page.toc %}
+        <p class="doc-toc__title">On this page</p>
+        <ul>
+            {% for item in page.toc %}
+            <li><a href="#{{ item.id }}" data-toc-link="{{ item.id }}">{{ item.title }}</a></li>
+            {% endfor %}
+        </ul>
+        {% endif %}
+        {% endblock %}
+    </nav>
+</div>
+
+{# Full-size screenshot viewer #}
+<dialog id="doc-zoom" class="doc-zoom" aria-label="Screenshot">
+    <form method="dialog"><button class="btn btn-circle btn-ghost doc-zoom__close" aria-label="Close"><span class="material-icons" aria-hidden="true">close</span></button></form>
+    <img alt="" />
+</dialog>
+{% endblock %}
+
+{% block extra_js %}
+<script src="{% static 'js/documentation.js' %}?v=1"></script>
+{% endblock %}

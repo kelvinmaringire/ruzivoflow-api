@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block body_class %}template-pricingpage{% endblock %}
+
+{# Django twin of ruzivoflow-web/src/pages/PricingPage.vue. All copy comes from the Wagtail Pricing page. #}
+{% block content %}
+<div class="mx-auto max-w-[1200px] px-4 pt-[108px] pb-14 min-[900px]:px-[18px] min-[900px]:pt-[120px] min-[900px]:pb-[72px]">
+    {% if page %}
+        {% include "pricing/partials/hero_section.html" %}
+        {% include "pricing/partials/plans_section.html" %}
+        {% include "pricing/partials/faq_section.html" %}
+        {# Same section as the home page, so a new desktop build is published once. #}
+        {% include "home/partials/download_section.html" with page=home_page flush=True %}
+        {% include "pricing/partials/bottom_cta_section.html" %}
+    {% else %}
+        <div class="flex flex-col items-center gap-3.5 pt-20 text-center">
+            <span class="material-icons text-[#ffa726]" style="font-size:40px" aria-hidden="true">cloud_off</span>
+            <p class="max-w-[34em] leading-relaxed text-white/70">We couldn't load the pricing plans right now. Please try again in a moment.</p>
+        </div>
+    {% endif %}
+</div>
+{% endblock content %}

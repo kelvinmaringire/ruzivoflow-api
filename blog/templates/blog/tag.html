@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}{{ tag.name }} · Blog{% endblock %}
+{% block body_class %}template-blog{% endblock %}
+{% block extra_head %}
+<meta name="description" content="Browse posts tagged with {{ tag.name }}" />
+{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-[1200px] px-4 pt-[108px] pb-14">
+    <header class="mb-12 text-center">
+        <span class="mb-4 inline-flex items-center gap-2 rounded-full bg-[#616161] px-4 py-2 text-lg text-white">
+            <span class="material-icons" aria-hidden="true">label</span>{{ tag.name }}
+        </span>
+        <h1 class="mb-4 text-5xl">{{ tag.name }}</h1>
+        <p class="text-white/60">Posts tagged with {{ tag.name }}</p>
+    </header>
+
+    {% if posts %}
+        {% include "blog/partials/post_grid.html" with heading="Articles" %}
+    {% else %}
+        {% include "blog/partials/empty.html" with message="No posts with this tag" %}
+    {% endif %}
+</div>
+{% endblock content %}

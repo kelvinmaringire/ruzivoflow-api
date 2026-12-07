@@ -1,0 +1,41 @@
+{% if page.services %}
+<section aria-label="Services" class="pt-10 pb-2">
+    <div class="grid grid-cols-1 items-center gap-5 {% if page.servicesImage %}min-[1000px]:grid-cols-[1.4fr_0.6fr]{% endif %}">
+        {% if page.servicesTitle %}
+            {% include "home/partials/section_heading.html" with heading=page.servicesTitle subtitle=page.servicesSubtitle left=True %}
+        {% endif %}
+        {% if page.servicesImage %}
+        <img src="{{ page.servicesImage.file.url }}" alt="{{ page.servicesImageAlt }}" {% if not page.servicesImageAlt %}aria-hidden="true"{% endif %}
+             loading="lazy" class="mx-auto block h-auto w-[min(300px,70vw)] min-[1000px]:mx-0 min-[1000px]:w-full" />
+        {% endif %}
+    </div>
+
+    <div class="grid grid-cols-1 gap-[18px] min-[700px]:grid-cols-2 min-[1000px]:grid-cols-3">
+        {% for item in page.services %}{% with service=item.value %}
+        <article data-reveal="{% widthratio forloop.counter0 1 60 %}"
+                 class="flex flex-col rounded-[18px] border border-white/7 bg-white/3 px-5 py-[22px] transition duration-200 hover:-translate-y-[3px] hover:border-[#ff9800]/30 hover:bg-white/5 motion-reduce:transition-none motion-reduce:hover:translate-y-0">
+            <span class="inline-flex size-[46px] items-center justify-center rounded-[14px] bg-[#ff9800]/12 text-[#ff9800]">
+                <span class="material-icons" style="font-size:24px" aria-hidden="true">{{ service.icon|default:"category" }}</span>
+            </span>
+            <h3 class="mt-4 text-[1.14rem] font-extrabold leading-[1.3] text-white/95">{{ service.title }}</h3>
+            {% if service.description %}
+            <p class="mt-2.5 text-[0.94rem] leading-relaxed text-white/65">{{ service.description }}</p>
+            {% endif %}
+            {% if service.bulletsTitle %}
+            <p class="mt-[18px] text-[0.76rem] font-extrabold uppercase tracking-[0.1em] text-white/50">{{ service.bulletsTitle }}:</p>
+            {% endif %}
+            {% if service.bullets %}
+            <ul class="mt-2.5 flex flex-col gap-[7px]">
+                {% for bullet in service.bullets %}
+                <li class="flex items-start gap-[9px] text-[0.9rem] leading-[1.45] text-white/75">
+                    <span class="material-icons mt-0.5 shrink-0 text-[#ff9800]" style="font-size:16px" aria-hidden="true">check</span>
+                    <span>{{ bullet }}</span>
+                </li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </article>
+        {% endwith %}{% endfor %}
+    </div>
+</section>
+{% endif %}

@@ -1,0 +1,27 @@
+{% with s=page.popularNodes.0.value %}
+{% if s %}
+<section class="px-4 py-16 min-[900px]:px-[18px] min-[900px]:py-[92px]">
+    <div class="mx-auto max-w-[1200px]">
+        {% include "home/partials/section_heading.html" with eyebrow=s.eyebrow heading=s.title subtitle=s.subtitle %}
+
+        {% if s.image %}
+        <img data-reveal src="{{ s.image.file.url }}" alt="" aria-hidden="true" loading="lazy"
+             class="mx-auto mb-7 block w-[min(360px,80vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)]" />
+        {% endif %}
+
+        <div class="grid grid-cols-2 gap-3.5 min-[640px]:grid-cols-3 min-[960px]:grid-cols-4">
+            {% for node in s.items %}
+            <article data-reveal="{% widthratio forloop.counter0 1 55 %}"
+                     class="flex flex-col items-start gap-2.5 rounded-[14px] border border-white/8 bg-white/4 px-[18px] py-5 transition duration-[220ms] hover:-translate-y-[5px] hover:scale-[1.01] hover:border-[#ff9800]/40 hover:bg-white/6 motion-reduce:hover:translate-y-0">
+                <div class="inline-flex size-[46px] items-center justify-center rounded-xl bg-linear-135 from-[#ff9800] to-[#e65100] text-white shadow-[0_10px_22px_rgba(255,152,0,0.22)]">
+                    <span class="material-icons" style="font-size:24px" aria-hidden="true">{{ node.icon }}</span>
+                </div>
+                <h3 class="text-[0.98rem] font-extrabold text-white/95">{{ node.title }}</h3>
+                <span class="text-[0.74rem] font-bold uppercase tracking-[0.04em] text-white/45">{{ node.category }}</span>
+            </article>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+{% endif %}
+{% endwith %}

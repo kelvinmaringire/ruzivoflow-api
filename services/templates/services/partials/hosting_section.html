@@ -1,0 +1,65 @@
+{# Docker hosting: a product, not a service line, so deliberately set apart. #}
+{% load wagtailsettings_tags %}
+{% get_settings %}
+{% if page.hostingTitle or page.hostingBody or page.hostingFeatures %}
+<section aria-labelledby="services-hosting-title"
+         class="mt-[52px] rounded-[22px] border border-[#ff9800]/30 bg-[linear-gradient(160deg,rgba(255,152,0,0.1),rgba(255,255,255,0.03)_60%)] px-6 py-[34px] shadow-[0_22px_60px_rgba(255,152,0,0.07)] min-[700px]:px-[34px] min-[700px]:py-10">
+    <div class="grid grid-cols-1 items-center gap-[26px] {% if page.hostingImage %}min-[1000px]:grid-cols-[1.15fr_0.85fr] min-[1000px]:gap-10{% endif %}">
+        <div>
+            {% if page.hostingEyebrow %}
+            <div class="mb-2.5 inline-block text-[0.76rem] font-extrabold uppercase tracking-[0.14em] text-[#ff9800]">{{ page.hostingEyebrow }}</div>
+            {% endif %}
+            {% if page.hostingTitle %}
+            <h2 id="services-hosting-title" class="text-[clamp(1.6rem,3.6vw,2.4rem)] font-black leading-[1.15] text-white/95">{{ page.hostingTitle }}</h2>
+            {% endif %}
+            {% if page.hostingTagline %}
+            <p class="mt-3 text-[clamp(1.02rem,2vw,1.24rem)] font-extrabold text-[#ffb74d]">{{ page.hostingTagline }}</p>
+            {% endif %}
+            {% if page.hostingBody %}
+            <p class="mt-3.5 max-w-[62ch] leading-[1.68] text-white/70">{{ page.hostingBody }}</p>
+            {% endif %}
+        </div>
+
+        {% if page.hostingImage %}
+        <div>
+            <img src="{{ page.hostingImage.file.url }}" alt="{{ page.hostingImageAlt }}" {% if not page.hostingImageAlt %}aria-hidden="true"{% endif %}
+                 loading="lazy" class="mx-auto block h-auto w-[min(380px,78vw)] drop-shadow-[0_18px_30px_rgba(0,0,0,0.35)] min-[1000px]:mx-0 min-[1000px]:w-full" />
+        </div>
+        {% endif %}
+    </div>
+
+    {% if page.hostingFeatures %}
+    <div class="mt-[30px] border-t border-white/8 pt-[26px]">
+        {% if page.hostingFeaturesTitle %}
+        <h3 class="mb-4 text-[0.78rem] font-extrabold uppercase tracking-[0.12em] text-white/50">{{ page.hostingFeaturesTitle }}</h3>
+        {% endif %}
+        <ul class="grid grid-cols-1 gap-2.5 min-[700px]:grid-cols-2 min-[1000px]:grid-cols-3">
+            {% for item in page.hostingFeatures %}
+            <li class="flex items-center gap-2.5 rounded-xl border border-white/6 bg-white/4 px-3.5 py-2.5 text-[0.92rem] text-white/80">
+                <span class="material-icons shrink-0 text-[#ff9800]" style="font-size:18px" aria-hidden="true">{% firstof item.value.icon page.hostingFeatureIcon %}</span>
+                <span>{{ item.value.text }}</span>
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
+
+    {% if page.hostingClosingLine %}
+    <p class="mt-[26px] text-[1.06rem] font-bold text-white/90">{{ page.hostingClosingLine }}</p>
+    {% endif %}
+
+    {% if page.hostingCtaButtons %}
+    <div class="mt-[18px] flex flex-wrap gap-3">
+        {# "tawk" buttons open the chat widget (base.html); the hosted chat page is the fallback if it hasn't loaded. #}
+        {% for item in page.hostingCtaButtons %}{% with button=item.value %}
+        <a {% if button.action == "tawk" %}href="{{ settings.home.FooterSettings.contact_chat_url|default:'https://tawk.to/chat/69ef786dfac2aa1c33941ce2/1jn7msrj6' }}" target="_blank" rel="noopener noreferrer" data-tawk-open{% else %}href="{{ button.href }}"{% endif %}
+           {% if button.audience == "authenticated" %}x-show="$store.auth.signedIn" x-cloak{% elif button.audience == "anonymous" %}x-show="!$store.auth.signedIn"{% endif %}
+           class="btn rounded-full font-bold {% if button.kind == 'outline' %}btn-outline border-white/40 text-white/80 hover:bg-white/10{% elif button.kind == 'accent' %}btn-accent{% else %}btn-primary{% endif %}">
+            {% if button.icon %}<span class="material-icons" aria-hidden="true">{{ button.icon }}</span>{% endif %}
+            {{ button.label }}
+        </a>
+        {% endwith %}{% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endif %}
