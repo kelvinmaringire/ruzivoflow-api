@@ -46,6 +46,7 @@ jobs:
             -e POSTGRES_PASSWORD=postgres \
             -e POSTGRES_DB=ruzivoflow_test \
             -e DJANGO_SECRET_KEY=ci-test-secret-key \
+            -e FRONTEND_URL=http://localhost:9000 \
             ruzivoflow-backend:ci \
             python manage.py check
 
@@ -59,6 +60,7 @@ jobs:
             -e POSTGRES_PASSWORD=postgres \
             -e POSTGRES_DB=ruzivoflow_test \
             -e DJANGO_SECRET_KEY=ci-test-secret-key \
+            -e FRONTEND_URL=http://localhost:9000 \
             ruzivoflow-backend:ci \
             python manage.py makemigrations --check --dry-run
 
@@ -72,5 +74,6 @@ jobs:
             -e POSTGRES_PASSWORD=postgres \
             -e POSTGRES_DB=ruzivoflow_test \
             -e DJANGO_SECRET_KEY=ci-test-secret-key \
+            -e FRONTEND_URL=http://localhost:9000 \
             ruzivoflow-backend:ci \
             python manage.py test
