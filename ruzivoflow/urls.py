@@ -2,6 +2,7 @@ from django.conf import settings
 from django.urls import include, path
 from django.contrib import admin
 from django.views.decorators.cache import cache_control
+from django.views.generic import RedirectView
 from django.views.static import serve
 import os  # Add this import
 
@@ -94,6 +95,19 @@ urlpatterns += [
     path('blog', include('blog.page_urls')),
     path('documentation', documentation_home, name='documentation'),
     path('documentation/', include('documentation.urls')),
-    path('app/', serve_spa, name='spa'),
-    path('app/<path:path>', serve_spa),  # Client-side SPA routes
+    # Vue SPA. These prefixes mirror the SPA's own routes
+    # (ruzivoflow-web/src/router/routes.js), so the dev server on :9000 and this
+    # app serve the application at identical URLs. The marketing nav already
+    # links to /auth/login and /dashboard, and allauth redirects to
+    # {FRONTEND_URL}/auth/social/callback.
+    path('auth/', RedirectView.as_view(url='/auth/login', permanent=False)),
+    path('auth/<path:path>', serve_spa, name='spa-auth'),
+    path('dashboard', serve_spa, name='spa'),
+    path('dashboard/', serve_spa),
+    path('dashboard/<path:path>', serve_spa),
+
+    # The SPA used to be mounted at /app/, which never matched a client-side
+    # route and so always rendered the SPA's own 404. Keep old links working.
+    path('app/', RedirectView.as_view(url='/dashboard', permanent=False)),
+    path('app/<path:path>', RedirectView.as_view(url='/dashboard', permanent=False)),
 ]
