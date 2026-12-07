@@ -1,78 +1,101 @@
 from os.path import basename, splitext
+from rest_framework import serializers
 from rest_framework.serializers import Field
 
-from wagtail.images.blocks import ImageChooserBlock
+
+def image_payload(image, request):
+    """Shape a Wagtail image the way the frontend expects, or None when unset."""
+    if not image:
+        return None
+
+    filename, _extension = splitext(image.file.name)
+    return {
+        "image": request.build_absolute_uri(image.file.url) if request else image.file.url,
+        "name": basename(filename),
+    }
 
 
-class ImageSerializedField(Field):
+def _human_size(num_bytes):
+    """1234567 -> '1.2 MB'. Sizes here are installer-scale, so MB/GB is enough."""
+    if not num_bytes:
+        return ""
+
+    size = float(num_bytes)
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            if unit == "bytes":
+                return f"{int(size)} bytes"
+            return f"{size:.1f} {unit}"
+        size /= 1024
+
+    return ""
+
+
+def document_payload(document, request):
+    """Shape a Wagtail document as a download link, or None when unset.
+
+    `document.url` points at Wagtail's serve view, which answers with
+    `Content-Disposition: attachment` — so the browser downloads the installer
+    instead of trying to display it.
+    """
+    if not document:
+        return None
+
+    try:
+        size = document.file.size
+    except (OSError, ValueError):
+        # File missing from storage — still return the link rather than 500.
+        size = 0
+
+    return {
+        "url": request.build_absolute_uri(document.url) if request else document.url,
+        "filename": document.filename,
+        "size": size,
+        "sizeLabel": _human_size(size),
+    }
+
+
+class HeroBlockField(Field):
     def to_representation(self, value):
-        request = self.context.get('request')
-        filename, extension = splitext(value.file.name)
-        filename_without_extension = basename(filename)
-        return {
-            "image": request.build_absolute_uri(value.file.url),
-            "name": filename_without_extension
-        }
-
-class PortfolioItemBlockField(Field):
-    def to_representation(self, value):
-        request = self.context.get('request')
+        request = self.context.get("request")
         data = []
 
         for item in value:
+            block = item.value
             item_data = {
-                'name': item.value['name'],
-                'client': item.value['client'],
-                'platform': item.value['platform'],
-                'description': str(item.value['description']),
-                'technologies': [tech['name'] for tech in item.value['technologies']],
-                'website_url': item.value.get('website_url'),
-                'play_store_url': item.value.get('play_store_url'),
-                'app_store_url': item.value.get('app_store_url'),
-                'year': item.value['year'],
+                "heroTitle": block.get("heroTitle"),
+                "heroTagline": block.get("heroTagline"),
+                "heroSubtitle": str(block.get("heroSubtitle") or ""),
+                "heroOutlineButtonTitle": block.get("heroOutlineButtonTitle"),
+                "heroOutlineButtonHref": block.get("heroOutlineButtonHref"),
+                "heroOutlineButtonAuthenticatedHref": block.get("heroOutlineButtonAuthenticatedHref"),
+                "heroOutlineButtonIcon": block.get("heroOutlineButtonIcon") or "",
+                "heroFlatButtonTitle": block.get("heroFlatButtonTitle"),
+                "heroFlatButtonHref": block.get("heroFlatButtonHref"),
+                "heroFlatButtonIcon": block.get("heroFlatButtonIcon") or "",
+                "heroDesktopButtonTitle": block.get("heroDesktopButtonTitle") or "",
+                "heroDesktopButtonTarget": block.get("heroDesktopButtonTarget") or "",
             }
 
-            # Handle client_logo
-            if item.value['client_logo']:
-                filename, extension = splitext(item.value['client_logo'].file.name)
-                item_data['client_logo'] = {
-                    "image": request.build_absolute_uri(item.value['client_logo'].file.url),
-                    "name": basename(filename)
-                }
-
-            # Handle image
-            if item.value['image']:
-                filename, extension = splitext(item.value['image'].file.name)
-                item_data['image'] = {
-                    "image": request.build_absolute_uri(item.value['image'].file.url),
-                    "name": basename(filename)
-                }
+            image = image_payload(block.get("heroImage"), request)
+            if image:
+                item_data["heroImage"] = image
 
             data.append(item_data)
 
         return data
 
 
-class SocialMediaItemBlockField(Field):
+class LegalBlockField(Field):
     def to_representation(self, value):
-        request = self.context.get('request')
         data = []
 
         for item in value:
-            item_data = {
-                'name': item.value['name'],
-                'link': item.value.get('link'),
-            }
-
-            # Handle image
-            if item.value['image']:
-                filename, extension = splitext(item.value['image'].file.name)
-                item_data['image'] = {
-                    "image": request.build_absolute_uri(item.value['image'].file.url),
-                    "name": basename(filename)
-                }
-
-            data.append(item_data)
+            block = item.value
+            data.append({
+                "privacy_policy": str(block.get("privacy_policy") or ""),
+                "terms_of_service": str(block.get("terms_of_service") or ""),
+            })
 
         return data
 
@@ -191,3 +214,70 @@ class ShowcaseField(Field):
             }
 
         return None
+
+
+def _stream_items(stream, keys, request=None, image_keys=()):
+    """Flatten a StreamField of StructBlocks into a list of plain dicts."""
+    items = []
+
+    for item in stream or []:
+        block = item.value
+        entry = {key: block.get(key) for key in keys}
+        for key in image_keys:
+            entry[key] = image_payload(block.get(key), request)
+        items.append(entry)
+
+    return items
+
+
+def footer_payload(footer, request=None):
+    """Shape FooterSettings the way the site footer consumes it."""
+    return {
+        "brand": footer.brand,
+        "tagline": footer.tagline,
+        "copyrightLine": footer.copyright_line,
+        "headings": {
+            "site": footer.site_links_heading,
+            "contact": footer.contact_heading,
+            "ecosystem": footer.ecosystem_heading,
+        },
+        "contact": {
+            "email": footer.contact_email,
+            "phone": footer.contact_phone,
+            "phoneHref": footer.contact_phone_href,
+            "address": footer.contact_address,
+            "mapsUrl": footer.contact_maps_url,
+            "chatLabel": footer.contact_chat_label,
+            "chatUrl": footer.contact_chat_url,
+        },
+        "siteLinks": _stream_items(footer.site_links, ("label", "href")),
+        "socialLinks": _stream_items(footer.social_links, ("name", "url", "icon")),
+        "ecosystemApps": _stream_items(
+            footer.ecosystem_apps,
+            (
+                "name",
+                "platformLabel",
+                "tagline",
+                "description",
+                "websiteUrl",
+                "websiteLabel",
+                "playStoreUrl",
+                "playStoreLabel",
+            ),
+            request=request,
+            image_keys=("logo",),
+        ),
+    }
+
+
+class FooterResponseSerializer(serializers.Serializer):
+    """Documents the /api/home/footer/ response shape for the OpenAPI schema."""
+
+    brand = serializers.CharField()
+    tagline = serializers.CharField()
+    copyrightLine = serializers.CharField()
+    headings = serializers.DictField(child=serializers.CharField())
+    contact = serializers.DictField(child=serializers.CharField())
+    siteLinks = serializers.ListField(child=serializers.DictField())
+    socialLinks = serializers.ListField(child=serializers.DictField())
+    ecosystemApps = serializers.ListField(child=serializers.DictField())

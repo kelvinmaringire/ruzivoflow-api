@@ -5,6 +5,7 @@ from wagtail.images.models import Image
 from wagtail.images.tests.utils import get_test_image_file  # Wagtail helper for test images
 
 from accounts.models import ExtendedUser
+from pricing.models import Plan, Subscription
 
 
 class ExtendedUserModelTest(TestCase):
@@ -62,3 +63,56 @@ class ExtendedUserModelTest(TestCase):
 
         self.assertEqual(profile.pic, image)
         self.assertEqual(profile.pic.title, "Test Image")
+
+    def test_only_one_profile_per_user(self):
+        """The signal fires on creation only - later saves must not add a second row."""
+        self.user.first_name = "John"
+        self.user.save()
+
+        self.assertEqual(ExtendedUser.objects.filter(user=self.user).count(), 1)
+
+    def test_profile_is_removed_with_the_user(self):
+        self.user.delete()
+
+        self.assertFalse(ExtendedUser.objects.filter(pk=self.user.profile.pk).exists())
+
+
+class SubscriptionSyncSignalTest(TestCase):
+    """sync_subscription_plan mirrors an admin's manual profile.plan edit onto
+    pricing.Subscription, which is the row the rest of the app bills against."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="jane", password="pass123")
+        self.profile = self.user.profile
+        self.pro = Plan.objects.get(slug="pro")
+
+    def test_no_subscription_is_created_when_the_profile_first_appears(self):
+        """Signing up is not a subscription event - only an explicit plan change is."""
+        self.assertFalse(Subscription.objects.filter(user=self.user).exists())
+
+    def test_changing_the_plan_creates_a_matching_subscription(self):
+        self.profile.plan = self.pro
+        self.profile.save()
+
+        subscription = Subscription.objects.get(user=self.user)
+        self.assertEqual(subscription.plan, self.pro)
+
+    def test_changing_the_plan_again_updates_the_existing_subscription(self):
+        starter = Plan.objects.get(slug="starter")
+        self.profile.plan = self.pro
+        self.profile.save()
+
+        self.profile.plan = starter
+        self.profile.save()
+
+        self.assertEqual(Subscription.objects.filter(user=self.user).count(), 1)
+        self.assertEqual(Subscription.objects.get(user=self.user).plan, starter)
+
+    def test_clearing_the_plan_leaves_the_subscription_alone(self):
+        self.profile.plan = self.pro
+        self.profile.save()
+
+        self.profile.plan = None
+        self.profile.save()
+
+        self.assertEqual(Subscription.objects.get(user=self.user).plan, self.pro)

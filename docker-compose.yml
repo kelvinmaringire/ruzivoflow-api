@@ -15,6 +15,8 @@ services:
     depends_on:
       db:
         condition: service_healthy # Wait for DB to be healthy before starting web
+      redis:
+        condition: service_healthy
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=traefik_net"
@@ -31,6 +33,8 @@ services:
   db:
     image: postgis/postgis:17-3.5  # PostgreSQL 17 with PostGIS 3.5
     container_name: ruzivoflow_db
+    ports:
+    - "5432:5432"
     # Persistent volume to keep DB data even if container is removed
     volumes:
       - ruzivoflow_db:/var/lib/postgresql/data
@@ -47,7 +51,86 @@ services:
       timeout: 10s         # Max 10 seconds per health check
     restart: unless-stopped  # Restart DB if it crashes   
     networks:
-      - ruzivoflow_net     
+      - ruzivoflow_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: ruzivoflow_redis
+    volumes:
+      - ruzivoflow_redis:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
+
+  celery_worker:
+    build: .
+    container_name: ruzivoflow_celery_worker
+    image: 7612/ruzivoflow-backend:0.1.0
+    entrypoint: []
+    command: ["celery", "-A", "ruzivoflow", "worker", "-l", "warning"]
+    volumes:
+      - .:/app
+      - ruzivoflow_media:/app/media
+    env_file:
+      - .env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+      # Loopback-only rewrite for Get/Rest API when Celery runs in Docker.
+      # https://ruzivoflow.com/... is never rewritten (production request URLs).
+      # Local http://127.0.0.1:8000 or localhost → compose service ``web``.
+      # Host-machine APIs: HTTP_LOOPBACK_REWRITE_HOST=host.docker.internal
+      HTTP_LOOPBACK_REWRITE_HOST: web
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
+
+  celery_beat:
+    build: .
+    container_name: ruzivoflow_celery_beat
+    image: 7612/ruzivoflow-backend:0.1.0
+    entrypoint: []
+    command:
+      [
+        "celery",
+        "-A",
+        "ruzivoflow",
+        "beat",
+        "-l",
+        "warning",
+        "--schedule",
+        "/var/celery/celerybeat-schedule",
+      ]
+    volumes:
+      - .:/app
+      - ruzivoflow_celery_beat:/var/celery
+    env_file:
+      - .env
+    environment:
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - ruzivoflow_net
       
   nginx:
     image: nginx:alpine
@@ -72,28 +155,13 @@ services:
       - ruzivoflow_net   
       - traefik_net
 
-  jupyter:
-    image: jupyter/base-notebook:latest
-    container_name: ruzivoflow_jupyter
-    ports:
-      - "8889:8888"
-    networks:
-      - ruzivoflow_net
-    environment:
-      JUPYTER_ENABLE_LAB: "yes"
-      JUPYTER_PASSWORD: talibk700
-    volumes:
-      - ruzivoflow_notebooks:/home/jovyan/work  
-    command: >
-      start-notebook.sh
-      --NotebookApp.token=''      
-
 # Define named volumes
 volumes:
   ruzivoflow_db:    # Stores PostgreSQL data persistently
   ruzivoflow_static:  # Stores static files persistently
   ruzivoflow_media:   # Stores uploaded media persistently
-  ruzivoflow_notebooks: # Stores Jupyter notebooks persistently
+  ruzivoflow_redis:   # Redis AOF persistence (Celery broker/result backend)
+  ruzivoflow_celery_beat:  # Celery Beat schedule shelve file
 
 networks:
   ruzivoflow_net: 

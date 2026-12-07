@@ -1,10 +1,30 @@
+# WARNING: do not regenerate this file with `pipreqs`. It guesses distribution
+# names from import statements, which invents packages that don't belong here:
+# `from dotenv import ...` became a `dotenv` pin (a deprecated empty shim around
+# python-dotenv, which is already pinned below), and `import
+# rest_framework_simplejwt` became `rest-framework-simplejwt` - a squat on
+# djangorestframework_simplejwt whose own summary reads "PoC of pipreqs
+# dependency confusion", shipping stub TokenObtainPairView/TokenRefreshView
+# classes with an as_view() that returns None. Both are removed; add new
+# dependencies by hand instead.
+#
+# body in memory (unbounded put_nowait), so large uploads OOM-killed the
+# container. uvicorn applies read backpressure and keeps body memory bounded.
+# Serves HTTP + WebSockets. Replaces daphne, which queues the whole request
 anyascii==0.3.3
 asgiref==3.9.1
-beautifulsoup4==4.13.5
+celery==5.5.3
 certifi==2025.8.3
+channels[daphne]==4.3.2
+channels-redis==4.2.1
 charset-normalizer==3.4.3
+contourpy==1.3.3
+croniter==6.0.0
+cycler==0.12.1
 defusedxml==0.7.1
+dj-rest-auth==7.0.1
 Django==5.2.6
+django-allauth==65.3.1
 django-cors-headers==4.9.0
 django-filter==25.1
 django-modelcluster==6.4
@@ -15,12 +35,21 @@ django-tasks==0.8.1
 django-treebeard==4.7.1
 djangorestframework==3.16.1
 djangorestframework_simplejwt==5.5.1
-dotenv==0.9.9
 draftjs_exporter==5.1.0
+drf-spectacular==0.30.0
 et_xmlfile==2.0.0
 filetype==1.2.0
+fonttools==4.63.0
+google-genai==2.8.0
 gunicorn==20.0.4
+httpx==0.28.1
 idna==3.10
+inflection==0.5.1
+joblib==1.5.3
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+kaleido==0.2.1
+kiwisolver==1.5.0
 laces==0.1.2
 lightgbm==4.6.0
 lxml==6.1.1
@@ -33,22 +62,46 @@ packaging==26.0
 pandas==2.3.2
 pillow==11.3.0
 pillow_heif==1.1.0
+plotly==6.7.0
 psycopg2==2.9.10
 pyarrow==23.0.1
 PyJWT==2.10.1
+PyMySQL==1.1.1
+pyparsing==3.3.2
+pypdf==6.6.1
 python-dateutil==2.9.0.post0
+python-docx==1.2.0
 python-dotenv==1.1.1
 pytz==2025.2
+PyYAML==6.0.3
+RapidFuzz==3.14.5
+redis==6.2.0
+referencing==0.37.0
+reportlab==5.0.0
 requests==2.32.5
-rest-framework-simplejwt==0.0.2
+rpds-py==2026.6.3
+scikit-learn==1.9.0
+scipy==1.17.1
 setuptools==80.9.0
 six==1.17.0
-soupsieve==2.8
+spacy==3.8.15
+# The Text Embedding node's semantic provider. Pinned as a wheel URL rather
+# than left to `python -m spacy download`, so a rebuilt image has it without a
+# second post-install step and so the version is pinned like everything else
+# here (the download command resolves "whatever is current", which would let
+# the vectors — and therefore saved workflows' similarity numbers — move under
+# us). ~40MB; the _lg pipeline is the same vectors at 500MB and is not worth
+# the image size. Text Classification's keyword matcher needs no model at all,
+# so this line exists solely for Text Embedding.
+en_core_web_md @ https://github.com/explosion/spacy-models/releases/download/en_core_web_md-3.8.0/en_core_web_md-3.8.0-py3-none-any.whl
+SQLAlchemy==2.0.43
 sqlparse==0.5.3
 telepath==0.3.1
 typing_extensions==4.15.0
 tzdata==2025.2
+uritemplate==4.2.0
 urllib3==2.5.0
+uvicorn[standard]==0.52.1
 wagtail==7.1.1
 wagtail-modeladmin==2.2.0
 wheel==0.45.1

@@ -34,7 +34,7 @@ class PostAdmin(ModelAdmin):
     exclude_from_explorer = False
     list_display = ("title", "get_author_full_name", "category", "status", "views", "created_at", "published_at")
     list_filter = ("status", "category", "tags", "created_at", "published_at")
-    search_fields = ("title", "content", "excerpt", "author__username", "author__first_name", "author__last_name")
+    search_fields = ("title", "content", "author__username", "author__first_name", "author__last_name")
     ordering = ("-created_at",)
     
     def get_author_full_name(self, obj):

@@ -1,172 +1,277 @@
+from datetime import date
+
 from django.db import models
 
 from wagtail.models import Page
-from wagtail.fields import RichTextField, StreamField
+from wagtail.fields import StreamField
 from wagtail.api import APIField
 from wagtail.admin.panels import FieldPanel, MultiFieldPanel
+from wagtail.contrib.settings.models import BaseGenericSetting, register_setting
 
-
-from .streams import ServicesBlock, FeaturesBlock, PortfolioItemBlock, SocialMediaBlock
-from .serializers import ImageSerializedField, PortfolioItemBlockField, SocialMediaItemBlockField
+from .streams import (
+    AiSectionBlock,
+    AudienceSectionBlock,
+    CapabilitiesSectionBlock,
+    DownloadSectionBlock,
+    EcosystemAppBlock,
+    FooterLinkBlock,
+    HeroBlock,
+    HowItWorksSectionBlock,
+    LegalBlock,
+    PainPointsSectionBlock,
+    PopularNodesSectionBlock,
+    ShowcaseBlock,
+    SocialLinkBlock,
+)
+from .serializers import (
+    AiField,
+    AudiencesField,
+    CapabilitiesField,
+    DownloadField,
+    HeroBlockField,
+    HowItWorksField,
+    LegalBlockField,
+    PainPointsField,
+    PopularNodesField,
+    ShowcaseField,
+)
 
 
 class HomePage(Page):
-    heroTitle = models.CharField(max_length=100, blank=False, null=True)
-    heroSubtitle = RichTextField(null=True, blank=False)
-    heroImage = models.ForeignKey(
-        "wagtailimages.Image",
-        null=True,
+    hero = StreamField(
+        [("hero", HeroBlock())],
+        use_json_field=True,
         blank=False,
-        on_delete=models.SET_NULL,
-        related_name="+",
-    )
-    heroOutlineButtonTitle = models.CharField(max_length=100, blank=False, null=True)
-    heroOutlineButtonHref = models.CharField(null=True, blank=False)
-    heroFlatButtonTitle = models.CharField(max_length=100, blank=False, null=True)
-    heroFlatButtonHref = models.CharField(null=True, blank=False)
-
-    services_title = models.CharField(max_length=100, blank=False, null=True)
-    services_subtitle = models.CharField(max_length=150, blank=False, null=True)
-    services = StreamField([
-        ('service', ServicesBlock()),
-    ], use_json_field=True, blank=False, null=True, collapsed=True,)
-
-    editor_title = models.CharField(max_length=100, blank=False, null=True)
-    editor_subtitle = models.CharField(max_length=150, blank=False, null=True)
-    editor_description = models.CharField(max_length=350, blank=False, null=True)
-    editor_top_image_description = models.CharField(max_length=100, blank=False, null=True)
-    editor_top_image = models.ForeignKey(
-        "wagtailimages.Image",
         null=True,
-        blank=False,
-        on_delete=models.SET_NULL,
-        related_name="+",
+        max_num=1,
+        collapsed=True,
     )
-    editor_bottom_image_description = models.CharField(max_length=100, blank=False, null=True)
-    editor_bottom_image = models.ForeignKey(
-        "wagtailimages.Image",
+
+    legal = StreamField(
+        [("legal", LegalBlock())],
+        use_json_field=True,
+        blank=True,
         null=True,
-        blank=False,
-        on_delete=models.SET_NULL,
-        related_name="+",
+        max_num=1,
+        collapsed=True,
     )
-    features = StreamField([
-        ('feature', FeaturesBlock()),
-    ], use_json_field=True, blank=False, null=True, collapsed=True,)
 
-    try_editor_title = models.CharField(max_length=100, blank=False, null=True)
-    try_editor_subtitle = models.CharField(max_length=150, blank=False, null=True)
-    try_editor_subtitle_box = models.CharField(max_length=150, blank=False, null=True)
-    try_editor_subtitle_signup = models.CharField(max_length=150, blank=False, null=True)
-    try_editor_description = models.CharField(max_length=350, blank=False, null=True)
-    try_editor_username = models.CharField(max_length=50, blank=False, null=True)
-    try_editor_password = models.CharField(max_length=50, blank=False, null=True)
+    painPoints = StreamField(
+        [("section", PainPointsSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
 
-    portfolio_title = models.CharField(max_length=100, blank=False, null=True)
-    portfolio_subtitle = models.CharField(max_length=150, blank=False, null=True)
-    portfolio_items = StreamField([
-        ('portfolio_item', PortfolioItemBlock())
-    ], use_json_field=True, blank=False, null=True, collapsed=True,)
+    audiences = StreamField(
+        [("section", AudienceSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
 
-    contact_title = models.CharField(max_length=100, blank=False, null=True)
-    contact_subtitle = models.CharField(max_length=150, blank=False, null=True)
-    contact_box_title = models.CharField(max_length=100, blank=False, null=True)
-    contact_location = models.CharField(max_length=100, blank=False, null=True)
-    contact_email = models.CharField(max_length=50, blank=False, null=True)
-    contact_phone_number = models.CharField(max_length=50, blank=False, null=True)
-    social_media_items = StreamField([
-        ('social_media', SocialMediaBlock()),
-    ], use_json_field=True, blank=False, null=True, collapsed=True,)
+    capabilities = StreamField(
+        [("section", CapabilitiesSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
 
+    howItWorks = StreamField(
+        [("section", HowItWorksSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
 
+    popularNodes = StreamField(
+        [("section", PopularNodesSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
+
+    showcase = StreamField(
+        [("showcase", ShowcaseBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
+
+    ai = StreamField(
+        [("section", AiSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
+
+    download = StreamField(
+        [("section", DownloadSectionBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        max_num=1,
+        collapsed=True,
+    )
 
     content_panels = Page.content_panels + [
         MultiFieldPanel([
-            FieldPanel("heroTitle"),
-            FieldPanel("heroSubtitle"),
-            FieldPanel("heroImage"),
-            FieldPanel("heroOutlineButtonTitle"),
-            FieldPanel("heroOutlineButtonHref"),
-            FieldPanel("heroFlatButtonTitle"),
-            FieldPanel("heroFlatButtonHref"),
+            FieldPanel("hero"),
         ], heading="Hero Options", classname="collapsed", icon="desktop"),
         MultiFieldPanel([
-            FieldPanel("services_title"),
-            FieldPanel("services_subtitle"),
-            FieldPanel("services"),
-        ], heading="Services", classname="collapsed", icon="cogs"),
+            FieldPanel("painPoints"),
+        ], heading="Manual work today", classname="collapsed", icon="warning"),
         MultiFieldPanel([
-            FieldPanel("editor_title"),
-            FieldPanel("editor_subtitle"),
-            FieldPanel("editor_description"),
-            FieldPanel("editor_top_image"),
-            FieldPanel("editor_top_image_description"),
-            FieldPanel("editor_bottom_image"),
-            FieldPanel("editor_bottom_image_description"),
-            FieldPanel("features"),
-        ], heading="Ruzivo Editor", classname="collapsed", icon="image"),
+            FieldPanel("audiences"),
+        ], heading="Audiences", classname="collapsed", icon="group"),
         MultiFieldPanel([
-            FieldPanel("try_editor_title"),
-            FieldPanel("try_editor_subtitle"),
-            FieldPanel("try_editor_subtitle_box"),
-            FieldPanel("try_editor_subtitle_signup"),
-            FieldPanel("try_editor_description"),
-            FieldPanel("try_editor_username"),
-            FieldPanel("try_editor_password"),
-        ], heading="Try Ruzivo Editor", classname="collapsed", icon="crosshairs"),
+            FieldPanel("capabilities"),
+        ], heading="Capabilities", classname="collapsed", icon="cogs"),
         MultiFieldPanel([
-            FieldPanel("portfolio_title"),
-            FieldPanel("portfolio_subtitle"),
-            FieldPanel("portfolio_items"),
-        ], heading="Portfolio", classname="collapsed", icon="doc-full-inverse"),
+            FieldPanel("howItWorks"),
+        ], heading="How It Works", classname="collapsed", icon="order"),
         MultiFieldPanel([
-            FieldPanel("contact_title"),
-            FieldPanel("contact_subtitle"),
-            FieldPanel("contact_box_title"),
-            FieldPanel("contact_location"),
-            FieldPanel("contact_email"),
-            FieldPanel("contact_phone_number"),
-            FieldPanel("social_media_items"),
-        ], heading="Contact", classname="collapsed", icon="mail"),
+            FieldPanel("popularNodes"),
+        ], heading="Popular Nodes", classname="collapsed", icon="thumbtack"),
+        MultiFieldPanel([
+            FieldPanel("showcase"),
+        ], heading="Showcase", classname="collapsed", icon="image"),
+        MultiFieldPanel([
+            FieldPanel("ai"),
+        ], heading="AI Assistant", classname="collapsed", icon="code"),
+        MultiFieldPanel([
+            FieldPanel("download"),
+        ], heading="Desktop Download", classname="collapsed", icon="download"),
+        MultiFieldPanel([
+            FieldPanel("legal"),
+        ], heading="Legal", classname="collapsed", icon="doc-full"),
     ]
 
     api_fields = [
-        APIField('heroTitle'),
-        APIField('heroSubtitle'),
-        APIField('heroImage', serializer=ImageSerializedField()),
-        APIField('heroOutlineButtonTitle'),
-        APIField('heroOutlineButtonHref'),
-        APIField('heroFlatButtonTitle'),
-        APIField('heroFlatButtonHref'),
-        APIField('services_title'),
-        APIField('services_subtitle'),
-        APIField('services'),
-        APIField("editor_title"),
-        APIField("editor_subtitle"),
-        APIField("editor_description"),
-        APIField("editor_top_image", serializer=ImageSerializedField()),
-        APIField("editor_top_image_description"),
-        APIField("editor_bottom_image", serializer=ImageSerializedField()),
-        APIField("editor_bottom_image_description"),
-        APIField("features"),
-        APIField("try_editor_title"),
-        APIField("try_editor_subtitle"),
-        APIField("try_editor_subtitle_box"),
-        APIField("try_editor_subtitle_signup"),
-        APIField("try_editor_description"),
-        APIField("try_editor_username"),
-        APIField("try_editor_password"),
-        APIField("portfolio_title"),
-        APIField("portfolio_subtitle"),
-        APIField("portfolio_items", serializer=PortfolioItemBlockField()),
-        APIField("contact_title"),
-        APIField("contact_subtitle"),
-        APIField("contact_box_title"),
-        APIField("contact_location"),
-        APIField("contact_email"),
-        APIField("contact_phone_number"),
-        APIField("social_media_items", serializer=SocialMediaItemBlockField()),
-
+        APIField("hero", serializer=HeroBlockField()),
+        APIField("painPoints", serializer=PainPointsField()),
+        APIField("audiences", serializer=AudiencesField()),
+        APIField("capabilities", serializer=CapabilitiesField()),
+        APIField("howItWorks", serializer=HowItWorksField()),
+        APIField("popularNodes", serializer=PopularNodesField()),
+        APIField("showcase", serializer=ShowcaseField()),
+        APIField("ai", serializer=AiField()),
+        APIField("download", serializer=DownloadField()),
+        APIField("legal", serializer=LegalBlockField()),
     ]
 
 
+@register_setting(icon="list-ul")
+class FooterSettings(BaseGenericSetting):
+    """Site-wide footer: brand, contact details, link columns, and the apps strip.
+
+    The footer renders on every public page, so it lives in settings rather than
+    on HomePage. Served to the SPA by `/api/home/footer/`.
+    """
+
+    class Meta:
+        verbose_name = "Footer"
+
+    brand = models.CharField(max_length=100, default="Ruzivoflow")
+    tagline = models.CharField(
+        max_length=255,
+        blank=True,
+        default="Visual node editor for data workflows — drag, connect, and run.",
+    )
+    copyright_year = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Leave empty to always show the current year.",
+    )
+    copyright_suffix = models.CharField(max_length=255, blank=True, default="All rights reserved.")
+
+    site_links_heading = models.CharField(max_length=100, blank=True, default="Site")
+    site_links = StreamField(
+        [("link", FooterLinkBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
+
+    contact_heading = models.CharField(max_length=100, blank=True, default="Contact")
+    contact_email = models.EmailField(blank=True, default="ruzivoflow@gmail.com")
+    contact_phone = models.CharField(max_length=50, blank=True, default="065 826 1000")
+    contact_phone_href = models.CharField(max_length=50, blank=True, default="tel:+27658261000")
+    contact_address = models.CharField(
+        max_length=255,
+        blank=True,
+        default="Beach Club, Hermanus, Western Cape, South Africa",
+    )
+    contact_maps_url = models.URLField(
+        max_length=500,
+        blank=True,
+        help_text="Leave empty to link to a Google Maps search for the address.",
+    )
+    contact_chat_label = models.CharField(max_length=100, blank=True, default="Leave us a message")
+    contact_chat_url = models.URLField(max_length=500, blank=True)
+
+    social_links = StreamField(
+        [("social", SocialLinkBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
+
+    ecosystem_heading = models.CharField(max_length=100, blank=True, default="Also from us")
+    ecosystem_apps = StreamField(
+        [("app", EcosystemAppBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+        help_text="Leave empty to keep the built-in apps strip.",
+    )
+
+    panels = [
+        MultiFieldPanel([
+            FieldPanel("brand"),
+            FieldPanel("tagline"),
+            FieldPanel("copyright_year"),
+            FieldPanel("copyright_suffix"),
+        ], heading="Brand"),
+        MultiFieldPanel([
+            FieldPanel("site_links_heading"),
+            FieldPanel("site_links"),
+        ], heading="Site links"),
+        MultiFieldPanel([
+            FieldPanel("contact_heading"),
+            FieldPanel("contact_email"),
+            FieldPanel("contact_phone"),
+            FieldPanel("contact_phone_href"),
+            FieldPanel("contact_address"),
+            FieldPanel("contact_maps_url"),
+            FieldPanel("contact_chat_label"),
+            FieldPanel("contact_chat_url"),
+        ], heading="Contact"),
+        FieldPanel("social_links"),
+        MultiFieldPanel([
+            FieldPanel("ecosystem_heading"),
+            FieldPanel("ecosystem_apps"),
+        ], heading="Also from us"),
+    ]
+
+    @property
+    def copyright_line(self):
+        year = self.copyright_year or date.today().year
+        return " ".join(part for part in (f"© {year} {self.brand}.", self.copyright_suffix) if part)

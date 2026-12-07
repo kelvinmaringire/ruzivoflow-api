@@ -6,6 +6,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+# shellcheck source=rclone-common.sh
+source "$SCRIPT_DIR/rclone-common.sh"
+
 # Configuration (override via env)
 RCLONE_REMOTE="${RCLONE_REMOTE:-gdrive}"
 RCLONE_BASE="${RCLONE_BASE:-Backups}"
@@ -27,12 +30,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Load .env for database credentials
+# Load .env for database credentials (strip CR for Windows-edited files)
+# Parse line-by-line to avoid shell syntax errors from special chars (e.g. parens in values)
 if [ -f .env ]; then
-  set -a
-  # shellcheck source=/dev/null
-  source .env
-  set +a
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    [[ "$line" =~ ^#.*$ ]] && continue
+    [[ -z "$line" ]] && continue
+    if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+    fi
+  done < .env
 fi
 
 if [ -z "${POSTGRES_USER:-}" ] || [ -z "${POSTGRES_DB:-}" ]; then
@@ -76,15 +84,18 @@ cd "$TEMP_DIR"
 zip -rq "../$BACKUP_ZIP" .
 cd "$PROJECT_ROOT"
 
-# 5. Ensure remote path exists
+# 5. Verify Google Drive token (auto-refreshes access token when refresh token is valid)
+ensure_rclone_remote "$RCLONE_REMOTE"
+
+# 6. Ensure remote path exists
 echo "  - Ensuring remote path exists..."
 rclone mkdir "$REMOTE_PATH" 2>/dev/null || true
 
-# 6. Upload
+# 7. Upload
 echo "  - Uploading to $REMOTE_PATH..."
 rclone copy "$BACKUP_ZIP" "$REMOTE_PATH/"
 
-# 7. Retention: keep max MAX_BACKUPS, delete oldest
+# 8. Retention: keep max MAX_BACKUPS, delete oldest
 echo "  - Applying retention (max $MAX_BACKUPS backups)..."
 BACKUP_LIST=$(rclone lsl "$REMOTE_PATH/" 2>/dev/null | sort -k2,4 | awk '{print $NF}' || true)
 COUNT=$(echo "$BACKUP_LIST" | grep -c . 2>/dev/null || echo "0")

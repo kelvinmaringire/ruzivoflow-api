@@ -75,7 +75,9 @@ class NodeModelsTestCase(TestCase):
         self.document = Document.objects.create(title=self.node_item1.html_id, file=image_file)
 
     def test_node_category_creation(self):
-        self.assertEqual(NodeCategory.objects.count(), 1)
+        # Not a global count: migration 0011 seeds the real categories, so the
+        # table is never empty. Assert on the one this test made instead.
+        self.assertEqual(NodeCategory.objects.filter(name="Category 1").count(), 1)
         self.assertEqual(str(self.category), "Category 1")
 
     def test_node_creation(self):
@@ -117,6 +119,57 @@ class NodeModelsTestCase(TestCase):
 
         # NodeItem itself should be deleted
         self.assertFalse(NodeItem.objects.filter(html_id="item1").exists())
+
+    def test_workflow_delete_removes_node_documents_without_calling_node_delete(self):
+        """Workflow CASCADE must not leave parquet/model files when nodes are bulk-deleted."""
+        workflow = Workflow.objects.create(user=self.user, name="WF cleanup")
+        node_item = NodeItem.objects.create(
+            workflow=workflow,
+            node=self.node,
+            original_name="Reader",
+            original_id="read_csv",
+            name="Reader",
+            html_id="wf_parquet_node",
+            type="type1",
+            icon=self.icon_image,
+            response_data={"parquet_file_id": 999},
+        )
+        image_file = get_test_image_file(filename="parquet.bin")
+        doc = Document.objects.create(title="wf_parquet_node", file=image_file)
+        node_item.response_data = {"parquet_file_id": doc.id}
+        node_item.save(update_fields=["response_data"])
+
+        workflow.delete()
+
+        self.assertFalse(Workflow.objects.filter(pk=workflow.pk).exists())
+        self.assertFalse(NodeItem.objects.filter(workflow_id=workflow.pk).exists())
+        self.assertFalse(Connection.objects.filter(workflow_id=workflow.pk).exists())
+        self.assertFalse(Document.objects.filter(title="wf_parquet_node").exists())
+        self.assertFalse(Document.objects.filter(pk=doc.id).exists())
+
+    def test_workflow_delete_removes_graph_document(self):
+        """Deleting a workflow must remove its `{name}_graph.json` snapshot."""
+        from django.core.files.base import ContentFile
+        from node_editor.run_workflow.graph import workflow_graph_document_title
+
+        workflow = Workflow.objects.create(user=self.user, name="My Flow")
+        title = workflow_graph_document_title(workflow)
+        self.assertEqual(title, "my_flow_graph.json")
+
+        payload = (
+            b'{"workflow_id": %d, "workflow_name": "My Flow", "graph": {"nodes": [], "edges": []}}'
+            % workflow.id
+        )
+        Document.objects.create(title=title, file=ContentFile(payload, name=title))
+        Document.objects.create(
+            title=f"wf_{workflow.id}_graph.json",
+            file=ContentFile(payload, name=f"wf_{workflow.id}_graph.json"),
+        )
+
+        workflow.delete()
+
+        self.assertFalse(Document.objects.filter(title=title).exists())
+        self.assertFalse(Document.objects.filter(title=f"wf_{workflow.id}_graph.json").exists())
 
     def test_unique_html_id_constraint(self):
         with self.assertRaises(Exception):

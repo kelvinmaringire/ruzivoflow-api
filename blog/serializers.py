@@ -1,5 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User
+from wagtail.rich_text import expand_db_html
 
 from .models import Category, Tag, Post
 
@@ -44,11 +45,22 @@ class PostSerializer(serializers.ModelSerializer):
     category_detail = CategorySerializer(source='category', read_only=True)
     tags_detail = TagSerializer(source='tags', many=True, read_only=True)
     featured_image_url = serializers.SerializerMethodField()
+    content_html = serializers.SerializerMethodField()
 
     class Meta:
         model = Post
         fields = '__all__'
         read_only_fields = ['author', 'views', 'created_at', 'updated_at', 'published_at']
+
+    def get_content_html(self, obj):
+        """Rich text as the browser needs it.
+
+        `content` stays in Wagtail's database format so writes round-trip
+        losslessly, but that format keeps embeds and internal links as
+        `<embed>`/`<a linktype>` placeholders no browser can render. Expanding
+        them here is what turns an embedded YouTube URL into a real iframe.
+        """
+        return expand_db_html(obj.content or '')
 
     def get_featured_image_url(self, obj):
         if obj.featured_image:
@@ -85,7 +97,7 @@ class PostListSerializer(serializers.ModelSerializer):
         model = Post
         fields = [
             'id', 'title', 'slug', 'author', 'category', 'tags',
-            'featured_image_url', 'excerpt', 'status', 'views',
+            'featured_image_url', 'content', 'status', 'views',
             'created_at', 'updated_at', 'published_at'
         ]
 

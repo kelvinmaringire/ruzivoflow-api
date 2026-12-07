@@ -1,0 +1,3828 @@
+{
+  "_generated_from": "ruzivoflow-web/src/components/Editor/formData.js",
+  "_generated_by": "ruzivoflow-web/scripts/sync-node-schemas.js — do not edit by hand",
+  "node_schemas": [
+    {
+      "id": "read_json",
+      "name": "Read JSON",
+      "version": 1,
+      "category": "Data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "description": "Document ID of the JSON file to read."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      }
+    },
+    {
+      "id": "read_csv",
+      "name": "Read CSV",
+      "version": 1,
+      "category": "Data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "description": "Document ID of the CSV file to read."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      }
+    },
+    {
+      "id": "read_excel",
+      "name": "Read Excel",
+      "version": 1,
+      "category": "Data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "description": "Document ID of the Excel workbook to read."
+          },
+          "sheet_name": {
+            "type": "string",
+            "default": null,
+            "description": "Worksheet to read; falls back to the first sheet if omitted or not found."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      }
+    },
+    {
+      "id": "get_api",
+      "name": "Get API",
+      "version": 1,
+      "category": "Data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "The endpoint to call."
+          },
+          "auth": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "bearer",
+                  "basic",
+                  "apikey",
+                  "oauth"
+                ],
+                "default": "none"
+              },
+              "bearerToken": {
+                "type": "string",
+                "default": ""
+              },
+              "username": {
+                "type": "string",
+                "default": ""
+              },
+              "password": {
+                "type": "string",
+                "default": ""
+              },
+              "apiKey": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "default": ""
+                  },
+                  "value": {
+                    "type": "string",
+                    "default": ""
+                  },
+                  "location": {
+                    "type": "string",
+                    "enum": [
+                      "header",
+                      "query"
+                    ],
+                    "default": "header"
+                  }
+                }
+              },
+              "oauthToken": {
+                "type": "string",
+                "default": ""
+              }
+            },
+            "default": {
+              "type": "none"
+            },
+            "description": "How to authenticate the request."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            },
+            "default": [],
+            "description": "Optional HTTP headers to send with the request."
+          },
+          "queryParams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            },
+            "default": [],
+            "description": "Optional URL query parameters."
+          },
+          "execute_request": {
+            "type": "boolean",
+            "default": false,
+            "description": "Fetch server-side when the workflow runs. Off by default because a manually configured node can already have a browser-fetched response saved; a node created any other way (e.g. by the AI assistant) has no such response and must set this to true or it fails the first time the workflow actually runs."
+          }
+        },
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "id": "read_sql",
+      "name": "Read SQL",
+      "version": 1,
+      "category": "Data",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "db_type": {
+            "type": "string",
+            "enum": [
+              "postgresql",
+              "mysql"
+            ],
+            "default": "postgresql",
+            "description": "The database dialect to connect with."
+          },
+          "host": {
+            "type": "string",
+            "description": "Server address — a bare hostname/IP (localhost, 192.168.1.100), a \"host:port\" pair, or a full URL (e.g. https://ruzivoflow.com/). A port embedded here takes priority over the separate port field."
+          },
+          "port": {
+            "type": "integer",
+            "default": null,
+            "description": "Falls back to the dialect default (5432 for PostgreSQL, 3306 for MySQL) when omitted; auto-filled with that default in the UI when db_type changes."
+          },
+          "database": {
+            "type": "string",
+            "description": "Database/schema name."
+          },
+          "username": {
+            "type": "string",
+            "description": "Database user."
+          },
+          "password": {
+            "type": "string",
+            "default": "",
+            "description": "Database user's password, stored as plain text on the node (same as this app's other credential fields)."
+          },
+          "table": {
+            "type": "string",
+            "default": "",
+            "description": "A table to read in full, as an alternative to writing a query — set this instead of query. Ignored when query is also set."
+          },
+          "query": {
+            "type": "string",
+            "default": "",
+            "description": "SQL query to run (e.g. \"SELECT * FROM customers\") — as an alternative to table. Takes priority over table when both are set."
+          }
+        },
+        "required": [
+          "db_type",
+          "host",
+          "database",
+          "username"
+        ]
+      }
+    },
+    {
+      "id": "inspect",
+      "name": "Inspect",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "id": "flatten",
+      "name": "Flatten",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "nested_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Which nested list columns to explode into their own rows."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "merge",
+      "name": "Merge",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        {
+          "name": "left",
+          "accepts": "table",
+          "required": true
+        },
+        {
+          "name": "right",
+          "accepts": "table",
+          "required": true
+        }
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "how": {
+            "type": "string",
+            "enum": [
+              "inner",
+              "left",
+              "right",
+              "outer"
+            ],
+            "default": "inner",
+            "description": "How to match rows between the two tables."
+          },
+          "join_keys": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "right": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Paired key columns from the left and right table."
+          },
+          "conflict_resolution": {
+            "type": "string",
+            "enum": [
+              "suffix",
+              "drop_right",
+              "drop_left",
+              "manual"
+            ],
+            "default": "suffix",
+            "description": "How to handle columns that exist in both tables with the same name."
+          },
+          "suffixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "_x",
+              "_y"
+            ],
+            "description": "Text appended to conflicting column names when conflict_resolution is suffix."
+          },
+          "keep_all_columns": {
+            "type": "boolean",
+            "default": true,
+            "description": "When false, only the columns in output_columns are kept."
+          },
+          "output_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Which columns to keep. Only used when keep_all_columns is false."
+          },
+          "allow_many_to_many": {
+            "type": "boolean",
+            "default": false,
+            "description": "Safety check — enable only if duplicate keys are expected on both sides."
+          },
+          "manual_renames": {
+            "type": "object",
+            "default": {},
+            "description": "Custom {columnName: newName} renames. Only used when conflict_resolution is manual."
+          }
+        },
+        "required": [
+          "join_keys"
+        ]
+      }
+    },
+    {
+      "id": "cleaning",
+      "name": "Cleaning",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "cleaning_pipeline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "enum": [
+                    "duplicates",
+                    "missing_values",
+                    "text_clean",
+                    "column_names",
+                    "outliers",
+                    "value_mapping",
+                    "validation"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "config": {
+                  "type": "object",
+                  "description": "Step-specific settings — shape depends on step (see stepOptions and the step reference below)."
+                }
+              }
+            },
+            "default": [
+              {
+                "step": "duplicates",
+                "enabled": false,
+                "config": {
+                  "mode": "all",
+                  "subset_columns": []
+                }
+              },
+              {
+                "step": "missing_values",
+                "enabled": false,
+                "config": {
+                  "strategy": "fill_mean",
+                  "drop_columns_max_null_fraction": 0.5,
+                  "fill_constant_value": "0"
+                }
+              },
+              {
+                "step": "text_clean",
+                "enabled": false,
+                "config": {
+                  "trim_whitespace": false,
+                  "case_normalization": "none",
+                  "remove_special_characters": false,
+                  "standardize_spacing": false,
+                  "columns": []
+                }
+              },
+              {
+                "step": "column_names",
+                "enabled": false,
+                "config": {
+                  "style": "snake_case"
+                }
+              },
+              {
+                "step": "outliers",
+                "enabled": false,
+                "config": {
+                  "mode": "remove_iqr",
+                  "columns": [],
+                  "iqr_multiplier": 1.5,
+                  "z_threshold": 3
+                }
+              },
+              {
+                "step": "value_mapping",
+                "enabled": false,
+                "config": {
+                  "mappings": []
+                }
+              },
+              {
+                "step": "validation",
+                "enabled": false,
+                "config": {
+                  "invalid_action": "drop",
+                  "rules": []
+                }
+              }
+            ],
+            "description": "Ordered cleaning steps: duplicates, missing_values, text_clean, column_names, outliers, value_mapping, validation — each independently enabled.",
+            "stepOptions": {
+              "duplicates": {
+                "mode": [
+                  "all",
+                  "subset"
+                ]
+              },
+              "missing_values": {
+                "strategy": [
+                  "drop_rows",
+                  "drop_columns",
+                  "fill_mean",
+                  "fill_median",
+                  "fill_mode",
+                  "fill_constant",
+                  "ffill",
+                  "bfill"
+                ]
+              },
+              "text_clean": {
+                "case_normalization": [
+                  "none",
+                  "lower",
+                  "upper"
+                ]
+              },
+              "column_names": {
+                "style": [
+                  "snake_case",
+                  "lower_underscore"
+                ]
+              },
+              "outliers": {
+                "mode": [
+                  "remove_iqr",
+                  "winsorize_iqr",
+                  "z_flag"
+                ]
+              },
+              "validation": {
+                "invalid_action": [
+                  "drop",
+                  "flag",
+                  "error_output"
+                ],
+                "rule_type": [
+                  "between",
+                  "contains",
+                  "gt",
+                  "gte"
+                ]
+              }
+            }
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "schema_editor",
+      "name": "Schema Editor",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "schema_pipeline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": "string",
+                  "enum": [
+                    "rename",
+                    "drop",
+                    "duplicate",
+                    "dtypes",
+                    "reorder",
+                    "sort",
+                    "rank",
+                    "calculate"
+                  ]
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "default": false
+                },
+                "strict": {
+                  "type": "boolean",
+                  "default": true
+                },
+                "config": {
+                  "type": "object",
+                  "description": "Step-specific settings — shape depends on step (see stepOptions and the step reference below)."
+                }
+              }
+            },
+            "default": [
+              {
+                "step": "rename",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "renames": []
+                }
+              },
+              {
+                "step": "drop",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "columns": []
+                }
+              },
+              {
+                "step": "duplicate",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "duplicates": []
+                }
+              },
+              {
+                "step": "dtypes",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "overrides": []
+                }
+              },
+              {
+                "step": "reorder",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "column_order": []
+                }
+              },
+              {
+                "step": "sort",
+                "enabled": false,
+                "strict": true,
+                "stable_sort": true,
+                "config": {
+                  "sort_keys": [],
+                  "limit_rows": null
+                }
+              },
+              {
+                "step": "rank",
+                "enabled": false,
+                "strict": true,
+                "stable_sort": true,
+                "config": {
+                  "ranks": []
+                }
+              },
+              {
+                "step": "calculate",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "expressions": []
+                }
+              }
+            ],
+            "description": "Ordered column operations: rename, drop, duplicate, dtypes, reorder, sort, rank, calculate. Always runs in that fixed order regardless of panel arrangement.",
+            "stepOptions": {
+              "dtypes": {
+                "target_type": [
+                  "string",
+                  "int",
+                  "float",
+                  "bool",
+                  "datetime",
+                  "date",
+                  "categorical",
+                  "json",
+                  "list"
+                ]
+              },
+              "rank": {
+                "method": [
+                  "dense",
+                  "min",
+                  "max",
+                  "average",
+                  "first"
+                ]
+              },
+              "sort": {
+                "ascending": [
+                  true,
+                  false
+                ]
+              }
+            }
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "filter",
+      "name": "Filter",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "filter_pipeline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "operator": {
+                  "type": "string",
+                  "enum": [
+                    "eq",
+                    "ne",
+                    "gte",
+                    "lte",
+                    "contains",
+                    "starts_with",
+                    "ends_with"
+                  ],
+                  "default": "eq"
+                },
+                "value": {
+                  "type": "string",
+                  "default": ""
+                }
+              }
+            },
+            "default": [],
+            "description": "Ordered {column, operator, value} conditions combined with AND."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "aggregation",
+      "name": "Aggregation",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "pivot_mode": {
+            "type": "boolean",
+            "default": false,
+            "description": "Toggles between a group-by summary and a pivot table."
+          },
+          "group_by": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns that define each group. Used in group-by mode."
+          },
+          "aggregation_rules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "column": {
+                  "type": "string"
+                },
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "sum",
+                    "mean",
+                    "median",
+                    "min",
+                    "max",
+                    "count",
+                    "nunique",
+                    "std",
+                    "var",
+                    "first",
+                    "last"
+                  ],
+                  "default": "sum"
+                },
+                "output_column": {
+                  "type": "string",
+                  "default": ""
+                }
+              }
+            },
+            "description": "What to compute per group: {column, operation, output_column}."
+          },
+          "pivot_rows": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns placed on the pivot table's rows. Pivot mode only."
+          },
+          "pivot_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns spread across the pivot table's columns. Pivot mode only."
+          },
+          "pivot_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Numeric columns summarized inside the pivot table. Pivot mode only."
+          },
+          "pivot_aggfunc": {
+            "type": "string",
+            "enum": [
+              "sum",
+              "mean",
+              "median",
+              "min",
+              "max",
+              "count",
+              "nunique",
+              "std",
+              "var",
+              "first",
+              "last"
+            ],
+            "default": null,
+            "description": "How pivot values are summarized. Pivot mode only."
+          },
+          "post_aggregation_filter": {
+            "type": "string",
+            "default": "",
+            "description": "Optional expression to filter the summarized result."
+          },
+          "sort_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to sort the result by."
+          },
+          "sort_descending": {
+            "type": "boolean",
+            "default": false,
+            "description": "Sorts largest-to-smallest when enabled."
+          },
+          "limit_rows": {
+            "type": "integer",
+            "default": null,
+            "description": "Keep only the top N rows after sorting."
+          },
+          "custom_expressions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "output_column": {
+                  "type": "string",
+                  "default": ""
+                },
+                "expression": {
+                  "type": "string",
+                  "default": ""
+                }
+              }
+            },
+            "default": [],
+            "description": "Extra {output_column, expression} columns computed after summarizing."
+          },
+          "time_bucket_column": {
+            "type": "string",
+            "default": null,
+            "description": "A date/time column to bucket by day, week, or month before summarizing."
+          },
+          "time_bucket": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "default": null,
+            "description": "Bucket size. Only sent when time_bucket_column is set."
+          }
+        },
+        "required": [
+          "aggregation_rules"
+        ]
+      }
+    },
+    {
+      "id": "save_file",
+      "name": "Save File",
+      "version": 1,
+      "category": "Data",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "json",
+              "excel"
+            ],
+            "description": "The file type to export."
+          },
+          "file_name": {
+            "type": "string",
+            "default": null,
+            "description": "Name for the exported file, without an extension."
+          }
+        },
+        "required": [
+          "format"
+        ]
+      }
+    },
+    {
+      "id": "bar_chart",
+      "name": "Bar Chart",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "x_column": {
+            "type": "string",
+            "description": "Usually a category column."
+          },
+          "y_column": {
+            "type": "string",
+            "description": "Usually a numeric column."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          }
+        },
+        "required": [
+          "x_column",
+          "y_column"
+        ]
+      }
+    },
+    {
+      "id": "line_chart",
+      "name": "Line Chart",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "x_column": {
+            "type": "string",
+            "description": "Often a date or sequence column."
+          },
+          "y_column": {
+            "type": "string",
+            "description": "Numeric series to plot."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "lines",
+              "markers",
+              "lines+markers"
+            ],
+            "default": "lines",
+            "description": "Whether points are connected with lines, shown as markers, or both."
+          },
+          "line_shape": {
+            "type": "string",
+            "enum": [
+              "linear",
+              "spline",
+              "vhv",
+              "hvh",
+              "vh",
+              "hv"
+            ],
+            "default": "linear",
+            "description": "The curve style used to connect points."
+          },
+          "line_dash": {
+            "type": "string",
+            "enum": [
+              "solid",
+              "dash",
+              "dot",
+              "dashdot"
+            ],
+            "default": "solid",
+            "description": "The line's dash pattern."
+          },
+          "connect_gaps": {
+            "type": "boolean",
+            "default": false,
+            "description": "When on, missing values are bridged instead of leaving a break in the line."
+          }
+        },
+        "required": [
+          "x_column",
+          "y_column"
+        ]
+      }
+    },
+    {
+      "id": "scatter_plot",
+      "name": "Scatter Plot",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "x_column": {
+            "type": "string",
+            "description": "First numeric column."
+          },
+          "y_column": {
+            "type": "string",
+            "description": "Second numeric column."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "markers",
+              "lines",
+              "lines+markers",
+              "markers+text"
+            ],
+            "default": "markers",
+            "description": "How points are drawn."
+          },
+          "marker_size": {
+            "type": "number",
+            "default": 12,
+            "description": "Size of each point (1-64)."
+          },
+          "color_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional column used to color points."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional text shown next to each point. Only used with mode markers+text."
+          },
+          "text_position": {
+            "type": "string",
+            "enum": [
+              "top center",
+              "bottom center",
+              "middle center",
+              "top left",
+              "top right",
+              "bottom left",
+              "bottom right"
+            ],
+            "default": "top center",
+            "description": "Where point labels are placed. Only used with mode markers+text."
+          },
+          "group_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional column used to split points into separate series."
+          },
+          "scatter_gap": {
+            "type": "number",
+            "default": null,
+            "description": "Spacing (0-2) between grouped series. Only used when group_column is set."
+          }
+        },
+        "required": [
+          "x_column",
+          "y_column"
+        ]
+      }
+    },
+    {
+      "id": "pie_chart",
+      "name": "Pie Chart",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "labels_column": {
+            "type": "string",
+            "description": "Category names."
+          },
+          "values_column": {
+            "type": "string",
+            "description": "Numeric sizes for each slice."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "hole": {
+            "type": "number",
+            "default": 0,
+            "description": "Size of the center hole (0-0.95) — above 0 turns the pie into a donut chart."
+          },
+          "textinfo": {
+            "type": "string",
+            "enum": [
+              "none",
+              "label",
+              "percent",
+              "label+percent",
+              "value",
+              "label+value",
+              "value+percent",
+              "label+value+percent"
+            ],
+            "default": "label+percent",
+            "description": "What text is shown on each slice."
+          },
+          "textposition": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "inside",
+              "outside",
+              "none"
+            ],
+            "default": "auto",
+            "description": "Where slice labels are placed."
+          },
+          "insidetextorientation": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "horizontal",
+              "radial",
+              "tangential"
+            ],
+            "default": "auto",
+            "description": "Orientation of labels placed inside slices."
+          },
+          "hoverinfo": {
+            "type": "string",
+            "enum": [
+              "label+percent",
+              "label+percent+name",
+              "label+value",
+              "all",
+              "none",
+              "skip"
+            ],
+            "default": "label+percent",
+            "description": "What appears in the tooltip on hover."
+          },
+          "automargin": {
+            "type": "boolean",
+            "default": true,
+            "description": "Automatically adjusts spacing so labels are not cut off."
+          }
+        },
+        "required": [
+          "labels_column",
+          "values_column"
+        ]
+      }
+    },
+    {
+      "id": "heatmap",
+      "name": "Heatmap",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "x_column": {
+            "type": "string",
+            "description": "First dimension."
+          },
+          "y_column": {
+            "type": "string",
+            "description": "Second dimension."
+          },
+          "z_column": {
+            "type": "string",
+            "description": "Numeric intensity value."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "colorscale": {
+            "type": "string",
+            "enum": [
+              "Viridis",
+              "Cividis",
+              "Plasma",
+              "Inferno",
+              "Magma",
+              "Hot",
+              "YlOrRd",
+              "YlGnBu",
+              "Blues",
+              "Greens",
+              "Greys",
+              "Portland",
+              "Blackbody",
+              "Electric",
+              "Picnic",
+              "Rainbow"
+            ],
+            "default": "Hot",
+            "description": "The color gradient used to represent intensity."
+          },
+          "showscale": {
+            "type": "boolean",
+            "default": true,
+            "description": "Displays the color scale legend beside the chart."
+          },
+          "reversescale": {
+            "type": "boolean",
+            "default": false,
+            "description": "Flips the direction of the color gradient."
+          },
+          "hoverongaps": {
+            "type": "boolean",
+            "default": false,
+            "description": "Whether hovering shows a tooltip over cells with no value."
+          }
+        },
+        "required": [
+          "x_column",
+          "y_column",
+          "z_column"
+        ]
+      }
+    },
+    {
+      "id": "time_series",
+      "name": "Time Series",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "x_column": {
+            "type": "string",
+            "description": "Date or datetime column."
+          },
+          "y_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "One or more numeric metrics (up to 12 columns)."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "lines",
+              "markers",
+              "lines+markers"
+            ],
+            "default": "lines",
+            "description": "Whether points are connected with lines, shown as markers, or both."
+          },
+          "rangeslider": {
+            "type": "boolean",
+            "default": false,
+            "description": "Adds a slider below the chart for zooming into a time range."
+          },
+          "rangeselector": {
+            "type": "boolean",
+            "default": false,
+            "description": "Adds quick-select range buttons above the chart."
+          },
+          "connect_gaps": {
+            "type": "boolean",
+            "default": false,
+            "description": "When on, missing values are bridged instead of leaving a break in the line."
+          },
+          "x_range_start": {
+            "type": "string",
+            "default": null,
+            "description": "Optional ISO date to limit the initial view start."
+          },
+          "x_range_end": {
+            "type": "string",
+            "default": null,
+            "description": "Optional ISO date to limit the initial view end."
+          }
+        },
+        "required": [
+          "x_column",
+          "y_columns"
+        ]
+      }
+    },
+    {
+      "id": "box_plot",
+      "name": "Box Plot",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "y_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Numeric column(s) to plot (up to 12)."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "orientation": {
+            "type": "string",
+            "enum": [
+              "v",
+              "h"
+            ],
+            "default": "v",
+            "description": "Whether boxes are drawn vertically (v) or horizontally (h)."
+          },
+          "boxpoints": {
+            "type": "string",
+            "enum": [
+              "false",
+              "all",
+              "outliers",
+              "suspectedoutliers"
+            ],
+            "default": "false",
+            "description": "Which individual data points are drawn alongside the box."
+          },
+          "boxmean": {
+            "type": "string",
+            "enum": [
+              "false",
+              "true",
+              "sd"
+            ],
+            "default": "false",
+            "description": "Adds a mean line, optionally with a standard-deviation band."
+          },
+          "jitter": {
+            "type": "number",
+            "default": 0.3,
+            "description": "Horizontal scatter (0-1) applied to displayed points so they don't overlap."
+          },
+          "pointpos": {
+            "type": "number",
+            "default": -1.8,
+            "description": "How far displayed points are offset from the box."
+          },
+          "category_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional grouping column."
+          },
+          "group_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional column used to split each category into side-by-side boxes."
+          },
+          "boxmode": {
+            "type": "string",
+            "enum": [
+              "group",
+              "overlay"
+            ],
+            "default": "group",
+            "description": "When grouping is used, whether boxes sit side-by-side or overlap."
+          }
+        },
+        "required": [
+          "y_columns"
+        ]
+      }
+    },
+    {
+      "id": "treemap",
+      "name": "Treemap",
+      "version": 1,
+      "category": "Visualization",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "labels_column": {
+            "type": "string",
+            "description": "Category labels."
+          },
+          "parents_column": {
+            "type": "string",
+            "description": "Parent category for the hierarchy."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the chart."
+          },
+          "values_column": {
+            "type": "string",
+            "default": null,
+            "description": "Numeric size of each block. Defaults to equal-sized blocks."
+          },
+          "textinfo": {
+            "type": "string",
+            "enum": [
+              "label",
+              "label+value",
+              "label+percent parent",
+              "label+percent entry",
+              "label+value+percent parent+percent entry",
+              "current path",
+              "none"
+            ],
+            "default": "label+value",
+            "description": "What text is shown on each block."
+          },
+          "branchvalues": {
+            "type": "string",
+            "enum": [
+              "remainder",
+              "total"
+            ],
+            "default": "remainder",
+            "description": "Whether a parent's value must equal the sum of its children (total) or can include its own remainder."
+          },
+          "pathbar": {
+            "type": "boolean",
+            "default": true,
+            "description": "Shows a breadcrumb bar for navigating the hierarchy."
+          },
+          "ids_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional unique ID column, useful when labels repeat across branches."
+          },
+          "colorscale": {
+            "type": "string",
+            "enum": [
+              "Viridis",
+              "Cividis",
+              "Plasma",
+              "Inferno",
+              "Magma",
+              "Hot",
+              "YlOrRd",
+              "YlGnBu",
+              "Blues",
+              "Greens",
+              "Greys",
+              "Portland",
+              "Blackbody",
+              "Electric",
+              "Picnic",
+              "Rainbow"
+            ],
+            "default": null,
+            "description": "Optional color gradient, using the same options as Heatmap."
+          },
+          "maxdepth": {
+            "type": "integer",
+            "default": null,
+            "description": "Limits how many hierarchy levels are shown at once."
+          }
+        },
+        "required": [
+          "labels_column",
+          "parents_column"
+        ]
+      }
+    },
+    {
+      "id": "split_data",
+      "name": "Split Data",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "test_size": {
+            "type": "number",
+            "default": 0.25,
+            "description": "Share of rows reserved for testing (fraction, percent, or row count)."
+          },
+          "train_size": {
+            "type": "number",
+            "default": null,
+            "description": "Optional explicit training share, instead of using the remainder."
+          },
+          "random_state": {
+            "type": "integer",
+            "default": 42,
+            "description": "Fixes the randomness so the same split can be reproduced."
+          },
+          "shuffle": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether rows are shuffled before splitting."
+          },
+          "stratify_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "none",
+              "column"
+            ],
+            "default": "auto",
+            "description": "Keeps class balance between train/test sets — automatically, off, or by column."
+          },
+          "task_type": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "classification",
+              "regression"
+            ],
+            "default": "auto",
+            "description": "Helps decide how balancing works."
+          },
+          "stratify_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column used to keep class balance. Only used when stratify_mode is column."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "feature_select",
+      "name": "Feature Select",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "target_column": {
+            "type": "string",
+            "description": "The column you want to predict."
+          },
+          "task_type": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "classification",
+              "regression"
+            ],
+            "default": "auto",
+            "description": "What kind of prediction this is."
+          },
+          "id_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional identifier column carried through unchanged (not used as a feature)."
+          },
+          "exclude_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns to leave out of the feature set entirely."
+          },
+          "feature_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Input columns for the model. Defaults to all columns except target, ID, and excluded columns."
+          }
+        },
+        "required": [
+          "target_column"
+        ]
+      }
+    },
+    {
+      "id": "preprocess",
+      "name": "Preprocess",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "numeric_scaler": {
+            "type": "string",
+            "enum": [
+              "none",
+              "standard",
+              "robust",
+              "minmax"
+            ],
+            "default": "none",
+            "description": "Optional scaling applied to numeric columns."
+          },
+          "categorical_encoder": {
+            "type": "string",
+            "enum": [
+              "none",
+              "onehot",
+              "ordinal",
+              "label"
+            ],
+            "default": "none",
+            "description": "How categories become model-ready values, by default."
+          },
+          "categorical_encoders": {
+            "type": "object",
+            "default": {},
+            "description": "Per-column overrides of the default encoding: {columnName: encoding}, where encoding is one of none, onehot, ordinal, label."
+          },
+          "encode_target": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether the target column is also encoded (for classification labels)."
+          },
+          "drop_constant": {
+            "type": "boolean",
+            "default": false,
+            "description": "Removes columns that barely vary across rows."
+          },
+          "variance_threshold": {
+            "type": "number",
+            "default": 0,
+            "description": "How little variation counts as \"constant\". Only used when drop_constant is on."
+          },
+          "selection_method": {
+            "type": "string",
+            "enum": [
+              "none",
+              "select_k_best",
+              "select_percentile"
+            ],
+            "default": "none",
+            "description": "Optional statistical filtering to automatically keep only the strongest features."
+          },
+          "k": {
+            "type": "integer",
+            "default": 10,
+            "description": "How many top features to keep. Only used when selection_method is select_k_best."
+          },
+          "percentile": {
+            "type": "number",
+            "default": 25,
+            "description": "Percent (0-100) of top features to keep. Only used when selection_method is select_percentile."
+          },
+          "score_func": {
+            "type": "string",
+            "enum": [
+              "f_classif",
+              "mutual_info_classif",
+              "f_regression",
+              "mutual_info_regression"
+            ],
+            "default": null,
+            "description": "The statistical test used to rank features."
+          },
+          "random_state": {
+            "type": "integer",
+            "default": 42,
+            "description": "Fixes randomness for the mutual-info scoring functions."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "train",
+      "name": "Train",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "model"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "task_type": {
+            "type": "string",
+            "enum": [
+              "classification",
+              "regression"
+            ],
+            "description": "What kind of model to train."
+          },
+          "target_column": {
+            "type": "string",
+            "default": null,
+            "description": "The column being predicted, if not already set upstream by Feature Select."
+          },
+          "random_state": {
+            "type": "integer",
+            "default": 42,
+            "description": "Fixes randomness so training can be reproduced."
+          },
+          "use_early_stopping": {
+            "type": "boolean",
+            "default": false,
+            "description": "Stops training early once the model stops improving."
+          },
+          "early_stopping_rounds": {
+            "type": "integer",
+            "default": null,
+            "description": "How many rounds without improvement before stopping. Only used when use_early_stopping is on."
+          },
+          "class_weight": {
+            "type": "string",
+            "default": null,
+            "description": "Optional freeform setting (e.g. \"balanced\") to compensate for imbalanced classes. Only used for classification."
+          },
+          "n_estimators": {
+            "type": "integer",
+            "default": 100,
+            "description": "How many boosting rounds/trees the model builds."
+          },
+          "learning_rate": {
+            "type": "number",
+            "default": 0.1,
+            "description": "How much each tree corrects the previous ones."
+          },
+          "max_depth": {
+            "type": "integer",
+            "default": -1,
+            "description": "Maximum depth of each tree (-1 means no limit)."
+          },
+          "num_leaves": {
+            "type": "integer",
+            "default": 31,
+            "description": "Maximum leaves per tree — controls model complexity."
+          },
+          "min_child_samples": {
+            "type": "integer",
+            "default": 20,
+            "description": "Minimum data points required in a leaf."
+          },
+          "subsample": {
+            "type": "number",
+            "default": 1,
+            "description": "Fraction (0-1) of rows randomly used per boosting round."
+          },
+          "colsample_bytree": {
+            "type": "number",
+            "default": 1,
+            "description": "Fraction (0-1) of columns randomly used per tree."
+          }
+        },
+        "required": [
+          "task_type"
+        ]
+      }
+    },
+    {
+      "id": "evaluation",
+      "name": "Evaluation",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "model"
+      ],
+      "outputs": [
+        "model",
+        "metrics"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "average": {
+            "type": "string",
+            "enum": [
+              "weighted",
+              "macro",
+              "micro"
+            ],
+            "default": "weighted",
+            "description": "How per-class metrics are combined into one score for multi-class classification."
+          },
+          "threshold_node_item_id": {
+            "type": "integer",
+            "default": null,
+            "description": "Optional link to a Threshold Tuner node for choosing the classification cutoff."
+          },
+          "classification_threshold": {
+            "type": "number",
+            "default": 0.5,
+            "description": "Cutoff (0-1) used to turn predicted probabilities into a class. Only used for classification."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "predict",
+      "name": "Predict",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        {
+          "name": "model",
+          "accepts": "model",
+          "required": true
+        },
+        {
+          "name": "data",
+          "accepts": "table",
+          "required": true
+        }
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "classification_threshold": {
+            "type": "number",
+            "default": 0.5,
+            "description": "Cutoff (0-1) used to turn predicted probabilities into a class. Only used for classification models."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "clustering",
+      "name": "Clustering",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "kmeans",
+              "dbscan",
+              "agglomerative",
+              "birch"
+            ],
+            "description": "Which clustering method to use."
+          },
+          "scale_features": {
+            "type": "boolean",
+            "default": true,
+            "description": "Standardizes numeric columns before clustering so no single column dominates."
+          },
+          "cluster_label_column": {
+            "type": "string",
+            "default": "cluster",
+            "description": "Name of the new column added with each row's cluster assignment."
+          },
+          "theme": {
+            "type": "string",
+            "enum": [
+              "plotly_dark",
+              "plotly",
+              "plotly_white",
+              "simple_white",
+              "ggplot2",
+              "seaborn",
+              "presentation",
+              "none"
+            ],
+            "default": "plotly_dark",
+            "description": "Visual theme for the cluster chart."
+          },
+          "id_column": {
+            "type": "string",
+            "default": null,
+            "description": "Optional identifier column carried through unchanged (not used as a feature)."
+          },
+          "exclude_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns to leave out of clustering entirely."
+          },
+          "feature_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns used for clustering. Defaults to all remaining numeric columns, or inherited from Preprocess."
+          },
+          "n_clusters": {
+            "type": "integer",
+            "default": 3,
+            "description": "Fixed number of clusters to find. Used by K-Means always; by Agglomerative unless Distance threshold is set; optional for BIRCH. Not used by DBSCAN."
+          },
+          "max_iter": {
+            "type": "integer",
+            "default": 300,
+            "description": "K-Means only — maximum refinement passes."
+          },
+          "random_state": {
+            "type": "integer",
+            "default": 42,
+            "description": "K-Means only — fixes randomness for reproducible results."
+          },
+          "kmeans_algorithm": {
+            "type": "string",
+            "enum": [
+              "lloyd",
+              "elkan"
+            ],
+            "default": "lloyd",
+            "description": "K-Means only — the underlying algorithm variant."
+          },
+          "eps": {
+            "type": "number",
+            "default": 0.5,
+            "description": "DBSCAN only — max distance between two points to be considered neighbors."
+          },
+          "min_samples": {
+            "type": "integer",
+            "default": 5,
+            "description": "DBSCAN only — minimum neighbors required to form a dense region."
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "euclidean",
+              "manhattan",
+              "cosine",
+              "minkowski"
+            ],
+            "default": "euclidean",
+            "description": "DBSCAN only — how distance between points is measured."
+          },
+          "linkage": {
+            "type": "string",
+            "enum": [
+              "ward",
+              "complete",
+              "average",
+              "single"
+            ],
+            "default": "ward",
+            "description": "Agglomerative only — how distance between clusters is measured when merging."
+          },
+          "distance_threshold": {
+            "type": "number",
+            "default": null,
+            "description": "Agglomerative only — merge clusters until they are this far apart, instead of choosing a fixed cluster count."
+          },
+          "threshold": {
+            "type": "number",
+            "default": 0.5,
+            "description": "BIRCH only — radius controlling how points are grouped into sub-clusters."
+          },
+          "branching_factor": {
+            "type": "integer",
+            "default": 50,
+            "description": "BIRCH only — maximum children per internal node in its clustering tree."
+          }
+        },
+        "required": [
+          "algorithm"
+        ]
+      }
+    },
+    {
+      "id": "feature_rank",
+      "name": "Feature Rank",
+      "version": 1,
+      "category": "Machine Learning",
+      "inputs": [
+        "model"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "importance_type": {
+            "type": "string",
+            "enum": [
+              "gain",
+              "split",
+              "cover",
+              "auto"
+            ],
+            "default": "gain",
+            "description": "Which measure of feature importance to show."
+          },
+          "top_n": {
+            "type": "integer",
+            "default": 25,
+            "description": "How many top features to display."
+          },
+          "ignore_zero": {
+            "type": "boolean",
+            "default": true,
+            "description": "Hides features that had no measurable effect on the model."
+          },
+          "precision": {
+            "type": "integer",
+            "default": 3,
+            "description": "How many decimal places importance scores are rounded to."
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "id": "text_loader",
+      "name": "Text Loader",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "file_id": {
+            "type": "integer",
+            "description": "Document ID of the .txt, .md, .pdf or .docx file to read."
+          },
+          "split_mode": {
+            "type": "string",
+            "enum": [
+              "document",
+              "page",
+              "paragraph",
+              "chunk"
+            ],
+            "default": "document",
+            "description": "What one row of the output table holds: the whole document, one PDF page, one paragraph, or one fixed-size chunk. Formats without pages (.txt, .docx) have a single page, so \"page\" behaves like \"document\" for them."
+          },
+          "chunk_size": {
+            "type": "integer",
+            "default": 1000,
+            "description": "Characters per chunk. Only used when split_mode is \"chunk\"; clamped to 50–20000."
+          },
+          "chunk_overlap": {
+            "type": "integer",
+            "default": 100,
+            "description": "Characters each chunk repeats from the end of the previous one, so a sentence split across the boundary still appears whole in one of them. Only used when split_mode is \"chunk\"; clamped below chunk_size."
+          },
+          "strip_whitespace": {
+            "type": "boolean",
+            "default": true,
+            "description": "Trims leading and trailing whitespace from each segment."
+          },
+          "drop_empty_segments": {
+            "type": "boolean",
+            "default": true,
+            "description": "Removes segments that are blank once trimmed — blank lines between paragraphs, and the empty text layer of a mostly-image PDF page."
+          }
+        },
+        "required": [
+          "file_id"
+        ]
+      }
+    },
+    {
+      "id": "text_cleaner",
+      "name": "Text Cleaner",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "operations": {
+            "type": "object",
+            "properties": {
+              "remove_html": {
+                "type": "boolean",
+                "default": false
+              },
+              "normalize_unicode": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_urls": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_emails": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_emojis": {
+                "type": "boolean",
+                "default": false
+              },
+              "strip_accents": {
+                "type": "boolean",
+                "default": false
+              },
+              "lowercase": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_punctuation": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_special_characters": {
+                "type": "boolean",
+                "default": false
+              },
+              "remove_stopwords": {
+                "type": "boolean",
+                "default": false
+              },
+              "collapse_spaces": {
+                "type": "boolean",
+                "default": false
+              },
+              "normalize_whitespace": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "default": {
+              "remove_html": false,
+              "normalize_unicode": false,
+              "remove_urls": false,
+              "remove_emails": false,
+              "remove_emojis": false,
+              "strip_accents": false,
+              "lowercase": false,
+              "remove_punctuation": false,
+              "remove_special_characters": false,
+              "remove_stopwords": false,
+              "collapse_spaces": false,
+              "normalize_whitespace": false
+            },
+            "description": "Which cleaning operations to switch on. They are always applied in a fixed, safe order (remove_html, normalize_unicode, remove_urls, remove_emails, remove_emojis, strip_accents, lowercase, remove_punctuation, remove_special_characters, remove_stopwords, collapse_spaces, normalize_whitespace) regardless of the order given here, because getting that order wrong silently corrupts the output."
+          },
+          "text_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Columns to clean. Empty means every text column in the input."
+          },
+          "extra_stopwords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Extra words to drop alongside the built-in English stopword list. Only used when remove_stopwords is on; this is also where non-English stopwords go."
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "replace",
+              "new_column"
+            ],
+            "default": "replace",
+            "description": "replace overwrites each cleaned column in place; new_column keeps the original and writes the cleaned text alongside it, which is what you want when the raw text still has to be readable downstream."
+          },
+          "output_suffix": {
+            "type": "string",
+            "default": "_clean",
+            "description": "Appended to the column name when output_mode is new_column."
+          }
+        },
+        "required": [
+          "operations"
+        ]
+      }
+    },
+    {
+      "id": "tokenizer",
+      "name": "Tokenizer",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "word",
+              "sentence",
+              "subword",
+              "character"
+            ],
+            "default": "word",
+            "description": "What one token is. subword runs byte-pair encoding trained on this column's own text — the same algorithm as a transformer tokenizer but not any specific model's vocabulary."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to tokenize. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "column",
+              "rows"
+            ],
+            "default": "column",
+            "description": "column adds a tokens column of JSON text plus a count. rows returns one row per token, carrying the other columns along — the long shape that feeds straight into Aggregation for word frequencies."
+          },
+          "output_column": {
+            "type": "string",
+            "default": null,
+            "description": "Name for the token column. Defaults to \"tokens\" in column mode and \"token\" in rows mode."
+          },
+          "num_merges": {
+            "type": "integer",
+            "default": 300,
+            "description": "How many byte-pair merges to learn. Only used when mode is subword; clamped to 10-5000. Higher values memorise whole words, which defeats the point of subword splitting."
+          },
+          "include_punctuation": {
+            "type": "boolean",
+            "default": false,
+            "description": "Word mode only — keep punctuation marks as tokens of their own."
+          },
+          "include_whitespace": {
+            "type": "boolean",
+            "default": false,
+            "description": "Character mode only — keep spaces as tokens."
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      }
+    },
+    {
+      "id": "text_embedding",
+      "name": "Text Embedding",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "spacy",
+              "tfidf"
+            ],
+            "default": "spacy",
+            "description": "spacy averages meaning-trained word vectors from a pipeline installed on the server, so rows can be close without sharing words. No API key, no cost, no network. tfidf is local and free too, but LEXICAL: it scores which words a row contains, so two paraphrases with no shared words are near unrelated. spacy is the better choice on sentences and paragraphs; on rows of only a few words it has too little to average and tfidf often beats it. Pick tfidf when the task is really about shared wording, when the rows are very short, or when no spaCy model is installed."
+          },
+          "execute_embedding": {
+            "type": "boolean",
+            "default": false,
+            "description": "Must be true for the node to generate vectors. Without it the node saves its settings and produces nothing, which exists so a large table is not re-embedded on every panel save. A workflow run sets it automatically."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to embed. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "dimensions": {
+            "type": "integer",
+            "default": 300,
+            "description": "Vector width, clamped to 8-3072. For spacy the model's own width (300 for en_core_web_md) is the ceiling — asking for more returns the model's width, asking for less reduces with SVD. For tfidf it is the number of SVD components. Smaller is cheaper to store and compare, larger keeps more nuance."
+          },
+          "spacy_model": {
+            "type": "string",
+            "enum": [
+              "en_core_web_md",
+              "en_core_web_lg",
+              "en_core_web_sm"
+            ],
+            "default": "en_core_web_md",
+            "description": "spacy only — which pipeline to load. en_core_web_md is the one the server ships with (300-dimension word vectors). en_core_web_lg is the same width over a larger vocabulary. en_core_web_sm has no word vectors at all and falls back to 96-dimension contextual tensors, which are weaker. Any other installed model name is accepted; if it is not installed the run stops and names it rather than falling back to lexical vectors."
+          },
+          "pooling": {
+            "type": "string",
+            "enum": [
+              "content",
+              "mean"
+            ],
+            "default": "content",
+            "description": "spacy only — how per-word vectors become one row vector. content averages content words only, dropping stopwords and punctuation, which is better on short rows where function words otherwise pull every row toward the same centre. mean is spaCy's own Doc.vector, a plain average over every token."
+          },
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "vector",
+              "columns"
+            ],
+            "default": "vector",
+            "description": "vector adds one JSON embedding column. columns spreads the vector across numeric columns (embedding_0, embedding_1, ...), which is the shape Clustering and Train need. Capped at 512 columns."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "embedding",
+            "description": "Name of the vector column, or the prefix for the numeric columns."
+          },
+          "normalize": {
+            "type": "boolean",
+            "default": true,
+            "description": "Scale every vector to unit length so cosine similarity is a plain dot product. Leave this on — an averaged or SVD-reduced vector is not unit length, and un-normalized similarities come out quietly mis-scaled."
+          }
+        },
+        "required": [
+          "provider",
+          "execute_embedding"
+        ]
+      }
+    },
+    {
+      "id": "text_classification",
+      "name": "Text Classification",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "keywords",
+              "examples"
+            ],
+            "default": "keywords",
+            "description": "keywords matches the words you list for each label, using spaCy phrase matching — deterministic and explainable, and it answers \"I do not know\" when nothing matches. examples fits a TF-IDF + logistic-regression classifier on a few example texts per label, which generalises past the exact words but always picks something unless min_confidence is set."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string",
+                  "default": ""
+                },
+                "keywords": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": []
+                },
+                "examples": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "default": []
+                }
+              }
+            },
+            "default": [],
+            "description": "The categories. Each needs a name plus either keywords (for the keywords method) or at least two examples (for the examples method). At least two labels are required — exactly two for binary."
+          },
+          "classification_type": {
+            "type": "string",
+            "enum": [
+              "multiclass",
+              "binary",
+              "multilabel"
+            ],
+            "default": "multiclass",
+            "description": "multiclass picks one label from many. binary is the same with exactly two. multilabel scores every label independently and can return several, or none."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to classify. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "label",
+            "description": "Where the assigned label goes. This is the column to hand to Feature Select or Train as their target_column."
+          },
+          "fallback_label": {
+            "type": "string",
+            "default": "unclassified",
+            "description": "Assigned when nothing matched, or when the best score is below min_confidence. Only used by multiclass and binary — multilabel returns an empty list instead."
+          },
+          "multilabel_threshold": {
+            "type": "number",
+            "default": 0.5,
+            "description": "Multilabel only: a label is assigned when its score reaches this. Lower it to assign more labels per row."
+          },
+          "min_confidence": {
+            "type": "number",
+            "default": 0,
+            "description": "Below this the row gets the fallback label instead. Mostly useful with the examples method, which otherwise always picks its best guess however weak it is."
+          },
+          "include_confidence": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds a <output_column>_confidence column, so a weak assignment is visible rather than looking as certain as a strong one."
+          }
+        },
+        "required": [
+          "method",
+          "labels"
+        ]
+      }
+    },
+    {
+      "id": "sentiment_analysis",
+      "name": "Sentiment Analysis",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "scale": {
+            "type": "string",
+            "enum": [
+              "three",
+              "five"
+            ],
+            "default": "three",
+            "description": "three gives Negative / Neutral / Positive. five adds Very Negative and Very Positive for text that is emphatic rather than merely negative or positive."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column to score. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "sentiment",
+            "description": "Where the label goes. A <name>_score (confidence, 0.5-1) and a <name>_polarity (signed, -1..1) column go alongside it."
+          },
+          "neutral_band": {
+            "type": "number",
+            "default": 0.25,
+            "description": "Absolute polarity below which a row reads as Neutral. Raise it to call more rows Neutral, lower it to force more of them off the fence."
+          },
+          "strong_band": {
+            "type": "number",
+            "default": 0.72,
+            "description": "Five-point scale only: absolute polarity at or above which a row becomes Very Positive / Very Negative. One strong word lands around 0.65; it takes an intensifier, shouting or several words to clear 0.72."
+          },
+          "spacy_model": {
+            "type": "string",
+            "default": "en_core_web_md",
+            "description": "The spaCy pipeline. Must include a parser — negation and intensifiers are attached through the dependency tree, so a tokenizer-only pipeline is refused rather than silently scoring worse."
+          },
+          "extra_lexicon": {
+            "type": "object",
+            "default": null,
+            "description": "Domain words and their scores, from -1 (most negative) to 1 (most positive), layered over the built-in lexicon. This is how \"sick\" becomes praise, or a product name stops reading as a complaint."
+          },
+          "include_score": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds the confidence column."
+          },
+          "include_polarity": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds the signed polarity column, which is what to average or chart over time — the label alone cannot be averaged."
+          }
+        },
+        "required": [
+          "scale"
+        ]
+      }
+    },
+    {
+      "id": "similarity_search",
+      "name": "Similarity Search",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "The text to find similar rows for. This is the search box — without it the node has nothing to look for."
+          },
+          "metric": {
+            "type": "string",
+            "enum": [
+              "cosine",
+              "euclidean",
+              "dot"
+            ],
+            "default": "cosine",
+            "description": "cosine compares direction and ignores length — the usual choice for text. euclidean is straight-line distance, reported as 1/(1+d) so higher still means closer. dot rewards long vectors as well as close ones, so it favours wordier rows."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column holding the documents. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "vector_column": {
+            "type": "string",
+            "default": null,
+            "description": "Reuse vectors from an upstream Text Embedding node instead of embedding here. They must come from that node's spaCy provider — a TF-IDF space is fitted on its own corpus, so a new query cannot be placed in it and the node refuses rather than returning confident nonsense."
+          },
+          "top_k": {
+            "type": "integer",
+            "default": 10,
+            "description": "How many matches to return. 0 returns every row, still ranked."
+          },
+          "min_similarity": {
+            "type": "number",
+            "default": null,
+            "description": "Drop matches scoring below this. Left unset, nothing is dropped — the cut-off that means \"relevant\" depends on the metric and the corpus."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "similarity",
+            "description": "Name of the score column."
+          },
+          "include_rank": {
+            "type": "boolean",
+            "default": true,
+            "description": "Adds a rank column, 1 for the closest match."
+          },
+          "spacy_model": {
+            "type": "string",
+            "default": "en_core_web_md",
+            "description": "The pipeline used to embed the query. Must match whatever produced the corpus vectors, or the two are not comparable."
+          },
+          "pooling": {
+            "type": "string",
+            "enum": [
+              "content",
+              "mean"
+            ],
+            "default": "content",
+            "description": "How a row of words becomes one vector. Must match the upstream Text Embedding node when reusing its vectors."
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "id": "ner",
+      "name": "Entity Recognition",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "output_mode": {
+            "type": "string",
+            "enum": [
+              "entities",
+              "columns",
+              "annotated"
+            ],
+            "default": "entities",
+            "description": "entities gives one row per entity — the structured table, and the one to feed Aggregation. columns keeps the input row count and adds one column per entity type. annotated adds the text with the entities marked in place, [Harare](LOCATION)."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column holding the prose. Left unset, a column named \"text\" is preferred, otherwise the first text column."
+          },
+          "entity_types": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [
+              "PERSON",
+              "ORGANIZATION",
+              "LOCATION",
+              "DATE",
+              "TIME",
+              "MONEY",
+              "PERCENT",
+              "PRODUCT",
+              "EVENT"
+            ],
+            "description": "Which types to keep. Available: PERSON, ORGANIZATION, LOCATION, DATE, TIME, MONEY, PERCENT, PRODUCT, EVENT, GROUP, WORK_OF_ART, LAW, LANGUAGE, QUANTITY, ORDINAL, NUMBER. These are this node's names, not spaCy's — spaCy's GPE, LOC and FAC are all reported as LOCATION, and ORG as ORGANIZATION."
+          },
+          "extra_entities": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "default": null,
+            "description": "Your own phrases and what they are, e.g. [{\"text\": \"Econet Wireless\", \"type\": \"ORGANIZATION\"}]. These win over anything the model found in the same words. Needed for names the model was not trained on — local surnames, local companies, local currency."
+          },
+          "spacy_model": {
+            "type": "string",
+            "default": "en_core_web_md",
+            "description": "The pipeline that does the recognising. It must have an NER component; sm is faster and less accurate, lg is slower and better."
+          },
+          "use_spacy_labels": {
+            "type": "boolean",
+            "default": false,
+            "description": "Report spaCy's own labels (GPE, LOC, FAC, ORG) instead of this node's friendlier names. The type filter still uses this node's names."
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "default": false,
+            "description": "Match your own phrases exactly as typed. Off by default, so one pattern covers \"Econet Wireless\" and \"ECONET WIRELESS\"."
+          },
+          "keep_rows_without_entities": {
+            "type": "boolean",
+            "default": false,
+            "description": "entities mode only. Keeps rows where nothing was found, with the entity columns blank, instead of dropping them."
+          },
+          "column_prefix": {
+            "type": "string",
+            "default": "entity_",
+            "description": "columns mode only. entity_person, entity_location, and so on."
+          },
+          "output_column": {
+            "type": "string",
+            "default": "annotated_text",
+            "description": "annotated mode only. Name of the marked-up text column."
+          }
+        },
+        "required": [
+          "output_mode"
+        ]
+      }
+    },
+    {
+      "id": "save_document",
+      "name": "Save Document",
+      "version": 1,
+      "category": "Text AI",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "txt",
+              "pdf",
+              "docx"
+            ],
+            "default": "txt",
+            "description": "txt is plain UTF-8 text. pdf is paginated and fixed, for sending and printing. docx has real Word heading styles, for handing to someone who will edit it."
+          },
+          "file_name": {
+            "type": "string",
+            "default": null,
+            "description": "Name without the extension — that comes from the format. Defaults to the node id."
+          },
+          "text_column": {
+            "type": "string",
+            "default": null,
+            "description": "Column holding the prose. Left unset, a column named \"text\" is preferred, otherwise the first text column. Rows are written in the order they arrive."
+          },
+          "title": {
+            "type": "string",
+            "default": null,
+            "description": "Optional document title, written as the heading at the top."
+          },
+          "heading_column": {
+            "type": "string",
+            "default": null,
+            "description": "Writes a heading whenever this column's value changes — not on every row. Point it at Text Loader's \"source\" column and twelve segments from two files produce two headings."
+          },
+          "page_break_between_sections": {
+            "type": "boolean",
+            "default": false,
+            "description": "Starts each heading on a new page. Needs a heading column, and does nothing in plain text."
+          }
+        },
+        "required": [
+          "format"
+        ]
+      }
+    },
+    {
+      "id": "python_code",
+      "name": "Python Code",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Python that reads the input table and writes the output table."
+          },
+          "llm_prompt": {
+            "type": "string",
+            "default": null,
+            "description": "The last prompt used to ask the AI assistant to draft this code."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      }
+    },
+    {
+      "id": "rest_api",
+      "name": "Rest API",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "description": "The HTTP method used to send the upstream rows."
+          },
+          "url": {
+            "type": "string",
+            "description": "Where to send the request."
+          },
+          "auth": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "bearer",
+                  "basic",
+                  "apikey",
+                  "oauth"
+                ],
+                "default": "none"
+              },
+              "authUrl": {
+                "type": "string",
+                "default": ""
+              },
+              "tokenUrl": {
+                "type": "string",
+                "default": ""
+              },
+              "bearerToken": {
+                "type": "string",
+                "default": ""
+              },
+              "oauthToken": {
+                "type": "string",
+                "default": ""
+              },
+              "refreshToken": {
+                "type": "string",
+                "default": ""
+              },
+              "authVerified": {
+                "type": "boolean",
+                "default": false
+              },
+              "username": {
+                "type": "string",
+                "default": ""
+              },
+              "password": {
+                "type": "string",
+                "default": ""
+              },
+              "clientId": {
+                "type": "string",
+                "default": ""
+              },
+              "clientSecret": {
+                "type": "string",
+                "default": ""
+              },
+              "apiKey": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "default": ""
+                  },
+                  "value": {
+                    "type": "string",
+                    "default": ""
+                  },
+                  "location": {
+                    "type": "string",
+                    "enum": [
+                      "header",
+                      "query"
+                    ],
+                    "default": "header"
+                  }
+                }
+              }
+            },
+            "default": {
+              "type": "none"
+            },
+            "description": "How to authenticate the request."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            },
+            "default": [],
+            "description": "Optional headers such as auth tokens."
+          },
+          "queryParams": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            },
+            "default": [],
+            "description": "Optional URL query parameters."
+          },
+          "upstream_body_format": {
+            "type": "string",
+            "enum": [
+              "object",
+              "array"
+            ],
+            "default": "object",
+            "description": "Whether upstream rows are sent as one object per request, or a JSON array."
+          },
+          "execute_request": {
+            "type": "boolean",
+            "default": false,
+            "description": "Send server-side when the workflow runs. Off by default; a node created any way other than manual in-browser configuration (e.g. by the AI assistant) must set this to true or the request is silently never sent when the workflow runs."
+          }
+        },
+        "required": [
+          "method",
+          "url"
+        ]
+      }
+    },
+    {
+      "id": "write_sql",
+      "name": "Write SQL",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "db_type": {
+            "type": "string",
+            "enum": [
+              "postgresql",
+              "mysql"
+            ],
+            "default": "postgresql",
+            "description": "The database dialect to connect with."
+          },
+          "host": {
+            "type": "string",
+            "description": "Server address — a bare hostname/IP (localhost, 192.168.1.100), a \"host:port\" pair, or a full URL (e.g. https://ruzivoflow.com/). A port embedded here takes priority over the separate port field. Same parsing as read_sql."
+          },
+          "port": {
+            "type": "integer",
+            "default": null,
+            "description": "Falls back to the dialect default (5432 for PostgreSQL, 3306 for MySQL) when omitted; auto-filled with that default in the UI when db_type changes."
+          },
+          "database": {
+            "type": "string",
+            "description": "Database/schema name."
+          },
+          "username": {
+            "type": "string",
+            "description": "Database user. Needs INSERT (and CREATE, for a table that does not exist yet, or DROP for if_exists=\"replace\") — unlike read_sql, a read-only user is not enough."
+          },
+          "password": {
+            "type": "string",
+            "default": "",
+            "description": "Database user's password, stored as plain text on the node (same as this app's other credential fields)."
+          },
+          "table": {
+            "type": "string",
+            "default": "",
+            "description": "Destination table the upstream rows are written to. Created automatically if it does not exist."
+          },
+          "if_exists": {
+            "type": "string",
+            "enum": [
+              "append",
+              "replace",
+              "fail"
+            ],
+            "default": "append",
+            "description": "What to do when the destination table already exists: append adds the rows, replace DROPS the table and recreates it from the upstream columns (destructive — existing rows are lost), fail aborts with an inline error and writes nothing."
+          },
+          "chunksize": {
+            "type": "integer",
+            "default": null,
+            "description": "Rows per INSERT batch. Leave unset to send them in one batch; set it for a large table to bound memory and statement size."
+          },
+          "return_full_table": {
+            "type": "boolean",
+            "default": true,
+            "description": "After writing, re-read the whole destination table and pass THAT downstream (so a downstream node sees the table as it now stands, history included). Set false to pass only the rows just written — cheaper against a very large table."
+          },
+          "execute_write": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually write to the database. Off by default because every panel save runs this node, and an append that fired on each save would duplicate rows — the panel's Write button and a workflow run set it. A node created any other way (e.g. by the AI assistant) must set this to true or it never writes anything."
+          }
+        },
+        "required": [
+          "db_type",
+          "host",
+          "database",
+          "username",
+          "table"
+        ]
+      }
+    },
+    {
+      "id": "report",
+      "name": "Report",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        "document"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "pdf",
+              "docx"
+            ],
+            "default": "pdf",
+            "description": "PDF for a finished, fixed-layout document; DOCX when the reader needs to edit it (real Word headings, styled tables, reflowing text)."
+          },
+          "title": {
+            "type": "string",
+            "default": "",
+            "description": "Cover title. Defaults to \"<workflow name> Report\"."
+          },
+          "subtitle": {
+            "type": "string",
+            "default": "",
+            "description": "Optional line under the cover title, e.g. the reporting period."
+          },
+          "author": {
+            "type": "string",
+            "default": "",
+            "description": "Shown on the cover and written into the document properties."
+          },
+          "file_name": {
+            "type": "string",
+            "default": "",
+            "description": "Saved filename stem (no extension). Defaults to the title, then the node id."
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "workflow",
+              "upstream"
+            ],
+            "default": "workflow",
+            "description": "workflow covers every node on the canvas. upstream narrows to this node's ancestry plus the charts branching off it — use it when one canvas holds two independent pipelines with a Report each."
+          },
+          "sections": {
+            "type": "object",
+            "properties": {
+              "cover": {
+                "type": "boolean",
+                "default": true
+              },
+              "executive_summary": {
+                "type": "boolean",
+                "default": true
+              },
+              "introduction": {
+                "type": "boolean",
+                "default": true
+              },
+              "data_sources": {
+                "type": "boolean",
+                "default": true
+              },
+              "methodology": {
+                "type": "boolean",
+                "default": true
+              },
+              "charts": {
+                "type": "boolean",
+                "default": true
+              },
+              "tables": {
+                "type": "boolean",
+                "default": true
+              },
+              "metrics": {
+                "type": "boolean",
+                "default": true
+              },
+              "findings": {
+                "type": "boolean",
+                "default": true
+              },
+              "conclusion": {
+                "type": "boolean",
+                "default": true
+              },
+              "appendix": {
+                "type": "boolean",
+                "default": true
+              }
+            },
+            "default": {
+              "cover": true,
+              "executive_summary": true,
+              "introduction": true,
+              "data_sources": true,
+              "methodology": true,
+              "charts": true,
+              "tables": true,
+              "metrics": true,
+              "findings": true,
+              "conclusion": true,
+              "appendix": true
+            },
+            "description": "Which sections the document contains. Every section is on unless turned off."
+          },
+          "chart_theme": {
+            "type": "string",
+            "enum": [
+              "print",
+              "canvas"
+            ],
+            "default": "print",
+            "description": "How the charts are styled in the document. Either way they are rendered by Plotly from the chart node's own saved figure, and keep their own series colours. print re-themes the surrounding chrome (white background, dark text and axes) so it reads on paper; canvas keeps the editor's dark styling verbatim."
+          },
+          "table_max_rows": {
+            "type": "integer",
+            "default": 15,
+            "description": "Rows shown per result table (1-100). Tables are previews; the full data stays in the pipeline."
+          },
+          "include_all_tables": {
+            "type": "boolean",
+            "default": false,
+            "description": "Off: print only result tables — the ones no other data node consumes — so the answer is not buried under its own working. On: print every intermediate table too."
+          },
+          "use_ai": {
+            "type": "boolean",
+            "default": true,
+            "description": "Have Gemini write the executive summary, findings and conclusion from the report's own numbers. When off (or when the model is unavailable) those sections are written deterministically from the same facts, so the report is never blocked on it."
+          },
+          "ai_instructions": {
+            "type": "string",
+            "default": "",
+            "description": "Optional steer for the narrative, e.g. \"focus on regional performance and call out anything that dropped quarter on quarter\"."
+          },
+          "execute_report": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually render the document. Off by default because every panel save runs this node, and re-rendering (and re-billing the Gemini call) on each save would be slow and expensive — the panel's Generate button and a workflow run set it. A node created any other way (e.g. by the AI assistant) must set this to true or it never produces a file."
+          }
+        },
+        "required": [
+          "format",
+          "execute_report"
+        ]
+      }
+    },
+    {
+      "id": "send_mail",
+      "name": "Send Mail",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "attachment"
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "Recipient address(es), comma separated."
+          },
+          "cc": {
+            "type": "string",
+            "default": "",
+            "description": "Copied recipients, comma separated."
+          },
+          "bcc": {
+            "type": "string",
+            "default": "",
+            "description": "Blind-copied recipients, comma separated."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Subject line."
+          },
+          "body": {
+            "type": "string",
+            "default": "",
+            "description": "The message. Sent as plain text with an HTML alternative; the Ruzivoflow contact signature is appended automatically, so do not write one."
+          },
+          "attach_output": {
+            "type": "boolean",
+            "default": true,
+            "description": "Attach the upstream output. Turn off to send a plain notification message (\"the pipeline finished\") with no file."
+          },
+          "attachment_format": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "json",
+              "excel"
+            ],
+            "default": "csv",
+            "description": "How a table upstream is serialized. Ignored when the upstream is a Report — that file is attached as the PDF or Word document it already is."
+          },
+          "attachment_name": {
+            "type": "string",
+            "default": "",
+            "description": "Attachment filename stem (no extension). Defaults to the node id. Ignored for a Report attachment, which keeps its own file name."
+          },
+          "execute_send": {
+            "type": "boolean",
+            "default": false,
+            "description": "Actually send. Off by default because every panel save runs this node, and a delivered email cannot be recalled — the panel's Send button and a workflow run set it. A node created any other way (e.g. by the AI assistant) must set this to true or nothing is ever sent."
+          }
+        },
+        "required": [
+          "to",
+          "subject",
+          "execute_send"
+        ]
+      }
+    },
+    {
+      "id": "condition_router",
+      "name": "Condition Router",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        "table"
+      ],
+      "outputs": [
+        {
+          "name": "yes",
+          "produces": "table"
+        },
+        {
+          "name": "no",
+          "produces": "table"
+        }
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "column": {
+            "type": "string",
+            "description": "Which column to evaluate."
+          },
+          "aggregate": {
+            "type": "string",
+            "enum": [
+              "first",
+              "any",
+              "all",
+              "mean",
+              "min",
+              "max",
+              "sum"
+            ],
+            "default": "first",
+            "description": "How multiple rows are reduced to one value before comparing."
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "eq",
+              "ne",
+              "gt",
+              "gte",
+              "lt",
+              "lte",
+              "contains"
+            ],
+            "default": "gte",
+            "description": "How the column value is compared against the threshold."
+          },
+          "threshold": {
+            "type": "string",
+            "description": "The value used for the Yes/No decision."
+          },
+          "true_branch": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Downstream node IDs that run when the condition is true."
+          },
+          "false_branch": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "description": "Downstream node IDs that run when the condition is false."
+          }
+        },
+        "required": [
+          "column",
+          "threshold"
+        ]
+      }
+    },
+    {
+      "id": "fuzzy_join",
+      "name": "Fuzzy Join",
+      "version": 1,
+      "category": "Miscellaneous",
+      "inputs": [
+        {
+          "name": "primary",
+          "accepts": "table",
+          "required": true
+        },
+        {
+          "name": "lookup",
+          "accepts": "table",
+          "required": true
+        }
+      ],
+      "outputs": [
+        "table"
+      ],
+      "arguments": {
+        "type": "object",
+        "properties": {
+          "match_keys": {
+            "type": "object",
+            "properties": {
+              "left": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "right": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Text columns compared for a fuzzy match between the two tables."
+          },
+          "datasets": {
+            "type": "object",
+            "properties": {
+              "primary": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "default": "primary"
+                  },
+                  "pre_cleaned": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              },
+              "lookup": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "default": "lookup"
+                  },
+                  "weight": {
+                    "type": "number",
+                    "default": 1
+                  },
+                  "pre_cleaned": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            },
+            "default": {
+              "primary": {
+                "name": "primary",
+                "pre_cleaned": false
+              },
+              "lookup": {
+                "name": "lookup",
+                "weight": 1,
+                "pre_cleaned": false
+              }
+            },
+            "description": "Optional labels and a lookup-side weight used to break tie scores."
+          },
+          "scorer": {
+            "type": "object",
+            "properties": {
+              "method": {
+                "type": "string",
+                "enum": [
+                  "token_set_ratio",
+                  "WRatio",
+                  "token_sort_ratio",
+                  "partial_ratio",
+                  "ratio"
+                ],
+                "default": "token_set_ratio"
+              }
+            },
+            "default": {
+              "method": "token_set_ratio"
+            },
+            "description": "The text-similarity algorithm."
+          },
+          "matching_threshold": {
+            "type": "number",
+            "default": 80,
+            "description": "Minimum similarity score (0-100) for two values to count as a match."
+          },
+          "max_matches_per_row": {
+            "type": "integer",
+            "enum": [
+              1,
+              3,
+              5,
+              10
+            ],
+            "default": 1,
+            "description": "How many candidate matches to keep for each row."
+          },
+          "use_rapidfuzz_processor": {
+            "type": "boolean",
+            "default": true,
+            "description": "Applies light text cleanup (case, punctuation) before comparing values."
+          },
+          "preprocessing_profile": {
+            "type": "string",
+            "enum": [
+              "strict",
+              "default",
+              "aggressive",
+              "custom"
+            ],
+            "default": "default",
+            "description": "How aggressively text is cleaned before matching."
+          },
+          "stopwords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": null,
+            "description": "Words ignored when matching. Only sent when preprocessing_profile is aggressive."
+          },
+          "custom": {
+            "type": "object",
+            "properties": {
+              "lowercase": {
+                "type": "boolean",
+                "default": true
+              },
+              "trim": {
+                "type": "boolean",
+                "default": true
+              },
+              "remove_punctuation": {
+                "type": "boolean",
+                "default": true
+              },
+              "remove_stopwords": {
+                "type": "boolean",
+                "default": false
+              },
+              "unicode_normalize": {
+                "type": "boolean",
+                "default": false
+              },
+              "transliterate": {
+                "type": "boolean",
+                "default": false
+              },
+              "stopwords": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": []
+              }
+            },
+            "default": null,
+            "description": "Fine-grained cleanup toggles. Only sent when preprocessing_profile is custom."
+          },
+          "conflict_resolution": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "type": "string",
+                "enum": [
+                  "highest_score",
+                  "score_gap"
+                ],
+                "default": "highest_score"
+              },
+              "min_score_gap": {
+                "type": "number",
+                "default": 5
+              },
+              "score_gap_type": {
+                "type": "string",
+                "enum": [
+                  "absolute",
+                  "relative"
+                ],
+                "default": "absolute"
+              },
+              "use_dataset_weight_tiebreak": {
+                "type": "boolean",
+                "default": false
+              }
+            },
+            "default": {
+              "strategy": "highest_score",
+              "min_score_gap": 5,
+              "score_gap_type": "absolute",
+              "use_dataset_weight_tiebreak": false
+            },
+            "description": "How ties between equally good matches are resolved."
+          },
+          "output": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "enriched",
+                  "match_table"
+                ],
+                "default": "enriched"
+              },
+              "unmatched_handling": {
+                "type": "string",
+                "enum": [
+                  "keep",
+                  "drop"
+                ],
+                "default": "keep"
+              },
+              "columns": {
+                "type": "object",
+                "properties": {
+                  "include_match_score": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "include_match_method": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "include_matched_source_df": {
+                    "type": "boolean",
+                    "default": true
+                  },
+                  "match_column_prefix": {
+                    "type": "string",
+                    "default": "matched_"
+                  }
+                }
+              }
+            },
+            "default": {
+              "mode": "enriched",
+              "unmatched_handling": "keep",
+              "columns": {
+                "include_match_score": true,
+                "include_match_method": true,
+                "include_matched_source_df": true,
+                "match_column_prefix": "matched_"
+              }
+            },
+            "description": "Whether to return an enriched table or a dedicated match table, and how added columns are labeled."
+          },
+          "blocking": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean",
+                "default": false
+              },
+              "strategy": {
+                "type": "string",
+                "enum": [
+                  "first_letter",
+                  "length_bucket"
+                ],
+                "default": "first_letter"
+              },
+              "length_bucket_size": {
+                "type": "integer",
+                "default": 3
+              },
+              "key_normalization": {
+                "type": "string",
+                "enum": [
+                  "lowercase",
+                  "ascii"
+                ],
+                "default": "lowercase"
+              }
+            },
+            "default": {
+              "enabled": false,
+              "strategy": "first_letter",
+              "length_bucket_size": 3,
+              "key_normalization": "lowercase"
+            },
+            "description": "Optional speed-up that only compares rows in the same rough bucket first."
+          },
+          "max_candidate_pairs": {
+            "type": "integer",
+            "default": 1000000,
+            "description": "Upper limit on how many row-pairs are compared, to keep large joins fast."
+          },
+          "cache_normalized_strings": {
+            "type": "boolean",
+            "default": true,
+            "description": "Performance option — reuses cleaned text across comparisons."
+          }
+        },
+        "required": [
+          "match_keys"
+        ]
+      }
+    }
+  ]
+}

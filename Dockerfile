@@ -4,7 +4,8 @@ FROM python:3.12-slim-bookworm
 # Environment variables
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_DEFAULT_TIMEOUT=100 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
 # Set workdir
 WORKDIR /app
@@ -28,9 +29,14 @@ RUN pip install --upgrade pip setuptools wheel
 # Copy only requirements first (for better caching)
 COPY requirements.txt .
 
-# Use Docker’s build cache for pip downloads
+# Use Docker’s build cache for pip downloads (do not set PIP_NO_CACHE_DIR —
+# the cache mount lets pip resume large wheels after timeouts/DNS blips).
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install -r requirements.txt
+    pip install \
+        --retries 15 \
+        --resume-retries 20 \
+        --default-timeout=100 \
+        -r requirements.txt
 
 # Copy the app source
 COPY . .
