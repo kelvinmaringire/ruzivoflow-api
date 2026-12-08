@@ -19,7 +19,12 @@ from drf_spectacular.views import (
 )
 
 from .api import api_router
-from home.views import HomeView, serve_spa  # Import the SPA view
+from home.views import (
+    HomeView,
+    PrivacyPolicyView,
+    TermsOfServiceView,
+    serve_spa,  # Import the SPA view
+)
 from services.views import ServicesView
 from pricing.page_views import PricingPageView
 from documentation.views import home as documentation_home
@@ -95,6 +100,12 @@ urlpatterns += [
     path('blog', include('blog.page_urls')),
     path('documentation', documentation_home, name='documentation'),
     path('documentation/', include('documentation.urls')),
+    # Legal documents. The footer and the signup pages link to these exact
+    # paths, and the copy is the Legal panel of the Wagtail home page.
+    path('terms-of-service', TermsOfServiceView.as_view(), name='terms-of-service'),
+    path('terms-of-service/', TermsOfServiceView.as_view()),
+    path('privacy-policy', PrivacyPolicyView.as_view(), name='privacy-policy'),
+    path('privacy-policy/', PrivacyPolicyView.as_view()),
     # Vue SPA. These prefixes mirror the SPA's own routes
     # (ruzivoflow-web/src/router/routes.js), so the dev server on :9000 and this
     # app serve the application at identical URLs. The marketing nav already

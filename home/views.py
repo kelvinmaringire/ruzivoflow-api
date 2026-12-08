@@ -1,9 +1,13 @@
 import os
+import re
 
 from django.conf import settings
 from django.http import FileResponse, Http404, HttpResponseRedirect
 from django.http.request import split_domain_port
 from django.urls import reverse
+from django.utils.html import strip_tags
+from django.utils.safestring import mark_safe
+from django.utils.text import slugify
 from django.views.decorators.cache import never_cache
 from django.views.generic import TemplateView
 
@@ -44,6 +48,89 @@ class HomeView(TemplateView):
         context = super().get_context_data(**kwargs)
         context['page'] = HomePage.objects.live().first()
         return context
+
+
+HEADING_RE = re.compile(r"<h2(?P<attrs>[^>]*)>(?P<text>.*?)</h2>", re.DOTALL | re.IGNORECASE)
+
+
+def heading_anchors(html):
+    """Give every top-level heading an id, and return the list for the contents.
+
+    The legal documents run to a couple of dozen sections, so they need
+    linkable headings ("/terms-of-service#limitation-of-liability") and a
+    contents list at the top. Editors write plain rich text in Wagtail and
+    should not have to hand-write ids, so they are derived here from the
+    heading text. A heading that already carries attributes is left alone -
+    whatever an editor put there wins.
+    """
+    sections = []
+    used = set()
+
+    def replace(match):
+        if match.group("attrs").strip():
+            return match.group(0)
+
+        title = strip_tags(match.group("text")).strip()
+        # Legal headings are numbered ("7. Running workflows"), and the number
+        # is the part most likely to move when a section is inserted, so the
+        # anchor is built from the words only.
+        slug = slugify(re.sub(r"^[\d.\s]+", "", title)) or "section"
+        candidate, suffix = slug, 2
+        while candidate in used:
+            candidate, suffix = f"{slug}-{suffix}", suffix + 1
+        used.add(candidate)
+
+        sections.append({"id": candidate, "title": title})
+        return f'<h2 id="{candidate}">{match.group("text")}</h2>'
+
+    return mark_safe(HEADING_RE.sub(replace, html)), sections
+
+
+class LegalPageView(TemplateView):
+    """Renders one of the two legal documents from the home page's Legal panel.
+
+    The copy is editor-owned rich text (HomePage.legal), the same source the
+    API serves, so the published page and anything reading it over the API
+    never drift apart. Subclasses only choose which document and how it is
+    titled.
+    """
+
+    template_name = 'home/legal_page.html'
+    document = ''
+    heading = ''
+    eyebrow = 'Legal'
+    tagline = ''
+
+    def get_context_data(self, **kwargs):
+        from .models import HomePage
+
+        context = super().get_context_data(**kwargs)
+        page = HomePage.objects.live().first()
+
+        body = ''
+        if page:
+            for block in page.legal:
+                body = str(block.value.get(self.document) or '')
+                break
+
+        context['page'] = page
+        context['heading'] = self.heading
+        context['eyebrow'] = self.eyebrow
+        context['tagline'] = self.tagline
+        context['body'], context['sections'] = heading_anchors(body) if body else ('', [])
+        return context
+
+
+class PrivacyPolicyView(LegalPageView):
+    document = 'privacy_policy'
+    heading = 'Privacy Policy'
+    tagline = 'What we collect, why we collect it, and what you can ask us to do about it.'
+
+
+class TermsOfServiceView(LegalPageView):
+    document = 'terms_of_service'
+    heading = 'Terms of Service'
+    tagline = 'The agreement covering the Ruzivoflow platform, our project work and our hosting.'
 
 
 class FooterView(APIView):
