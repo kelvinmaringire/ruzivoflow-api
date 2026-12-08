@@ -157,64 +157,45 @@ class PathTraversalTests(ServeSpaTestCase):
         self.assertEqual(self.body(response), INDEX_HTML)
 
 
-class LocalDevRootRedirectTests(ServeSpaTestCase):
-    """On a developer's own machine the site root redirects to the Wagtail
-    admin instead of serving whatever stale build is sitting in www/. The
-    deployed site must keep serving the real SPA, so the guard is gated on
-    DEBUG as well as the hostname."""
+class PrefixRootTests(ServeSpaTestCase):
+    """An empty path is the prefix root - /dashboard - which the signed-in
+    navbar links to. It used to redirect to the Wagtail admin on a developer's
+    own machine, which sent anyone clicking Dashboard into the CMS; it now
+    serves the app, the same as the deep links under it and the same as
+    production."""
 
     def get(self, path='', host='localhost:8000'):
         request = self.factory.get(f'/{path}', HTTP_HOST=host)
         return serve_spa(request, path)
 
-    def test_the_root_redirects_to_the_admin_in_local_dev(self):
+    def test_the_prefix_root_serves_the_app_in_local_dev(self):
         with self.settings(DEBUG=True):
             response = self.get('')
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], '/admin/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.body(response), INDEX_HTML)
 
-    def test_the_redirect_is_temporary_so_it_cannot_be_cached_into_production(self):
-        with self.settings(DEBUG=True):
-            response = self.get('')
-
-        self.assertFalse(response.status_code == 301)
-        self.assertIn('no-cache', response['Cache-Control'])
-
-    def test_loopback_addresses_count_as_local(self):
+    def test_no_loopback_host_is_diverted(self):
         for host in ('127.0.0.1:8000', 'LOCALHOST:8000', '[::1]:8000'):
             with self.subTest(host=host), self.settings(DEBUG=True):
-                self.assertEqual(self.get('', host=host).status_code, 302)
+                response = self.get('', host=host)
 
-    def test_production_still_serves_the_spa_at_the_root(self):
-        """The deployed host, DEBUG off - the ordinary path must be unchanged."""
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.body(response), INDEX_HTML)
+
+    def test_production_serves_the_app_at_the_prefix_root(self):
         with self.settings(DEBUG=False):
             response = self.get('', host='ruzivoflow.com')
 
         self.assertEqual(self.body(response), INDEX_HTML)
 
-    def test_debug_alone_does_not_redirect_a_real_domain(self):
-        with self.settings(DEBUG=True):
-            response = self.get('', host='ruzivoflow.com')
-
-        self.assertEqual(self.body(response), INDEX_HTML)
-
-    def test_a_loopback_host_with_debug_off_still_serves_the_spa(self):
-        """Guards the deploy where a reverse proxy forwards its own localhost
-        Host header: DEBUG is what keeps production safe there."""
-        with self.settings(DEBUG=False):
-            response = self.get('')
-
-        self.assertEqual(self.body(response), INDEX_HTML)
-
-    def test_spa_deep_links_are_not_redirected_in_local_dev(self):
+    def test_spa_deep_links_are_unchanged(self):
         with self.settings(DEBUG=True):
             response = self.get('blog/post/some-article')
 
         self.assertEqual(self.body(response), INDEX_HTML)
 
-    def test_real_files_in_www_are_still_served_in_local_dev(self):
-        """Only the root is diverted - sitemap.xml must keep answering."""
+    def test_real_files_in_www_are_still_served(self):
         with self.settings(DEBUG=True):
             response = self.get('sitemap.xml')
 

@@ -2,9 +2,7 @@ import os
 import re
 
 from django.conf import settings
-from django.http import FileResponse, Http404, HttpResponseRedirect
-from django.http.request import split_domain_port
-from django.urls import reverse
+from django.http import FileResponse, Http404
 from django.utils.html import strip_tags
 from django.utils.safestring import mark_safe
 from django.utils.text import slugify
@@ -20,23 +18,6 @@ from .models import FooterSettings
 from .serializers import FooterResponseSerializer, footer_payload
 
 WWW_ROOT = os.path.join(settings.BASE_DIR, 'www')
-
-# Hostnames that can only mean "the machine Django is running on". A real
-# visitor always arrives under a domain.
-LOOPBACK_HOSTS = frozenset({'localhost', '127.0.0.1', '[::1]'})
-
-
-def is_local_dev(request):
-    """True only for a developer hitting the backend directly on their own box.
-
-    Both halves matter. DEBUG alone is the guarantee that production is never
-    affected - it is off there (DJANGO_DEBUG=False), so nothing downstream can
-    misfire no matter what Host a reverse proxy forwards. The host check then
-    keeps the behaviour narrow, so running the real build locally under any
-    other hostname still serves the SPA.
-    """
-    domain, _port = split_domain_port(request.get_host())
-    return settings.DEBUG and domain in LOOPBACK_HOSTS
 
 
 class HomeView(TemplateView):
@@ -151,15 +132,15 @@ def serve_spa(request, path=''):
     for client-side routing. Nothing served here is content-hashed, so it is
     never cached.
 
-    In local development www/ holds whatever build was last copied there, which
-    quietly shadows the live dev server (:9000), so the SPA root (/dashboard)
-    redirects to the Wagtail admin instead. Deep links and real files are
-    untouched.
+    An empty `path` is the prefix root - /dashboard - and gets the shell like
+    any other SPA route. It used to redirect to the Wagtail admin on a local
+    machine, on the reasoning that www/ holds a possibly stale build; but that
+    is the exact URL the signed-in navbar's Dashboard button points at, so a
+    developer clicking it landed in the CMS instead of the app, while every
+    deep link under it served the app regardless. The admin is a click away at
+    /admin/. Run the Quasar dev server on :9000 to work against live frontend
+    code.
     """
-    if not path and is_local_dev(request):
-        # Temporary on purpose: a 301 would be cached by the browser.
-        return HttpResponseRedirect(reverse('wagtailadmin_home'))
-
     if path:
         candidate = os.path.realpath(os.path.join(WWW_ROOT, path))
         if candidate.startswith(os.path.realpath(WWW_ROOT) + os.sep) and os.path.isfile(candidate):

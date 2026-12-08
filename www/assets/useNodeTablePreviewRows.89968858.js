@@ -1,1 +1,0 @@
-import{a as s}from"./PlotlyTablePreview.7de3d11a.js";import{r as t}from"./index.d7c6405d.js";function w(o=5){const r=t(o);function e(a){r.value=s(a)}return{previewMaxRows:r,syncPreviewMaxRowsFromFormData:e}}export{w as u};
