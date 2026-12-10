@@ -81,7 +81,9 @@ class NodeItem(models.Model):
     original_name = models.CharField(max_length=20)
     original_id = models.CharField(max_length=20)
     name = models.CharField(max_length=20)
-    html_id = models.CharField(max_length=30, unique=True)
+    # <original_id><13-digit ms timestamp>; original_id can be up to 20 chars
+    # (e.g. text_classification), so 30 was too short.
+    html_id = models.CharField(max_length=64, unique=True)
     icon = models.ForeignKey(Image, on_delete=models.SET_NULL, null=True, blank=True)
     type = models.CharField(max_length=20)
     data_type = models.CharField(max_length=20, null=True)
@@ -178,7 +180,7 @@ class WorkflowRun(models.Model):
     error_message = models.TextField(blank=True, default="")
     node_logs = models.JSONField(default=list, blank=True)
     pause_requested = models.BooleanField(default=False)
-    current_node_html_id = models.CharField(max_length=30, blank=True, default="")
+    current_node_html_id = models.CharField(max_length=64, blank=True, default="")
     created = models.DateTimeField(auto_now_add=True)
 
     class Meta:

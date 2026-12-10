@@ -110,6 +110,9 @@ class Migration(migrations.Migration):
         # create_pricing_page() below builds the page with the live HomePage model
         # too, so home's schema has to be complete by the time this runs.
         ('home', '0020_homepage_ai_section'),
+        # Saving the live page also writes to the search index (Wagtail 8 indexes
+        # through modelsearch), so the index table must already exist.
+        ('wagtailsearch', '0010_add_text_fields'),
     ]
 
     operations = [

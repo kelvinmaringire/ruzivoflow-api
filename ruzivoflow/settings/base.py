@@ -190,7 +190,11 @@ SIMPLE_JWT = {
 ############### Google social login (django-allauth) ################
 
 AUTHENTICATION_BACKENDS = [
+    # Usernames first, so an identifier that is one account's username and
+    # another's email address still logs in the owner of the username
+    # (accounts/backends.py explains the rest).
     "django.contrib.auth.backends.ModelBackend",
+    "accounts.backends.EmailBackend",
     "allauth.account.auth_backends.AuthenticationBackend",
 ]
 
