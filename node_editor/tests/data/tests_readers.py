@@ -179,6 +179,22 @@ class ReadJsonTests(ReaderTestCase):
 
         self.assertEqual(result["stats"]["rows"], 1)
 
+    def test_an_object_with_uneven_lists_becomes_one_row(self):
+        payload = {
+            "description": "full pipeline",
+            "form_files": {},
+            "upstream_response_data": {"status": 200},
+            "setup_steps": [{"step": 1}, {"step": 2}],
+            "notes": ["one"],
+        }
+        document = self.upload("mixed.json", json.dumps(payload).encode("utf-8"))
+
+        result = read_json(self.form_data(document))
+
+        self.assertEqual(result["stats"]["rows"], 1)
+        self.assertIn("upstream_response_data.status", result["stats"]["column_names"])
+        self.assertIn("setup_steps", result["stats"]["column_names"])
+
     def test_malformed_json_is_reported_as_such(self):
         document = self.upload("bad.json", b"{oops}")
 

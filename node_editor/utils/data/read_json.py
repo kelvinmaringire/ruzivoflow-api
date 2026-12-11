@@ -12,6 +12,43 @@ from node_editor.utils.plotly_table import (
 from node_editor.utils.parquet_io import get_parquet_collection
 
 
+def _is_column_oriented(data):
+    """True for {"col": [v1, v2, ...], ...} where every column has the same length."""
+    if not data or not all(isinstance(v, list) for v in data.values()):
+        return False
+    return len({len(v) for v in data.values()}) == 1
+
+
+def _nested_to_json_text(value):
+    if isinstance(value, (dict, list)):
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return value
+
+
+def json_to_dataframe(json_data):
+    """Turn any parsed JSON value into a DataFrame.
+
+    - list of records / values  -> one row per item
+    - column-oriented object    -> one row per index (equal-length lists)
+    - any other object          -> a single row; nested objects become dotted
+                                   columns, lists stay as JSON text
+    - scalar                    -> a single "value" cell
+    """
+    if isinstance(json_data, list):
+        return pd.DataFrame(json_data)
+    if isinstance(json_data, dict):
+        if _is_column_oriented(json_data):
+            return pd.DataFrame(json_data)
+        df = pd.json_normalize(json_data)
+        # Lists (and empty objects) cannot always be stored in Parquet as-is;
+        # keep them as JSON text, which the Flatten node can still expand.
+        for column in df.columns:
+            if df[column].dtype == object:
+                df[column] = df[column].map(_nested_to_json_text)
+        return df
+    return pd.DataFrame([{"value": json_data}])
+
+
 def read_json(form_data):
     try:
         # 1. Get the original Wagtail document
@@ -21,7 +58,7 @@ def read_json(form_data):
         # 2. Load JSON content into DataFrame
         with original_doc.file.open(mode='r') as f:
             json_data = json.load(f)
-        df = pd.DataFrame(json_data)
+        df = json_to_dataframe(json_data)
 
         # 3. Convert DataFrame to in-memory Parquet
         parquet_buffer = io.BytesIO()
