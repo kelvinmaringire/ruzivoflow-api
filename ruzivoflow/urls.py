@@ -92,6 +92,8 @@ if settings.DEBUG:
 # This must be last to catch all non-API routes
 # Replace Wagtail's catch-all with SPA serving
 urlpatterns += [
+    # robots.txt, sitemap.xml, llms.txt, security.txt... (discovery/urls.py)
+    path('', include('discovery.urls')),
     path('', HomeView.as_view(), name='home'),
     path('services', ServicesView.as_view(), name='services'),
     path('services/', ServicesView.as_view()),

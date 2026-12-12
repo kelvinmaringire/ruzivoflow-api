@@ -99,6 +99,7 @@ INSTALLED_APPS = [
     "pricing",
     "services",
     "documentation",
+    "discovery",
 
     "wagtail.contrib.forms",
     "wagtail.contrib.redirects",
@@ -214,6 +215,18 @@ if not FRONTEND_URL:
         "FRONTEND_URL is not set. Add it to .env - e.g. FRONTEND_URL=https://ruzivoflow.com "
         "in production, FRONTEND_URL=http://localhost:9000 for local dev."
     )
+
+# Discovery files (discovery/: robots.txt, sitemaps, llms.txt, security.txt).
+# PUBLIC_SITE_URL pins the absolute URLs they print. ALLOWED_HOSTS is "*", so
+# without it the URLs come from the request's Host header, which anyone can
+# forge, and the responses are publicly cacheable. Set it in production, e.g.
+# PUBLIC_SITE_URL=https://ruzivoflow.com; leave it empty for local dev.
+PUBLIC_SITE_URL = os.getenv("PUBLIC_SITE_URL", "").rstrip("/")
+# RFC 9116 security.txt. Contact must be a monitored mailto: or https: URI.
+# Expires is deliberately a fixed date (RFC 9116 §2.5.5, under a year out):
+# discovery's tests fail once it is within 30 days, as a reminder to renew it.
+SECURITY_TXT_CONTACT = os.getenv("SECURITY_TXT_CONTACT", "mailto:security@ruzivoflow.com")
+SECURITY_TXT_EXPIRES = os.getenv("SECURITY_TXT_EXPIRES", "2027-12-01T00:00:00Z")
 
 # Fallback safety net: if allauth ever redirects here through some path
 # other than our own explicit `next=` (e.g. a stray retry while a partial
