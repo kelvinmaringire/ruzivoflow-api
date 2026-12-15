@@ -51,6 +51,9 @@ jsonschema-specifications==2025.9.1
 kaleido==0.2.1
 kiwisolver==1.5.0
 laces==0.1.2
+langchain==1.4.7
+langgraph==1.2.25
+langsmith==0.16.12
 lightgbm==4.6.0
 lxml==6.1.1
 Markdown==3.7

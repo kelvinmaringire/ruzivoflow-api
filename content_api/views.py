@@ -8,9 +8,9 @@ from rest_framework.response import Response
 
 from content_api.serializers import DocumentSerializer, ImageSerializer, CollectionSerializer
 
-# Shared "Ruzivoflow Data" collection — same carve-out node_editor.ai_assistant.assistant
-# uses so every user can read/attach sample datasets alongside their own uploads.
-from node_editor.ai_assistant.assistant import RUZIVOFLOW_DATA_COLLECTION_ID
+# Shared "Ruzivoflow Data" collection, so every user can read/attach sample
+# datasets alongside their own uploads.
+RUZIVOFLOW_DATA_COLLECTION_ID = 4
 
 
 def _own_or_shared(user):

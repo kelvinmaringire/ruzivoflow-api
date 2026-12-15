@@ -5,7 +5,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 import node_editor
-from node_editor.ai_assistant.connection_rules import (
+from node_editor.connection_rules import (
     evaluate_connection,
 )
 
@@ -14,7 +14,7 @@ from node_editor.ai_assistant.connection_rules import (
 _NODE_EDITOR_DIR = Path(node_editor.__file__).resolve().parent
 _API_ROOT = _NODE_EDITOR_DIR.parent
 
-_BACKEND_RULES_FILE = str(_NODE_EDITOR_DIR / "ai_assistant" / "node_connection_rules.json")
+_BACKEND_RULES_FILE = str(_NODE_EDITOR_DIR / "connection_rules" / "node_connection_rules.json")
 # ruzivoflow-web lives alongside ruzivoflow-api in the monorepo checkout, but the two
 # apps are deployed/tested independently — this file may not exist in every environment
 # (e.g. a CI job that only checks out the backend), so this test skips rather than fails

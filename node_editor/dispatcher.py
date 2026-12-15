@@ -10,7 +10,6 @@ from node_editor.utils.miscellaneous.report import report
 from node_editor.utils.miscellaneous.send_mail import send_mail
 from node_editor.save_code import save_code
 from node_editor.scheduler import scheduler_noop
-from node_editor.ai_assistant import ai_assistant_noop
 from node_editor.utils.miscellaneous.condition_router import condition_router
 from node_editor.utils.data.get_api import get_api
 from node_editor.utils.data.read_sql import read_sql
@@ -46,6 +45,15 @@ from node_editor.utils.text_ai.sentiment_analysis import sentiment_analysis
 from node_editor.utils.text_ai.similarity_search import similarity_search
 from node_editor.utils.text_ai.ner import ner
 from node_editor.utils.text_ai.save_document import save_document
+
+
+def ai_assistant_noop(form_data: dict) -> dict:
+    """Existing workflows may still hold a hidden ai_assistant NodeItem; never run it."""
+    return {
+        "status": "skipped",
+        "message": "AI Assistant nodes are not run in the graph.",
+        "form_data": form_data or {},
+    }
 
 READER_FUNCTIONS = {
     "read_csv": read_csv,

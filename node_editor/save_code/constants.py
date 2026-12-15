@@ -9,9 +9,9 @@ CODE_REQ_SUFFIX = "_code_requirements"
 
 SKIP_TYPES = frozenset({
     "save_code", "saveCode", "scheduler", "Scheduler",
-    # Hidden system NodeItem for the chat AI Assistant feature (see
-    # views.py's workflow ai_assistant endpoints) — every workflow has one
-    # regardless of what the user actually placed on the canvas, so it must
+    # Hidden system NodeItem left by the former chat AI Assistant feature —
+    # older workflows have one regardless of what the user actually placed
+    # on the canvas, so it must
     # never count toward the graph's Nodes/Execution steps or appear in
     # generated code; it isn't a data node at all.
     "ai_assistant", "aiAssistant",

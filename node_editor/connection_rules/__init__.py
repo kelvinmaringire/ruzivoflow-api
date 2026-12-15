@@ -3,12 +3,8 @@ Backend port of ruzivoflow-web/src/utils/nodeConnectionRules.json +
 ruzivoflow-web/src/composables/.../nodeConnectionEngine.js's evaluateConnection().
 
 The frontend only enforces these rules when interactively drawing a wire on the
-canvas (drag-connect, or painting a freshly-applied AI Assistant response). It
-does NOT re-check them on page load, and the backend never checked them at all —
-so an AI-proposed edge that violated a rule was still persisted as a Connection
-row and would silently reappear on reload. materialize_graph() in assistant.py
-calls evaluate_connection() below before creating each Connection so invalid
-edges are rejected server-side, independent of what the frontend does.
+canvas. ConnectionSerializer.validate() calls evaluate_connection() below so
+invalid edges are also rejected server-side, independent of the frontend.
 
 Keep node_connection_rules.json in sync with the frontend copy by hand when
 node input/output ports change — there is no shared build step between the two

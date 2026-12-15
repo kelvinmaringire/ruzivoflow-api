@@ -116,10 +116,9 @@ class ConnectionSerializer(serializers.ModelSerializer):
         check, and Connection had no DB constraint to catch it either, so a
         node like Merge (max 2 inputs) could silently end up with 3+ incoming
         connections and its own "too many wires" UI would show instead of the
-        real join/preview panel. Mirrors the same evaluate_connection() rules
-        materialize_graph() already enforces for AI-assistant-proposed edges.
+        real join/preview panel.
         """
-        from .ai_assistant.connection_rules import evaluate_connection
+        from .connection_rules import evaluate_connection
 
         workflow = attrs.get('workflow') or getattr(self.instance, 'workflow', None)
         source_id = attrs.get('sourceId', getattr(self.instance, 'sourceId', None))
@@ -225,11 +224,6 @@ class WorkflowRunResumeResponseSerializer(serializers.Serializer):
     current_node_html_id = serializers.CharField(allow_null=True, required=False)
     ws_url = serializers.CharField()
     message = serializers.CharField()
-
-
-class WorkflowAssistantRequestSerializer(serializers.Serializer):
-    prompt = serializers.CharField(required=False, allow_blank=True)
-    document_ids = serializers.ListField(child=serializers.IntegerField(), required=False)
 
 
 class PythonCodeGenerateRequestSerializer(serializers.Serializer):
