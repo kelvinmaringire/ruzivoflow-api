@@ -46,22 +46,23 @@ A table with the updated column layout.
 
 | Setting | Key | Type | Required | Default | Description |
 | --- | --- | --- | --- | --- | --- |
-| Column operations | `schema_pipeline` | array of step objects (rename, drop, duplicate, dtypes, reorder, sort, rank, calculate) | No | no steps — table passes through unchanged | The ordered list of column operations you build in the panel. Each step has its own enabled toggle and settings: rename columns, drop columns, duplicate a column, change types, reorder columns, sort rows, rank rows, or add a calculated column. Regardless of the order you arrange them in the panel, steps always **run** in the fixed order below. |
+| Column operations | `schema_pipeline` | array of step objects (add_rows, rename, drop, duplicate, dtypes, reorder, sort, rank, calculate) | No | no steps — table passes through unchanged | The ordered list of column operations you build in the panel. Each step has its own enabled toggle and settings: rename columns, drop columns, duplicate a column, type in new rows, change types, reorder columns, sort rows, rank rows, or add a calculated column. Regardless of the order you arrange them in the panel, steps always **run** in the fixed order below. |
 
 ## Step reference
 
-Execution order is always: rename → drop → duplicate → dtypes → reorder → sort → rank → calculate.
+Execution order is always: add rows → rename → drop → duplicate → dtypes → reorder → sort → rank → calculate.
 
 | Name | Key | Description |
 | --- | --- | --- |
-| 1. Rename | `rename` | One or more `{from, to}` pairs. A non-strict step silently skips a `from` column that no longer exists; a strict step raises an error instead. Renaming to a name that already exists (or reusing the same target twice) always raises an error. |
-| 2. Drop | `drop` | A list of column names to remove. Non-strict (default) ignores names that are already missing; strict raises an error if any listed column is not found. |
-| 3. Duplicate | `duplicate` | One or more `{column, new_name}` pairs. Copies an existing column's values into a new column. Raises an error if `new_name` already exists or is reused across duplicates in the same step. |
-| 4. Change types (cast) | `dtypes` | A list of `{column, target_type}` overrides. `target_type` is one of `int64`, `float64`, `boolean`, `date`, `datetime`, `category`, `object` (also accepts `json`/`list`), or `string`. Values that fail to convert become null rather than blocking the step. |
-| 5. Reorder | `reorder` | A `column_order` list. Listed columns move to the front in that order; every other column keeps its existing relative order after them. A strict step instead restricts the table to exactly the listed columns. |
-| 6. Sort | `sort` | One or more `{column, ascending}` sort keys (applied together, like a multi-column sort), plus an optional row limit to keep only the top N rows afterward. Sorting is stable by default, so rows with equal keys keep their original relative order. |
-| 7. Rank | `rank` | One or more `{column, output_column, method, partition_by}` rank specs. `method` is one of `dense` (default), `min`, `max`, `average`, or `first`. `partition_by` optionally ranks within groups (e.g. rank per region) instead of across the whole table. The new column defaults to `rank_<column>` if `output_column` is omitted. |
-| 8. Calculate | `calculate` | One or more `{output_column, expression}` formulas over existing columns, using `+ - * / // % **` and text/number literals only — no function calls, imports, or attribute access are allowed. Use `+` with a quoted string to concatenate text columns; otherwise `+` etc. do numeric math. Fails if `output_column` already exists. |
+| 1. Add rows | `add_rows` | Up to 200 typed rows (`rows`: objects of input column name to value text), appended below the input's rows before every other step. Each value is converted to the column's type; one that does not fit is an error. A blank field is an empty value and an all-blank row is ignored. Dates are `YYYY-MM-DD`. |
+| 2. Rename | `rename` | One or more `{from, to}` pairs. A non-strict step silently skips a `from` column that no longer exists; a strict step raises an error instead. Renaming to a name that already exists (or reusing the same target twice) always raises an error. |
+| 3. Drop or keep | `drop` | A list of column names, and a `mode`: `drop` (default) removes them; `keep` removes every other column, keeping the original column order. Names are the ones left after Rename. Non-strict ignores names that are already missing (keep still errors if none of them exist); strict raises an error if any listed column is not found. |
+| 4. Duplicate | `duplicate` | One or more `{column, new_name}` pairs. Copies an existing column's values into a new column. Raises an error if `new_name` already exists or is reused across duplicates in the same step. |
+| 5. Change types (cast) | `dtypes` | A list of `{column, target_type}` overrides. `target_type` is one of `int64`, `float64`, `boolean`, `date`, `datetime`, `category`, `object` (also accepts `json`/`list`), or `string`. Values that fail to convert become null rather than blocking the step. |
+| 6. Reorder | `reorder` | A `column_order` list. Listed columns move to the front in that order; every other column keeps its existing relative order after them. A strict step instead restricts the table to exactly the listed columns. |
+| 7. Sort | `sort` | One or more `{column, ascending}` sort keys (applied together, like a multi-column sort), plus an optional row limit to keep only the top N rows afterward. Sorting is stable by default, so rows with equal keys keep their original relative order. |
+| 8. Rank | `rank` | One or more `{column, output_column, method, partition_by}` rank specs. `method` is one of `dense` (default), `min`, `max`, `average`, or `first`. `partition_by` optionally ranks within groups (e.g. rank per region) instead of across the whole table. The new column defaults to `rank_<column>` if `output_column` is omitted. |
+| 9. Calculate | `calculate` | One or more `{output_column, expression}` formulas over existing columns, using `+ - * / // % **` and text/number literals only — no function calls, imports, or attribute access are allowed. Use `+` with a quoted string to concatenate text columns; otherwise `+` etc. do numeric math. Fails if `output_column` already exists. |
 
 ## How to configure
 

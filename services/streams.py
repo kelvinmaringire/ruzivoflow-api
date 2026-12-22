@@ -40,6 +40,47 @@ class ServiceCardBlock(blocks.StructBlock):
         label = "Service"
 
 
+class AiServiceBlock(blocks.StructBlock):
+    """One AI service, explained for a non-technical reader."""
+
+    icon = blocks.CharBlock(max_length=64, required=False, default="smart_toy", help_text=ICON_HELP_TEXT)
+    title = blocks.CharBlock(max_length=120, required=True)
+    term = blocks.CharBlock(
+        max_length=80,
+        required=False,
+        help_text="The technical name, e.g. RAG, shown as a small label.",
+    )
+    description = blocks.TextBlock(required=False, help_text="Plain-language explanation.")
+    example = blocks.CharBlock(max_length=220, required=False, help_text="An everyday example.")
+
+    class Meta:
+        icon = "cog"
+        label = "AI service"
+
+
+class AiPillarBlock(blocks.StructBlock):
+    """An outcome (AI that knows / acts / is reliable) and the services behind it."""
+
+    icon = blocks.CharBlock(max_length=64, required=False, default="psychology", help_text=ICON_HELP_TEXT)
+    title = blocks.CharBlock(max_length=80, required=True)
+    summary = blocks.CharBlock(max_length=220, required=False)
+    services = blocks.ListBlock(AiServiceBlock(), default=[])
+
+    class Meta:
+        icon = "folder-open-inverse"
+        label = "Pillar"
+
+
+class AiStepBlock(blocks.StructBlock):
+    icon = blocks.CharBlock(max_length=64, required=False, default="check_circle", help_text=ICON_HELP_TEXT)
+    title = blocks.CharBlock(max_length=64, required=True)
+    text = blocks.CharBlock(max_length=220, required=False)
+
+    class Meta:
+        icon = "order"
+        label = "Step"
+
+
 class HostingFeatureBlock(blocks.StructBlock):
     icon = blocks.CharBlock(
         max_length=64,

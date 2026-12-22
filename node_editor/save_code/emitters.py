@@ -2618,6 +2618,22 @@ def _schema_drop_lines(op: dict, src: str, out: str, prefix: str) -> Optional[Li
     columns = op.get("columns") or []
     if not columns:
         return []
+    mode = op.get("mode") or "drop"
+    if mode == "keep":
+        lines: List[str] = []
+        if _schema_strict(op):
+            lines += _schema_missing_columns_guard(columns, src, prefix, "keep")
+        kept = f"{prefix}kept"
+        lines += [
+            f"{kept} = [c for c in {src}.columns if c in {_py_list(columns)}]",
+            f"if not {kept}:",
+            '    raise ValueError("keep: none of the selected columns exist")',
+            f"{out} = {src}[{kept}]",
+        ]
+        return lines
+    if mode != "drop":
+        # The node raises for an unknown mode; let it.
+        return None
     errors = "raise" if _schema_strict(op) else "ignore"
     return [
         f"{out} = {src}.drop(columns={_py_list(columns)}, errors={_py(errors)})"
@@ -2753,10 +2769,10 @@ def _schema_rank_lines(op: dict, src: str, out: str, prefix: str) -> Optional[Li
     return lines
 
 
-# op name -> the renderer that writes it as plain pandas. cast and calculate
-# are deliberately absent: one is a dtype-conversion engine that decides what
-# to do from the column's runtime dtype, the other parses and safety-checks a
-# user-written expression. Both keep the node's own handler (see
+# op name -> the renderer that writes it as plain pandas. add_rows, cast and
+# calculate are deliberately absent: the first two convert values according to
+# each column's runtime dtype, the last parses and safety-checks a
+# user-written expression. All three keep the node's own handler (see
 # _SCHEMA_EDITOR_HANDLER_OPS).
 _SCHEMA_EDITOR_INLINE_OPS: Dict[str, Callable[[dict, str, str, str], Optional[List[str]]]] = {
     "rename": _schema_rename_lines,
@@ -2767,7 +2783,7 @@ _SCHEMA_EDITOR_INLINE_OPS: Dict[str, Callable[[dict, str, str, str], Optional[Li
     "rank": _schema_rank_lines,
 }
 
-_SCHEMA_EDITOR_HANDLER_OPS = frozenset({"cast", "calculate"})
+_SCHEMA_EDITOR_HANDLER_OPS = frozenset({"add_rows", "cast", "calculate"})
 
 
 def _schema_editor_plan(
@@ -2780,8 +2796,8 @@ def _schema_editor_plan(
 
     Resolving the pipeline, checking the schema version, ordering the ops and
     canonicalizing each one's alias fields are all settled at export time, so
-    none of that machinery travels. Six of the eight ops are then plain
-    pandas; cast and calculate keep the node's own handler because what they
+    none of that machinery travels. Six of the nine ops are then plain
+    pandas; add_rows, cast and calculate keep the node's own handler because what they
     do depends on the data, not the config.
     """
     ops = _schema_editor_ops(params)
@@ -3361,7 +3377,6 @@ def emit_step(
             lines.append(f"{STEM}_sheet_name = {STEM}_excel_file.sheet_names[0]")
         lines += [
             f"{OUT} = pd.read_excel({STEM}_excel_file, sheet_name={STEM}_sheet_name)",
-            f"{OUT} = {OUT}.astype(str)  # read_excel node casts every column to string",
         ]
     elif ntype == "read_json":
         path = _filepath(params, default="data.json")

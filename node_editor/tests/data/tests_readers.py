@@ -195,6 +195,20 @@ class ReadJsonTests(ReaderTestCase):
         self.assertIn("upstream_response_data.status", result["stats"]["column_names"])
         self.assertIn("setup_steps", result["stats"]["column_names"])
 
+    def test_a_column_mixing_numbers_and_text_still_loads(self):
+        document = self.upload(
+            "mixed_types.json",
+            json.dumps([{"a": 1}, {"a": "x"}, {"a": None}]).encode("utf-8"),
+        )
+
+        result = read_json(self.form_data(document))
+
+        parquet = Document.objects.get(id=result["parquet_file_id"])
+        with parquet.file.open("rb") as handle:
+            df = pd.read_parquet(io.BytesIO(handle.read()))
+        self.assertEqual(list(df["a"][:2]), ["1", "x"])
+        self.assertTrue(pd.isna(df["a"][2]))
+
     def test_malformed_json_is_reported_as_such(self):
         document = self.upload("bad.json", b"{oops}")
 
@@ -252,16 +266,28 @@ class ReadExcelTests(ReaderTestCase):
 
         self.assertEqual(result["sheet_name"], "Sales")
 
-    def test_values_are_read_as_text(self):
-        """Excel columns mix types freely, so the node normalises to strings
-        rather than letting pyarrow reject the column."""
-        result = read_excel(self.form_data(self.document))
-
+    def read_parquet(self, result):
         parquet = Document.objects.get(id=result["parquet_file_id"])
         with parquet.file.open("rb") as handle:
-            df = pd.read_parquet(io.BytesIO(handle.read()))
+            return pd.read_parquet(io.BytesIO(handle.read()))
 
-        self.assertEqual(list(df["revenue"]), ["10", "20"])
+    def test_columns_keep_their_types(self):
+        df = self.read_parquet(read_excel(self.form_data(self.document)))
+
+        self.assertEqual(list(df["revenue"]), [10, 20])
+        self.assertTrue(pd.api.types.is_integer_dtype(df["revenue"]))
+        self.assertEqual(list(df["region"]), ["US", "EU"])
+
+    def test_a_column_mixing_numbers_and_text_becomes_text(self):
+        """Excel columns mix types freely; pyarrow would reject such a column."""
+        document = self.upload("mixed.xlsx", self.workbook({
+            "Sheet": pd.DataFrame({"score": [10, "n/a", 7.5], "when": pd.to_datetime(["2026-01-02"] * 3)}),
+        }))
+
+        df = self.read_parquet(read_excel(self.form_data(document)))
+
+        self.assertEqual(list(df["score"]), ["10", "n/a", "7.5"])
+        self.assertTrue(pd.api.types.is_datetime64_any_dtype(df["when"]))
 
     def test_re_running_the_node_reuses_its_document(self):
         read_excel(self.form_data(self.document))

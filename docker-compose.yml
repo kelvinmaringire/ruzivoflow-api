@@ -31,7 +31,8 @@ services:
       - traefik_net    
 
   db:
-    image: postgis/postgis:17-3.5  # PostgreSQL 17 with PostGIS 3.5
+    build: ./docker/postgres  # PostgreSQL 17 + PostGIS 3.5 + pgvector
+    image: ruzivoflow-db:17-3.5-pgvector
     container_name: ruzivoflow_db
     ports:
     - "5432:5432"

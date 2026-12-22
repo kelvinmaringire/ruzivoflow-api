@@ -24,6 +24,10 @@ from .views import (
     WorkflowSaveCode,
     PythonCodeGenerate,
     ReadSqlListTables,
+    DocsSearch,
+    AIAssistant,
+    AIAssistantFeedback,
+    AIAssistantHistory,
 )
 
 
@@ -44,6 +48,10 @@ urlpatterns = [
     path('connection/', ConnectionListCreate.as_view()),
     path('connection/<int:pk>/', ConnectionNodeDetail.as_view()),
     path('download_file/', DownloadFile.as_view()),
+    path('docs_search/', DocsSearch.as_view()),
+    path('ai_assistant/', AIAssistant.as_view()),
+    path('ai_assistant/feedback/', AIAssistantFeedback.as_view()),
+    path('ai_assistant/history/', AIAssistantHistory.as_view()),
     path('runs/<int:run_id>/', WorkflowRunDetail.as_view()),
     path('runs/<int:run_id>/pause/', WorkflowRunPause.as_view()),
     path('runs/<int:run_id>/resume/', WorkflowRunResume.as_view()),

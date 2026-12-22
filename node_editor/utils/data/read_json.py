@@ -1,15 +1,13 @@
 import json
-import io
 import pandas as pd
 from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 from node_editor.models import NodeItem
-from node_editor.utils.plotly_table import (
-    dataframe_to_plotly_table,
-    resolve_preview_max_rows,
+from node_editor.utils.plotly_table import table_preview_payload
+from node_editor.utils.parquet_io import (
+    dataframe_to_parquet_buffer,
+    get_parquet_collection,
 )
-from node_editor.utils.parquet_io import get_parquet_collection
 
 
 def _is_column_oriented(data):
@@ -51,58 +49,37 @@ def json_to_dataframe(json_data):
 
 def read_json(form_data):
     try:
-        # 1. Get the original Wagtail document
         document_id = form_data.get("file_id")
         original_doc = Document.objects.get(id=document_id)
 
-        # 2. Load JSON content into DataFrame
         with original_doc.file.open(mode='r') as f:
-            json_data = json.load(f)
-        df = json_to_dataframe(json_data)
+            df = json_to_dataframe(json.load(f))
 
-        # 3. Convert DataFrame to in-memory Parquet
-        parquet_buffer = io.BytesIO()
-        df.to_parquet(parquet_buffer, index=False, engine='pyarrow')
-        parquet_buffer.seek(0)
-
-        # 4. Get or create "Parquet" collection
         collection = get_parquet_collection()
 
-        # 5. Get NodeItem
         node_item_id = form_data.get("node_item_id")
         node_item = NodeItem.objects.get(id=node_item_id)
         parquet_filename = f"{node_item.html_id}.parquet"
+        parquet_file = ContentFile(
+            dataframe_to_parquet_buffer(df).read(), name=parquet_filename
+        )
 
-        # 6. Check if a Document with this node already exists
-        existing_doc = Document.objects.filter(
+        # One Parquet document per node: re-running replaces its file.
+        parquet_doc = Document.objects.filter(
             title=node_item.html_id,
             collection=collection
         ).first()
-
-        # 7. Create a Django file from the Parquet buffer
-        parquet_file = ContentFile(parquet_buffer.read(), name=parquet_filename)
-
-        if existing_doc:
-            # Update existing document (replace file)
-            existing_doc.file.save(parquet_filename, parquet_file, save=True)
-            parquet_doc = existing_doc
+        if parquet_doc:
+            parquet_doc.file.save(parquet_filename, parquet_file, save=True)
         else:
-            # Create new document
             parquet_doc = Document.objects.create(
                 title=node_item.html_id,
                 file=parquet_file,
                 collection=collection
             )
 
-        # 8. Return DataFrame preview and document info
-        preview_max_rows = resolve_preview_max_rows(form_data)
-        plotly_figure = dataframe_to_plotly_table(df, max_rows=preview_max_rows)
-
         return {
-            'plotly_figure': plotly_figure,
-            'figure': plotly_figure,
-            'preview_max_rows': preview_max_rows,
-            'max_rows': preview_max_rows,
+            **table_preview_payload(df, form_data),
             'stats': {
                 'rows': int(len(df)),
                 'columns': int(len(df.columns)),

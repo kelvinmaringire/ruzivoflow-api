@@ -581,6 +581,7 @@
                 "step": {
                   "type": "string",
                   "enum": [
+                    "add_rows",
                     "rename",
                     "drop",
                     "duplicate",
@@ -607,6 +608,14 @@
             },
             "default": [
               {
+                "step": "add_rows",
+                "enabled": false,
+                "strict": true,
+                "config": {
+                  "rows": []
+                }
+              },
+              {
                 "step": "rename",
                 "enabled": false,
                 "strict": true,
@@ -619,6 +628,7 @@
                 "enabled": false,
                 "strict": true,
                 "config": {
+                  "mode": "drop",
                   "columns": []
                 }
               },
@@ -674,8 +684,14 @@
                 }
               }
             ],
-            "description": "Ordered column operations: rename, drop, duplicate, dtypes, reorder, sort, rank, calculate. Always runs in that fixed order regardless of panel arrangement.",
+            "description": "Ordered column operations: add_rows, rename, drop, duplicate, dtypes, reorder, sort, rank, calculate. Always runs in that fixed order regardless of panel arrangement. The drop step removes its listed columns, or with mode \"keep\" removes all others. The add_rows step appends up to 200 typed rows, each an object of input column name to value text.",
             "stepOptions": {
+              "drop": {
+                "mode": [
+                  "drop",
+                  "keep"
+                ]
+              },
               "dtypes": {
                 "target_type": [
                   "string",

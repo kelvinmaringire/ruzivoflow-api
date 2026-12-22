@@ -1413,6 +1413,29 @@ class SaveCodeCompilerTests(unittest.TestCase):
         self.assertNotIn("def _apply_drop(", code)
         self.assertNotIn("def _apply_sort(", code)
 
+    def test_schema_editor_keep_mode_exports_the_kept_columns(self):
+        ir = self._single_node_ir("schema_editor", "Schema", {
+            "compiled": [{"op": "drop", "mode": "keep", "columns": ["c", "a"], "strict": True}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        ns = {}
+        exec(compile(code.replace(
+            'pd.read_csv(csv_filepath)', 'pd.DataFrame({"a": [1], "b": [2], "c": [3]})',
+        ), "<generated>", "exec"), ns)
+        self.assertEqual(list(ns["schema_df"].columns), ["a", "c"])
+
+    def test_schema_editor_added_rows_are_exported_with_their_conversion(self):
+        ir = self._single_node_ir("schema_editor", "Schema", {
+            "compiled": [{"op": "add_rows", "rows": [{"a": "2"}], "strict": True}],
+        })
+        code = build_generated_python(ir, emit_plan(ir))
+        ns = {}
+        exec(compile(code.replace(
+            'pd.read_csv(csv_filepath)', 'pd.DataFrame({"a": [1], "b": ["x"]})',
+        ), "<generated>", "exec"), ns)
+        self.assertEqual(ns["schema_df"]["a"].tolist(), [1, 2])
+        self.assertEqual(len(ns["schema_df"]), 2)
+
     def test_schema_editor_guards_the_edits_pandas_would_do_silently(self):
         # df.rename() onto an existing name yields two columns of that name,
         # and duplicate-onto-an-existing-column replaces it. The node refuses

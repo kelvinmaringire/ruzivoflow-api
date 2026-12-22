@@ -854,8 +854,12 @@ _MODULAR_SPECS: Dict[str, dict] = {
         # de-duplicates them, so a narrow selector still gets exactly what it
         # calls and the full block gets one copy of each.
         "steps": {
+            "add_rows": [
+                "SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "ADD_ROWS_LIMIT",
+                "_column_kind", "_typed_value", "_extend_column", "_apply_add_rows",
+            ],
             "rename": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_rename"],
-            "drop": ["SchemaOpError", "_coerce_bool", "_strict", "_apply_drop"],
+            "drop": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_drop"],
             "duplicate": ["SchemaOpError", "_coerce_bool", "_strict", "_require_columns", "_apply_duplicate"],
             "cast": [
                 "SchemaOpError", "_coerce_bool", "_strict", "_require_columns",

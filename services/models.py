@@ -1,6 +1,7 @@
 from django.db import models
 
 from wagtail.admin.panels import FieldPanel, MultiFieldPanel
+from wagtail import blocks
 from wagtail.api import APIField
 from wagtail.fields import StreamField
 from wagtail.images.models import Image
@@ -12,7 +13,13 @@ from .serializers import (
     PageImageField,
     ServiceCardsField,
 )
-from .streams import HostingCtaButtonBlock, HostingFeatureBlock, ServiceCardBlock
+from .streams import (
+    AiPillarBlock,
+    AiStepBlock,
+    HostingCtaButtonBlock,
+    HostingFeatureBlock,
+    ServiceCardBlock,
+)
 
 
 IMAGE_ALT_HELP_TEXT = (
@@ -21,7 +28,7 @@ IMAGE_ALT_HELP_TEXT = (
 
 
 class ServicesPage(Page):
-    """The company's service catalogue — six categories plus the hosting product.
+    """The company's service catalogue — AI engineering, six categories and hosting.
 
     Every field carries its live copy as a default so the page reads correctly
     the moment it is created; nothing about this page is hardcoded in the SPA.
@@ -51,6 +58,64 @@ class ServicesPage(Page):
         help_text="Illustration shown beside the hero copy.",
     )
     heroImageAlt = models.CharField(max_length=200, blank=True, default="", help_text=IMAGE_ALT_HELP_TEXT)
+
+    # AI engineering section, shown between the hero and the service cards.
+    # Its copy is seeded from defaults.py by migration 0004.
+    aiEyebrow = models.CharField(max_length=64, blank=True, default="")
+    aiTitle = models.CharField(max_length=160, blank=True, default="")
+    aiTagline = models.CharField(max_length=200, blank=True, default="")
+    aiBody = models.TextField(blank=True, default="")
+    aiImage = models.ForeignKey(
+        Image,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Illustration shown beside the AI engineering introduction.",
+    )
+    aiImageAlt = models.CharField(max_length=200, blank=True, default="", help_text=IMAGE_ALT_HELP_TEXT)
+    aiPillars = StreamField(
+        [("pillar", AiPillarBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
+    aiStepsTitle = models.CharField(max_length=120, blank=True, default="")
+    aiStepsSubtitle = models.TextField(blank=True, default="")
+    aiStepsImage = models.ForeignKey(
+        Image,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Illustration shown beside the AI project steps.",
+    )
+    aiStepsImageAlt = models.CharField(max_length=200, blank=True, default="", help_text=IMAGE_ALT_HELP_TEXT)
+    aiSteps = StreamField(
+        [("step", AiStepBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
+    aiToolsTitle = models.CharField(max_length=120, blank=True, default="")
+    aiTools = StreamField(
+        [("tool", blocks.CharBlock(max_length=40))],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
+    aiClosingTitle = models.CharField(max_length=120, blank=True, default="")
+    aiClosingLine = models.CharField(max_length=220, blank=True, default="")
+    aiCtaButtons = StreamField(
+        [("button", HostingCtaButtonBlock())],
+        use_json_field=True,
+        blank=True,
+        null=True,
+        collapsed=True,
+    )
 
     servicesTitle = models.CharField(max_length=120, blank=True, default="What we build")
     servicesSubtitle = models.TextField(
@@ -155,6 +220,44 @@ class ServicesPage(Page):
         ),
         MultiFieldPanel(
             [
+                FieldPanel("aiEyebrow"),
+                FieldPanel("aiTitle"),
+                FieldPanel("aiTagline"),
+                FieldPanel("aiBody"),
+                FieldPanel("aiImage"),
+                FieldPanel("aiImageAlt"),
+                FieldPanel("aiPillars"),
+            ],
+            heading="AI engineering",
+            classname="collapsed",
+            icon="cogs",
+        ),
+        MultiFieldPanel(
+            [
+                FieldPanel("aiStepsTitle"),
+                FieldPanel("aiStepsSubtitle"),
+                FieldPanel("aiStepsImage"),
+                FieldPanel("aiStepsImageAlt"),
+                FieldPanel("aiSteps"),
+                FieldPanel("aiToolsTitle"),
+                FieldPanel("aiTools"),
+            ],
+            heading="AI engineering steps and tools",
+            classname="collapsed",
+            icon="list-ol",
+        ),
+        MultiFieldPanel(
+            [
+                FieldPanel("aiClosingTitle"),
+                FieldPanel("aiClosingLine"),
+                FieldPanel("aiCtaButtons"),
+            ],
+            heading="AI engineering call to action",
+            classname="collapsed",
+            icon="link",
+        ),
+        MultiFieldPanel(
+            [
                 FieldPanel("servicesTitle"),
                 FieldPanel("servicesSubtitle"),
                 FieldPanel("servicesImage"),
@@ -206,6 +309,23 @@ class ServicesPage(Page):
         APIField("pageSubtitle"),
         APIField("heroImage", serializer=PageImageField()),
         APIField("heroImageAlt"),
+        APIField("aiEyebrow"),
+        APIField("aiTitle"),
+        APIField("aiTagline"),
+        APIField("aiBody"),
+        APIField("aiImage", serializer=PageImageField()),
+        APIField("aiImageAlt"),
+        APIField("aiPillars"),
+        APIField("aiStepsTitle"),
+        APIField("aiStepsSubtitle"),
+        APIField("aiStepsImage", serializer=PageImageField()),
+        APIField("aiStepsImageAlt"),
+        APIField("aiSteps"),
+        APIField("aiToolsTitle"),
+        APIField("aiTools"),
+        APIField("aiClosingTitle"),
+        APIField("aiClosingLine"),
+        APIField("aiCtaButtons", serializer=HostingCtaButtonsField()),
         APIField("servicesTitle"),
         APIField("servicesSubtitle"),
         APIField("servicesImage", serializer=PageImageField()),

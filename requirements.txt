@@ -52,7 +52,9 @@ kaleido==0.2.1
 kiwisolver==1.5.0
 laces==0.1.2
 langchain==1.4.7
+langchain-google-genai==4.3.7
 langgraph==1.2.25
+langgraph-checkpoint-postgres==3.3.0
 langsmith==0.16.12
 lightgbm==4.6.0
 lxml==6.1.1
@@ -63,11 +65,16 @@ numpy==2.3.3
 openpyxl==3.1.5
 packaging==26.0
 pandas==2.3.2
+pgvector==0.5.1
 pillow==11.3.0
 pillow_heif==1.1.0
 plotly==6.7.0
 psycopg2==2.9.10
+psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
 pyarrow==23.0.1
+pydantic==2.14.4
+pydantic-settings==2.15.0
 PyJWT==2.10.1
 PyMySQL==1.1.1
 pyparsing==3.3.2
@@ -100,7 +107,7 @@ en_core_web_md @ https://github.com/explosion/spacy-models/releases/download/en_
 SQLAlchemy==2.0.43
 sqlparse==0.5.3
 telepath==0.3.1
-typing_extensions==4.15.0
+typing_extensions==4.16.0
 tzdata==2025.2
 uritemplate==4.2.0
 urllib3==2.5.0

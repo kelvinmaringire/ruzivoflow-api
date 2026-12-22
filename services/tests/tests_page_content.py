@@ -110,10 +110,33 @@ class ServicesPageContentTests(TestCase):
         self.assertTrue(button["label"])
         self.assertTrue(button["message"])
 
+    def test_ai_engineering_section_is_seeded(self):
+        self.assertEqual(self.page.aiTitle, "AI Engineering & Agentic Systems Development")
+        self.assertEqual(
+            [pillar.value["title"] for pillar in self.page.aiPillars],
+            ["AI that knows", "AI that acts", "AI you can trust"],
+        )
+        services = [s for pillar in self.page.aiPillars for s in pillar.value["services"]]
+        self.assertEqual(len(services), 6)
+        for service in services:
+            self.assertTrue(service["description"] and service["example"], service["title"])
+        self.assertEqual(len(self.page.aiSteps), 6)
+        # The editor loads the revision, so it must carry the seeded copy too.
+        draft = self.page.get_latest_revision_as_object()
+        self.assertEqual(draft.aiTitle, self.page.aiTitle)
+        self.assertEqual(len(draft.aiPillars), 3)
+
+    def test_ai_section_renders_before_the_service_cards(self):
+        html = self.client.get("/services").content.decode()
+        self.assertLess(html.index("services-title"), html.index("services-ai-title"))
+        self.assertLess(html.index("services-ai-title"), html.index("Web Development"))
+
     def test_images_start_unset(self):
         # Nothing is bundled in the SPA, and an Image FK can't be seeded from a
         # migration — the page renders without artwork until an editor uploads.
         self.assertIsNone(self.page.heroImage)
+        self.assertIsNone(self.page.aiImage)
+        self.assertIsNone(self.page.aiStepsImage)
         self.assertIsNone(self.page.servicesImage)
         self.assertIsNone(self.page.hostingImage)
         self.assertIsNone(_serialize(PageImageField(), None))

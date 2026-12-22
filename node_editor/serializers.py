@@ -235,6 +235,95 @@ class PythonCodeGenerateResponseSerializer(serializers.Serializer):
     code = serializers.CharField()
 
 
+class DocsSearchRequestSerializer(serializers.Serializer):
+    question = serializers.CharField(max_length=500, trim_whitespace=True)
+    k = serializers.IntegerField(required=False, default=5, min_value=1, max_value=20)
+
+
+class DocsSearchResultSerializer(serializers.Serializer):
+    title = serializers.CharField()
+    heading = serializers.CharField()
+    content = serializers.CharField(help_text="Markdown of the matching documentation section.")
+    url = serializers.URLField(help_text="Link to the section on the documentation site.")
+    source_path = serializers.CharField()
+    doc_type = serializers.CharField()
+    category = serializers.CharField(allow_blank=True)
+    similarity = serializers.FloatField(help_text="Cosine similarity of question and section, 0-1.")
+    score = serializers.FloatField(help_text="Fused hybrid-search rank score (ordering only).")
+
+
+class DocsSearchResponseSerializer(serializers.Serializer):
+    question = serializers.CharField()
+    found = serializers.BooleanField(help_text="False when no section is similar enough to answer.")
+    answer = serializers.CharField(help_text="Extractive Markdown answer quoted from the docs (no LLM).")
+    results = DocsSearchResultSerializer(many=True)
+
+
+class AIAssistantRequestSerializer(serializers.Serializer):
+    message = serializers.CharField(max_length=2000, trim_whitespace=True)
+    file_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1), max_length=3, required=False, default=list,
+        help_text="Document ids of attached files. With files, the reply proposes nodes.",
+    )
+    workflow_id = serializers.IntegerField(
+        min_value=1, required=False, allow_null=True, default=None,
+        help_text="The workflow open in the editor, so new nodes can build on it.",
+    )
+
+
+class AIAssistantResponseSerializer(serializers.Serializer):
+    answer = serializers.CharField(help_text="The assistant's reply, in Markdown.")
+    result = serializers.JSONField(
+        required=False,
+        help_text="Only when files were attached: status (workflow, clarify, unsupported), message, "
+                  "change (the edits to apply) and graph (the workflow with them applied).",
+    )
+    run_id = serializers.UUIDField(help_text="Id of this request, for feedback; also its LangSmith trace id.")
+
+
+class AIAssistantFeedbackRequestSerializer(serializers.Serializer):
+    run_id = serializers.UUIDField()
+    score = serializers.ChoiceField(choices=[0, 1], help_text="1 thumbs up, 0 thumbs down.")
+    comment = serializers.CharField(required=False, allow_blank=True, max_length=2000, default="")
+
+
+class AIAssistantHistoryQuerySerializer(serializers.Serializer):
+    workflow_id = serializers.IntegerField(min_value=1, help_text="The workflow whose conversation to read or clear.")
+
+
+class AIAssistantHistoryNodeSerializer(serializers.Serializer):
+    type = serializers.CharField(help_text="Node type, e.g. filter.")
+    name = serializers.CharField(help_text="The node's name on the canvas.")
+
+
+class AIAssistantHistoryEditSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=["create_node", "update_node", "delete_node", "connect_nodes", "disconnect_nodes"]
+    )
+    node = AIAssistantHistoryNodeSerializer(required=False, help_text="create, update and delete edits.")
+    source = AIAssistantHistoryNodeSerializer(required=False, help_text="connect and disconnect edits.")
+    target = AIAssistantHistoryNodeSerializer(required=False, help_text="connect and disconnect edits.")
+
+
+class AIAssistantHistoryTurnSerializer(serializers.Serializer):
+    question = serializers.CharField()
+    asked_at = serializers.DateTimeField(allow_null=True, help_text="Null for turns saved before times were kept.")
+    files = serializers.ListField(child=serializers.CharField(), help_text="Names of the files the turn used.")
+    answer = serializers.CharField(help_text="Markdown.")
+    answered_at = serializers.DateTimeField(allow_null=True)
+    kind = serializers.ChoiceField(choices=["chat", "build"], allow_null=True)
+    status = serializers.ChoiceField(
+        choices=["workflow", "clarify", "unsupported"], allow_null=True,
+        help_text="Build turns: added nodes, asked a question, or could not do it.",
+    )
+    warning = serializers.CharField(allow_null=True)
+    edits = AIAssistantHistoryEditSerializer(many=True)
+
+
+class AIAssistantHistoryResponseSerializer(serializers.Serializer):
+    turns = AIAssistantHistoryTurnSerializer(many=True, help_text="Oldest first.")
+
+
 class DownloadFileRequestSerializer(serializers.Serializer):
     filename = serializers.CharField()
 

@@ -1,5 +1,4 @@
 import pandas as pd
-import io
 from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from wagtail.models import Collection
@@ -8,7 +7,7 @@ from node_editor.utils.plotly_table import (
     dataframe_to_plotly_table,
     resolve_preview_max_rows,
 )
-from node_editor.utils.parquet_io import get_parquet_collection
+from node_editor.utils.parquet_io import dataframe_to_parquet_buffer, get_parquet_collection
 
 
 def read_excel(form_data):
@@ -29,13 +28,12 @@ def read_excel(form_data):
                 # Default way: same sheet pandas picks with no sheet_name argument.
                 resolved_sheet = sheet_names[0]
 
+            # Columns keep their real types.
             df = pd.read_excel(excel_file, sheet_name=resolved_sheet)
-            df = df.astype(str)
 
-        # 3. Convert DataFrame to in-memory Parquet
-        parquet_buffer = io.BytesIO()
-        df.to_parquet(parquet_buffer, index=False, engine='pyarrow')
-        parquet_buffer.seek(0)
+        # 3. Convert DataFrame to in-memory Parquet. A column mixing kinds of
+        # value (numbers with "n/a" markers) becomes text here, as in read_csv.
+        parquet_buffer = dataframe_to_parquet_buffer(df)
 
         # 4. Get or create "Parquet" collection
         collection = get_parquet_collection()

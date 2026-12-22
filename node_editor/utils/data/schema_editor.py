@@ -24,6 +24,8 @@ from node_editor.utils.plotly_table import table_preview_payload
 
 SCHEMA_VERSION = 1
 EXECUTION_ORDER = (
+    # First, so typed rows go through every later step like any other row.
+    "add_rows",
     "rename",
     "drop",
     "duplicate",
@@ -41,6 +43,9 @@ UI_DTYPE_ALIASES = {
     "json": "object",
     "list": "object",
 }
+
+
+ADD_ROWS_LIMIT = 200
 
 
 class UnsupportedSchemaVersion(ValueError):
@@ -64,7 +69,9 @@ def _stats_dtypes(df: pd.DataFrame) -> Dict[str, str]:
     return {str(c): str(df[c].dtype) for c in df.columns}
 
 
-def _node_parquet_response(df: pd.DataFrame, form_data: dict, parquet_doc: Document) -> dict:
+def _node_parquet_response(
+    df: pd.DataFrame, form_data: dict, parquet_doc: Document, input_df: pd.DataFrame
+) -> dict:
     return {
         **table_preview_payload(df, form_data),
         "stats": {
@@ -72,6 +79,8 @@ def _node_parquet_response(df: pd.DataFrame, form_data: dict, parquet_doc: Docum
             "columns": len(df.columns),
             "column_names": list(df.columns),
             "dtypes": _stats_dtypes(df),
+            # What the Add rows grid needs to offer the right field per column.
+            "input_types": {str(c): _column_kind(input_df[c]) for c in input_df.columns},
         },
         "parquet_file_id": parquet_doc.id,
         "parquet_file_url": parquet_doc.file.url,
@@ -98,7 +107,7 @@ def init_schema_editor_from_parent(node_item: NodeItem) -> dict:
         df = pd.read_parquet(f)
 
     out_doc = persist_node_parquet(node_item, df)
-    return _node_parquet_response(df, node_item.formData, out_doc)
+    return _node_parquet_response(df, node_item.formData, out_doc, df)
 
 
 def _coerce_bool(value: Any, default: bool = False) -> bool:
@@ -212,7 +221,16 @@ def _compile_ui_step(step: dict) -> Optional[dict]:
     strict = _strict(step)
     op: dict = {"op": op_name, "strict": strict}
 
-    if op_name == "rename":
+    if op_name == "add_rows":
+        rows = [
+            row for row in cfg.get("rows") or []
+            if isinstance(row, dict)
+            and any(v is not None and str(v).strip() for v in row.values())
+        ]
+        if not rows:
+            return None
+        op["rows"] = rows
+    elif op_name == "rename":
         mapping = {
             r["from"]: r["to"]
             for r in cfg.get("renames") or []
@@ -226,6 +244,8 @@ def _compile_ui_step(step: dict) -> Optional[dict]:
         if not columns:
             return None
         op["columns"] = columns
+        if cfg.get("mode") == "keep":
+            op["mode"] = "keep"
     elif op_name == "duplicate":
         copies = [
             {"source": d["column"], "target": d["new_name"]}
@@ -329,6 +349,171 @@ def _require_columns(df: pd.DataFrame, columns: Sequence[str], strict: bool, ctx
         raise SchemaOpError(f"{ctx}: column(s) not found: {missing}")
 
 
+def _column_kind(s: pd.Series) -> str:
+    """What a column holds, as far as typing a new value into it is concerned."""
+    from datetime import date, datetime
+    from decimal import Decimal
+
+    types = pd.api.types
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        return "category"
+    if types.is_bool_dtype(s.dtype):
+        return "bool"
+    if types.is_integer_dtype(s.dtype):
+        return "int"
+    if types.is_float_dtype(s.dtype):
+        return "float"
+    if types.is_datetime64_any_dtype(s.dtype):
+        return "datetime"
+    if types.is_timedelta64_dtype(s.dtype):
+        return "duration"
+    if types.is_string_dtype(s.dtype) and s.dtype != object:
+        return "text"
+    if s.dtype != object:
+        return "unsupported"
+
+    # Object columns (from parquet: dates, decimals, nullable bools, lists).
+    values = s.dropna()
+    if values.empty:
+        return "text"
+    if all(isinstance(v, (bool, np.bool_)) for v in values):
+        return "bool"
+    if all(isinstance(v, datetime) for v in values):
+        return "datetime"
+    if all(isinstance(v, date) for v in values):
+        return "date"
+    if all(isinstance(v, Decimal) for v in values):
+        return "decimal"
+    if all(isinstance(v, str) for v in values):
+        return "text"
+    if all(isinstance(v, (int, float, np.number)) for v in values):
+        return "float"
+    return "unsupported"
+
+
+def _typed_value(text: str, kind: str, s: pd.Series) -> Any:
+    """Convert one typed cell to the column's type; ValueError says what it should be."""
+    from datetime import date
+    from decimal import Decimal, InvalidOperation
+    from math import isfinite
+
+    if kind == "text":
+        return text
+    value = text.strip()
+    if kind == "bool":
+        lowered = value.lower()
+        if lowered in ("true", "1", "yes", "y", "t"):
+            return True
+        if lowered in ("false", "0", "no", "n", "f"):
+            return False
+        raise ValueError("true or false")
+    if kind in ("int", "float", "decimal"):
+        expected = "a whole number" if kind == "int" else "a number"
+        try:
+            number = Decimal(value)
+        except InvalidOperation:
+            raise ValueError(expected) from None
+        if not number.is_finite():
+            raise ValueError(expected)
+        if kind == "decimal":
+            return number
+        if kind == "float":
+            if not isfinite(float(number)):
+                raise ValueError(expected)
+            return float(number)
+        if number != number.to_integral_value():
+            raise ValueError(expected)
+        limits = np.iinfo(str(s.dtype).lower())
+        if not limits.min <= number <= limits.max:
+            raise ValueError(f"between {limits.min} and {limits.max}")
+        return int(number)
+    if kind == "date":
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            raise ValueError("a date (YYYY-MM-DD)") from None
+    if kind == "datetime":
+        expected = "a date and time (YYYY-MM-DD HH:MM)"
+        # Timestamp() also accepts "now" and "today"; a typed row should not.
+        if not value[:1].isdigit():
+            raise ValueError(expected)
+        try:
+            stamp = pd.Timestamp(value)
+        except ValueError:
+            raise ValueError(expected) from None
+        zone = getattr(s.dtype, "tz", None)
+        if zone is not None:
+            return stamp.tz_localize(zone) if stamp.tzinfo is None else stamp.tz_convert(zone)
+        if stamp.tzinfo is not None and s.dtype != object:
+            raise ValueError("a date and time without a time zone")
+        return stamp
+    if kind == "duration":
+        try:
+            return pd.Timedelta(value)
+        except ValueError:
+            raise ValueError("a duration such as 2 days or 01:30:00") from None
+    raise ValueError("left blank, because this column's type can't be typed")
+
+
+def _extend_column(s: pd.Series, cells: List[Any], name: str) -> pd.Series:
+    """The column with one typed (or blank) value appended per new row."""
+    kind = _column_kind(s)
+    source = s
+    if kind == "category":
+        source = pd.Series(s.cat.categories)
+        kind = _column_kind(source)
+
+    values: List[Any] = []
+    for number, cell in enumerate(cells, start=1):
+        text = "" if cell is None else str(cell)
+        if not text.strip():
+            values.append(None)
+            continue
+        try:
+            values.append(_typed_value(text, kind, source))
+        except ValueError as e:
+            raise SchemaOpError(
+                f'add rows: row {number}, column "{name}": {text!r} must be {e}'
+            ) from None
+
+    blank = any(v is None for v in values)
+    if isinstance(s.dtype, pd.CategoricalDtype):
+        new = [v for v in dict.fromkeys(values) if v is not None and v not in s.cat.categories]
+        s = s.cat.add_categories(new)
+        dtype: Any = s.dtype
+    elif s.dtype == object:
+        dtype = object
+    elif kind == "bool" and blank:
+        dtype = "boolean"
+    elif kind == "int" and blank:
+        # int64 -> Int64, uint8 -> UInt8: blanks without turning into floats.
+        dtype = str(s.dtype).replace("uint", "UInt").replace("int", "Int")
+    else:
+        dtype = s.dtype
+
+    added = pd.Series(values, dtype=dtype)
+    return pd.concat([s.astype(dtype), added], ignore_index=True)
+
+
+def _apply_add_rows(df: pd.DataFrame, op: dict) -> pd.DataFrame:
+    rows = [row for row in op.get("rows") or [] if isinstance(row, dict)]
+    rows = [
+        row for row in rows
+        if any(v is not None and str(v).strip() for v in row.values())
+    ]
+    if not rows:
+        return df
+    if len(rows) > ADD_ROWS_LIMIT:
+        raise SchemaOpError(f"add rows: at most {ADD_ROWS_LIMIT} rows can be typed in.")
+    typed = list(dict.fromkeys(key for row in rows for key in row))
+    _require_columns(df, typed, _strict(op), "add rows")
+    if not len(df.columns):
+        return df
+    return pd.DataFrame(
+        {c: _extend_column(df[c], [row.get(c) for row in rows], c) for c in df.columns}
+    )
+
+
 def _apply_rename(df: pd.DataFrame, op: dict) -> pd.DataFrame:
     mapping = op.get("mapping") or {}
     if not mapping:
@@ -349,6 +534,16 @@ def _apply_drop(df: pd.DataFrame, op: dict) -> pd.DataFrame:
     if not columns:
         return df
     strict = _strict(op)
+    mode = op.get("mode") or "drop"
+    if mode == "keep":
+        # The listed columns survive, in the table's own order.
+        _require_columns(df, columns, strict, "keep")
+        kept = [c for c in df.columns if c in columns]
+        if not kept:
+            raise SchemaOpError(f"keep: none of the selected columns exist: {list(columns)}")
+        return df[kept]
+    if mode != "drop":
+        raise SchemaOpError(f"drop: unsupported mode {mode!r}")
     errors = "raise" if strict else "ignore"
     return df.drop(columns=list(columns), errors=errors)
 
@@ -737,6 +932,7 @@ def _apply_calculate(df: pd.DataFrame, op: dict) -> pd.DataFrame:
 
 
 _OP_HANDLERS = {
+    "add_rows": _apply_add_rows,
     "rename": _apply_rename,
     "drop": _apply_drop,
     "duplicate": _apply_duplicate,
@@ -807,9 +1003,10 @@ def run_schema_editor(form_data: dict) -> dict:
         raise ValueError("node_item_id is required.")
     node_item = NodeItem.objects.get(id=node_item_id)
 
-    df_out = execute_schema_editor(_load_parent_dataframe(node_item), form_data)
+    df_in = _load_parent_dataframe(node_item)
+    df_out = execute_schema_editor(df_in, form_data)
     out_doc = persist_node_parquet(node_item, df_out)
-    return _node_parquet_response(df_out, form_data, out_doc)
+    return _node_parquet_response(df_out, form_data, out_doc, df_in)
 
 
 def schema_editor(form_data: dict) -> dict:

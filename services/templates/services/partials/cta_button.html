@@ -1,0 +1,7 @@
+{# One HostingCtaButtonBlock value. "tawk" buttons open the chat widget (base.html); the hosted chat page is the fallback. #}
+<a {% if button.action == "tawk" %}href="{{ settings.home.FooterSettings.contact_chat_url|default:'https://tawk.to/chat/69ef786dfac2aa1c33941ce2/1jn7msrj6' }}" target="_blank" rel="noopener noreferrer" data-tawk-open{% else %}href="{{ button.href }}"{% endif %}
+   {% if button.audience == "authenticated" %}x-show="$store.auth.signedIn" x-cloak{% elif button.audience == "anonymous" %}x-show="!$store.auth.signedIn"{% endif %}
+   class="btn rounded-full font-bold {% if button.kind == 'outline' %}btn-outline border-white/40 text-white/80 hover:bg-white/10{% elif button.kind == 'accent' %}btn-accent{% else %}btn-primary{% endif %}">
+    {% if button.icon %}<span class="material-icons" aria-hidden="true">{{ button.icon }}</span>{% endif %}
+    {{ button.label }}
+</a>

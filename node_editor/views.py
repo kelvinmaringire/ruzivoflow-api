@@ -10,6 +10,7 @@ from rest_framework import generics, status
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from .models import NodeCategory, Node, Workflow, NodeItem, Connection, WorkflowRun
@@ -32,6 +33,13 @@ from .serializers import (
     PythonCodeGenerateResponseSerializer,
     DownloadFileRequestSerializer,
     ReadSqlListTablesRequestSerializer,
+    DocsSearchRequestSerializer,
+    DocsSearchResponseSerializer,
+    AIAssistantFeedbackRequestSerializer,
+    AIAssistantHistoryQuerySerializer,
+    AIAssistantHistoryResponseSerializer,
+    AIAssistantRequestSerializer,
+    AIAssistantResponseSerializer,
 )
 
 from .dispatcher import get_reader_function
@@ -451,6 +459,214 @@ class PythonCodeGenerate(APIView):
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
         return Response({"code": code}, status=status.HTTP_200_OK)
+
+
+class DocsSearchThrottle(UserRateThrottle):
+    # Each request makes one Gemini embedding call; the project's key is on a
+    # 100-requests-per-minute free tier shared with indexing.
+    scope = "docs_search"
+    rate = "30/min"
+
+
+class DocsSearch(APIView):
+    """
+    POST /api/node_editor/docs_search/
+    Body: { "question": "How do I filter customers older than 18?", "k": 5 }
+
+    Retrieval over the indexed Markdown documentation (node_editor/ai_assistant/RAG).
+    No LLM: the answer is the best-matching section quoted from the docs, plus
+    the ranked sections so a client can render its own view.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [DocsSearchThrottle]
+
+    @extend_schema(
+        request=DocsSearchRequestSerializer,
+        responses=DocsSearchResponseSerializer,
+    )
+    def post(self, request):
+        from dataclasses import asdict
+
+        from django.db import Error as DjangoDbError
+        from google.genai import errors as genai_errors
+
+        from node_editor.ai_assistant.RAG.retrieve import compose_answer, is_match, retrieve
+
+        serializer = DocsSearchRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        question = serializer.validated_data["question"]
+        base_url = request.build_absolute_uri("/").rstrip("/")
+
+        try:
+            results = retrieve(question, k=serializer.validated_data["k"], base_url=base_url, retries=1)
+        except genai_errors.APIError as exc:
+            if exc.code == 429:
+                return Response(
+                    {"detail": "Documentation search is busy. Try again in a minute."},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    headers={"Retry-After": "60"},
+                )
+            logger.exception("docs_search embedding failed")
+            return Response(
+                {"detail": "Documentation search is unavailable."}, status=status.HTTP_502_BAD_GATEWAY
+            )
+        except DjangoDbError:
+            logger.exception("docs_search database query failed")
+            return Response(
+                {"detail": "Documentation search index is unavailable."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        payload = {
+            "question": question,
+            "found": is_match(results),
+            "answer": compose_answer(results, base_url=base_url),
+            "results": [asdict(r) for r in results],
+        }
+        return Response(DocsSearchResponseSerializer(payload).data, status=status.HTTP_200_OK)
+
+
+class AIAssistantThrottle(UserRateThrottle):
+    # One Gemini chat call without files; one embedding and two chat calls with them.
+    scope = "ai_assistant"
+    rate = "20/min"
+
+
+class AIAssistantHistoryThrottle(UserRateThrottle):
+    """Reading history must not use up the assistant's own budget."""
+
+    scope = "ai_assistant_history"
+    rate = "60/min"
+
+
+class AIAssistant(APIView):
+    """
+    POST /api/node_editor/ai_assistant/
+    Body: { "message": "What is a workflow?" }
+      or: { "message": "Keep only adults", "file_ids": [12], "workflow_id": 3 }
+
+    Sends one message to the AI assistant (node_editor/ai_assistant/service.py)
+    and returns its reply. With file_ids the reply also holds "result": the
+    proposed nodes. Nothing is saved. Requires a plan that includes the assistant.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AIAssistantThrottle]
+
+    @extend_schema(
+        request=AIAssistantRequestSerializer,
+        responses=AIAssistantResponseSerializer,
+    )
+    def post(self, request):
+        from node_editor.ai_assistant.service import (
+            AssistantError,
+            AssistantInputError,
+            AssistantUnavailableError,
+            run_assistant,
+        )
+        from pricing.entitlements import assert_ai_assistant_allowed
+
+        assert_ai_assistant_allowed(request.user)
+
+        serializer = AIAssistantRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        try:
+            data = serializer.validated_data
+            reply = run_assistant(
+                data["message"], user=request.user,
+                file_ids=data["file_ids"], workflow_id=data["workflow_id"],
+            )
+        except AssistantInputError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except AssistantUnavailableError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        except AssistantError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response(AIAssistantResponseSerializer(reply).data, status=status.HTTP_200_OK)
+
+
+class AIAssistantFeedback(APIView):
+    """
+    POST /api/node_editor/ai_assistant/feedback/
+    Body: { "run_id": "<run_id from the assistant reply>", "score": 1, "comment": "optional" }
+
+    Thumbs up (1) or down (0) on one assistant answer. Saved on the request's
+    AssistantRun row and sent to LangSmith as feedback on its trace. Rating the
+    same answer again replaces the earlier rating.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AIAssistantThrottle]
+
+    @extend_schema(request=AIAssistantFeedbackRequestSerializer, responses=OpenApiTypes.OBJECT)
+    def post(self, request):
+        from node_editor.ai_assistant.observability.feedback import FeedbackNotFound, record_feedback
+
+        serializer = AIAssistantFeedbackRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            record_feedback(data["run_id"], request.user, score=data["score"], comment=data["comment"])
+        except FeedbackNotFound:
+            return Response({"detail": "Answer not found."}, status=status.HTTP_404_NOT_FOUND)
+        return Response({"run_id": str(data["run_id"]), "score": data["score"]}, status=status.HTTP_200_OK)
+
+
+class AIAssistantHistory(APIView):
+    """
+    GET    /api/node_editor/ai_assistant/history/?workflow_id=3
+    DELETE /api/node_editor/ai_assistant/history/?workflow_id=3
+
+    The AI assistant's conversation on one of the user's workflows (its memory
+    thread, see ai_assistant/graphs/), oldest turn first; DELETE clears it, so
+    the assistant forgets it. Nodes it added stay on the canvas. No plan check:
+    the history is the user's own data.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AIAssistantHistoryThrottle]
+
+    def _workflow_id(self, request):
+        serializer = AIAssistantHistoryQuerySerializer(data=request.query_params)
+        serializer.is_valid(raise_exception=True)
+        workflow_id = serializer.validated_data["workflow_id"]
+        if not Workflow.objects.filter(pk=workflow_id, user=request.user).exists():
+            raise NotFound("Workflow not found.")
+        return workflow_id
+
+    @extend_schema(parameters=[AIAssistantHistoryQuerySerializer], responses=AIAssistantHistoryResponseSerializer)
+    def get(self, request):
+        from node_editor.ai_assistant.graphs.history import read_history
+
+        workflow_id = self._workflow_id(request)
+        try:
+            turns = read_history(workflow_id)
+        except Exception:
+            logger.exception("Could not read the AI assistant history of workflow %s", workflow_id)
+            return Response(
+                {"detail": "The conversation history is unavailable. Try again in a minute."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(AIAssistantHistoryResponseSerializer({"turns": turns}).data, status=status.HTTP_200_OK)
+
+    @extend_schema(parameters=[AIAssistantHistoryQuerySerializer], responses={204: None})
+    def delete(self, request):
+        from node_editor.ai_assistant.graphs.checkpointer import open_checkpointer, thread_id_for
+
+        workflow_id = self._workflow_id(request)
+        try:
+            with open_checkpointer() as checkpointer:
+                checkpointer.delete_thread(thread_id_for(workflow_id))
+        except Exception:
+            logger.exception("Could not clear the AI assistant history of workflow %s", workflow_id)
+            return Response(
+                {"detail": "The conversation history could not be cleared. Try again in a minute."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class ReadSqlListTables(APIView):

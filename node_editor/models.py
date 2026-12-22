@@ -5,6 +5,9 @@ from django.contrib.auth.models import User
 
 from wagtail.images.models import Image
 
+from .ai_assistant.RAG.database import RagChunk, RagDocument  # noqa: F401 (registers the models)
+from .ai_assistant.observability.models import AssistantRun  # noqa: F401 (registers the model)
+
 
 class NodeCategory(models.Model):
     name = models.CharField(max_length=30)
@@ -370,6 +373,19 @@ def connection_post_save_set_parent(sender, instance, created, **kwargs):
             from node_editor.utils.miscellaneous.condition_router import init_condition_router_from_parent
             target.response_data = init_condition_router_from_parent(target)
             target.save(update_fields=["response_data"])
+
+
+@receiver(post_delete, sender=Workflow)
+def workflow_post_delete_forget_ai_memory(sender, instance, **kwargs):
+    """Delete the AI assistant's memory of the workflow (its LangGraph thread).
+
+    post_delete also fires for workflows removed by a cascade (deleting their
+    user), which skips Workflow.delete(). on_commit: a rolled-back delete keeps it.
+    """
+    from node_editor.ai_assistant.graphs import delete_workflow_memory
+
+    workflow_id = instance.pk
+    transaction.on_commit(lambda: delete_workflow_memory(workflow_id))
 
 
 @receiver(post_delete, sender=Connection)

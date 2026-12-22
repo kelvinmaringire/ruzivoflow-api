@@ -237,6 +237,6 @@ chmod +x scripts/backup.sh scripts/restore.sh
 </details>
 
 
-docker compose build --progress=plain
+docker compose exec -T web python -m node_editor.ai_assistant.RAG.ingest
 
-docker compose exec web python manage.py purge_orphan_documents
+docker compose exec -T web python -m node_editor.ai_assistant.RAG.retrieve "Where to read csv"
