@@ -10,24 +10,25 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: ruzivoflow_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      # The service-container syntax can only pull published images, and plain
+      # postgres:17 has no pgvector (node_editor 0013 needs it). Build the same
+      # database image docker-compose uses instead.
+      - name: Start PostgreSQL with pgvector
+        run: |
+          docker build -t ruzivoflow-db:ci docker/postgres
+          docker run -d --name ci-db \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_DB=ruzivoflow_test \
+            -p 5432:5432 \
+            ruzivoflow-db:ci
+          # Probe over TCP: during first-time init the server listens only on
+          # the socket, so a socket probe reports ready too early.
+          timeout 120 sh -c 'until docker exec ci-db pg_isready -h 127.0.0.1 -U postgres; do sleep 2; done'
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
