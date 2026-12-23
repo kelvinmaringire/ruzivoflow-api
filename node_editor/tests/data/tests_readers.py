@@ -281,12 +281,12 @@ class ReadExcelTests(ReaderTestCase):
     def test_a_column_mixing_numbers_and_text_becomes_text(self):
         """Excel columns mix types freely; pyarrow would reject such a column."""
         document = self.upload("mixed.xlsx", self.workbook({
-            "Sheet": pd.DataFrame({"score": [10, "n/a", 7.5], "when": pd.to_datetime(["2026-01-02"] * 3)}),
+            "Sheet": pd.DataFrame({"score": [10, "pending", 7.5], "when": pd.to_datetime(["2026-01-02"] * 3)}),
         }))
 
         df = self.read_parquet(read_excel(self.form_data(document)))
 
-        self.assertEqual(list(df["score"]), ["10", "n/a", "7.5"])
+        self.assertEqual(list(df["score"]), ["10", "pending", "7.5"])
         self.assertTrue(pd.api.types.is_datetime64_any_dtype(df["when"]))
 
     def test_re_running_the_node_reuses_its_document(self):

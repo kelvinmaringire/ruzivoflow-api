@@ -32,7 +32,7 @@ def read_excel(form_data):
             df = pd.read_excel(excel_file, sheet_name=resolved_sheet)
 
         # 3. Convert DataFrame to in-memory Parquet. A column mixing kinds of
-        # value (numbers with "n/a" markers) becomes text here, as in read_csv.
+        # value (numbers with words like "pending") becomes text here, as in read_csv.
         parquet_buffer = dataframe_to_parquet_buffer(df)
 
         # 4. Get or create "Parquet" collection
