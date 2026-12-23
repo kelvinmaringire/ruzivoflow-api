@@ -45,11 +45,17 @@ jobs:
               rm -rf /tmp/www-preserve
             fi
 
-            echo "🛑 Stopping containers"
-            docker compose down
-
             echo "🔨 Building containers"
             docker compose build
+
+            # entrypoint.sh starts the server even when migrate fails, so run it
+            # here first: set -e then fails the deploy instead of leaving new
+            # code on an old schema.
+            echo "🗄️ Applying migrations"
+            docker compose run --rm -T --entrypoint "" web python manage.py migrate --noinput
+
+            echo "🛑 Stopping containers"
+            docker compose down
 
             echo "🚀 Starting containers"
             docker compose up -d
