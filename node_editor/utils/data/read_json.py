@@ -3,7 +3,10 @@ import pandas as pd
 from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
 from node_editor.models import NodeItem
-from node_editor.utils.plotly_table import table_preview_payload
+from node_editor.utils.plotly_table import (
+    dataframe_to_plotly_table,
+    resolve_preview_max_rows,
+)
 from node_editor.utils.parquet_io import (
     dataframe_to_parquet_buffer,
     get_parquet_collection,
@@ -78,8 +81,11 @@ def read_json(form_data):
                 collection=collection
             )
 
+        preview_max_rows = resolve_preview_max_rows(form_data)
+
         return {
-            **table_preview_payload(df, form_data),
+            'plotly_figure': dataframe_to_plotly_table(df, max_rows=preview_max_rows),
+            'preview_max_rows': preview_max_rows,
             'stats': {
                 'rows': int(len(df)),
                 'columns': int(len(df.columns)),

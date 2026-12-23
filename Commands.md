@@ -240,3 +240,6 @@ chmod +x scripts/backup.sh scripts/restore.sh
 docker compose exec -T web python -m node_editor.ai_assistant.RAG.ingest
 
 docker compose exec -T web python -m node_editor.ai_assistant.RAG.retrieve "Where to read csv"
+
+
+docker compose exec web python manage.py check_langsmith --trace

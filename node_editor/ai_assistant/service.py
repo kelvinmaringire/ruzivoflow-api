@@ -4,11 +4,11 @@ The rest of the backend calls ``run_assistant`` and nothing else in this
 package, so RAG, tools and LangGraph can be added behind it without changing
 the callers.
 
-* A message with files goes to the build chains (chains/build_workflow.py) and
-  comes back with nodes for the canvas. The files are the attached ones plus
-  the ones the workflow's read nodes already load, so a canvas with data needs
-  no attachment.
-* A message without any file gets a plain chat reply.
+* A message with data goes to the build chains (chains/build_workflow.py) and
+  comes back with nodes for the canvas. The data is the attached files, the
+  files the workflow's read nodes load, and the tables its other source nodes
+  (read_sql, get_api) have loaded, so a canvas with data needs no attachment.
+* A message without any data gets a plain chat reply.
 
 Both run as one LangGraph graph (graphs/). With a workflow the graph keeps
 the conversation in that workflow's memory thread, so the chat model sees the
@@ -20,11 +20,11 @@ from google.genai.errors import APIError
 from langchain_core.exceptions import ModelRateLimitError
 from wagtail.documents.models import Document
 
-from node_editor.models import Workflow
+from node_editor.models import NodeItem, Workflow
 from node_editor.run_workflow.graph import build_graph_payload
 from node_editor.save_code.constants import SKIP_TYPES
 
-from .chains.file_context import READERS, describe_file
+from .chains.file_context import READERS, describe_file, describe_loaded_node
 from .graphs import AssistantContext, build_graph, open_checkpointer, thread_id_for
 from .llm import LLMNotConfiguredError
 from .observability.monitoring import observe_request
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 # Source nodes that read a document; their formData holds its file_id.
 FILE_SOURCE_TYPES = {node_type for node_type, _ in READERS.values()}
-# Attached and canvas files together, so a big canvas cannot blow up the prompt.
+# Attached files and canvas data together, so a big canvas cannot blow up the prompt.
 MAX_FILES = 5
 
 
@@ -56,8 +56,8 @@ def run_assistant(message: str, *, user=None, file_ids=(), workflow_id=None) -> 
     """Answer one user message. Raises ``AssistantError`` on any failure.
 
     Returns ``{"answer": str, "run_id": str}``, plus ``"result"`` (a
-    ``BuildResult`` as a dict) when there are files: the ``file_ids`` given, or
-    those the workflow's read nodes load. ``run_id`` is the LangSmith trace id
+    ``BuildResult`` as a dict) when there is data: the ``file_ids`` given, or
+    what the workflow's source nodes load. ``run_id`` is the LangSmith trace id
     and the key for feedback.
 
     With a ``workflow_id`` the user owns, the conversation is remembered in
@@ -70,27 +70,30 @@ def run_assistant(message: str, *, user=None, file_ids=(), workflow_id=None) -> 
         except AssistantInputError as exc:
             workflow_error = exc  # raised below, so the run records it; chat does not need the workflow
     canvas_ids = _canvas_file_ids(workflow)
-    kind = "build" if file_ids or canvas_ids else "chat"
+    data_nodes = _canvas_data_nodes(workflow_id) if workflow else []
+    kind = "build" if file_ids or canvas_ids or data_nodes else "chat"
     inputs = {
         "message": message, "file_ids": list(file_ids), "canvas_file_ids": canvas_ids, "workflow_id": workflow_id,
     }
-    metadata = {"workflow_id": workflow_id, "file_count": len(file_ids), "canvas_file_count": len(canvas_ids)}
+    metadata = {"workflow_id": workflow_id, "file_count": len(file_ids), "canvas_file_count": len(canvas_ids),
+                "canvas_table_count": len(data_nodes)}
     with observe_request(kind, user=user, inputs=inputs, metadata=metadata, status_for=_status_for) as obs:
         if workflow_error and file_ids:
             raise workflow_error
-        reply = _answer(message, user, file_ids, canvas_ids, workflow, workflow_id)
+        reply = _answer(message, user, file_ids, canvas_ids, data_nodes, workflow, workflow_id)
         obs.finish(outputs=reply)
     return {**reply, "run_id": str(obs.run_id)}
 
 
-def _answer(message, user, file_ids, canvas_ids, workflow, workflow_id) -> dict:
+def _answer(message, user, file_ids, canvas_ids, data_nodes, workflow, workflow_id) -> dict:
     """Load the inputs (errors here are the user's), then run the graph."""
     snapshot = workflow or WorkflowSnapshot()
     files = []
-    mode = "build" if file_ids or canvas_ids else "chat"
+    mode = "build" if file_ids or canvas_ids or data_nodes else "chat"
     if mode == "build":
         files = _load_files(file_ids, user, snapshot)
         files += _load_canvas_files(canvas_ids, user, snapshot, skip=file_ids, room=MAX_FILES - len(files))
+        files += _load_canvas_tables(data_nodes, room=MAX_FILES - len(files))
     context = AssistantContext(message=message, mode=mode, files=files, workflow=snapshot)
     # Memory only for a workflow the user owns: _load_workflow checked that.
     thread_id = thread_id_for(workflow_id) if workflow is not None else None
@@ -182,6 +185,37 @@ def _canvas_file_ids(workflow: WorkflowSnapshot | None) -> list[int]:
         if file_id not in ids:
             ids.append(file_id)
     return ids
+
+
+def _canvas_data_nodes(workflow_id) -> list[NodeItem]:
+    """Source nodes without a file (read_sql, get_api) that have loaded a table.
+
+    Only for a workflow ``_load_workflow`` has accepted.
+    """
+    nodes = (
+        NodeItem.objects.filter(workflow_id=workflow_id, type="sourceAnchor")
+        .exclude(original_id__in=FILE_SOURCE_TYPES)
+        .order_by("id")
+    )
+    return [
+        node for node in nodes
+        if isinstance(node.response_data, dict)
+        and isinstance(node.response_data.get("parquet_file_id"), int)
+        and node.response_data.get("pipeline_status") != "error"
+    ]
+
+
+def _load_canvas_tables(nodes, *, room) -> list[dict]:
+    """The columns of each node's table, at most ``room``; an unreadable one is left out."""
+    tables = []
+    for node in nodes:
+        if len(tables) >= room:
+            break
+        try:
+            tables.append(describe_loaded_node(node))
+        except (Document.DoesNotExist, ValueError, OSError) as exc:
+            logger.info("Skipping the table of node %s for the AI assistant: %s", node.html_id, exc)
+    return tables
 
 
 def _load_canvas_files(canvas_ids, user, workflow: WorkflowSnapshot, *, skip, room) -> list[dict]:

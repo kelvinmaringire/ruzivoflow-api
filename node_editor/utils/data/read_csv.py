@@ -1,7 +1,6 @@
 import pandas as pd
 from django.core.files.base import ContentFile
 from wagtail.documents.models import Document
-from wagtail.models import Collection
 from node_editor.models import NodeItem
 from node_editor.utils.parquet_io import (
     dataframe_to_parquet_buffer,
@@ -69,9 +68,7 @@ def read_csv(form_data):
 
         return {
             'plotly_figure': plotly_figure,
-            'figure': plotly_figure,
             'preview_max_rows': preview_max_rows,
-            'max_rows': preview_max_rows,
             'stats': {
                 'rows': int(len(df)),
                 'columns': int(len(df.columns)),

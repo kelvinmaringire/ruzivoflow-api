@@ -225,6 +225,27 @@ class AIAssistantFileRequestTests(TestCase):
         self.assertNotIn("result", response.json())
         self.build.assert_not_called()
 
+    def test_uses_the_table_a_source_node_without_a_file_has_loaded(self):
+        workflow = Workflow.objects.create(user=self.user, name="Flow")
+        buffer = io.BytesIO()
+        pd.DataFrame({"name": ["Ann"], "age": [31]}).to_parquet(buffer, index=False)
+        table = self.upload("read_sql1", buffer.getvalue())
+        for html_id, response_data in (
+            ("read_sql1", {"parquet_file_id": table.id}),
+            ("read_sql2", {"parquet_file_id": table.id}),  # not that node's table
+            ("read_sql3", {"pipeline_status": "error", "error": "no such table"}),
+        ):
+            node = self.add_node(workflow, html_id, "read_sql")
+            node.type, node.response_data = "sourceAnchor", response_data
+            node.save()
+
+        self.assertEqual(self.post(workflow_id=workflow.id).status_code, 200)
+        _, files, _ = self.build.call_args.args
+        self.assertEqual(files, [{
+            "title": "read_sql", "read_with": "read_sql", "node_id": "read_sql1",
+            "columns": [{"name": "name", "dtype": "object"}, {"name": "age", "dtype": "int64"}],
+        }])
+
     def test_refuses_another_users_file_or_workflow(self):
         theirs = self.upload("theirs.csv", b"a\n1\n", user=self.stranger)
         their_workflow = Workflow.objects.create(user=self.stranger, name="Theirs")

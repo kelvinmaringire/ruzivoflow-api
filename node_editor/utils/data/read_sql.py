@@ -142,9 +142,7 @@ def read_sql(form_data):
 
         return {
             "plotly_figure": plotly_figure,
-            "figure": plotly_figure,
             "preview_max_rows": preview_max_rows,
-            "max_rows": preview_max_rows,
             "stats": {
                 "rows": int(len(df)),
                 "columns": int(len(df.columns)),
@@ -153,9 +151,6 @@ def read_sql(form_data):
             "parquet_file_id": parquet_doc.id,
             "parquet_file_url": parquet_doc.file.url,
             "parquet_file_title": parquet_doc.title,
-            "db_type": form_data.get("db_type"),
-            "host": form_data.get("host"),
-            "database": form_data.get("database"),
         }
 
     except NodeItem.DoesNotExist:

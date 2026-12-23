@@ -111,12 +111,10 @@ class ReadCsvTests(ReaderTestCase):
 
         self.assertEqual(result["stats"]["rows"], 1)
 
-    def test_a_preview_figure_is_returned_under_both_keys(self):
+    def test_a_preview_figure_is_returned(self):
         result = read_csv(self.form_data(self.document))
 
         self.assertIsNotNone(result["plotly_figure"])
-        self.assertEqual(result["figure"], result["plotly_figure"])
-        self.assertEqual(result["max_rows"], result["preview_max_rows"])
 
     def test_a_column_mixing_numbers_and_markers_still_loads(self):
         """low_memory=False settles on one dtype per column; the chunked default

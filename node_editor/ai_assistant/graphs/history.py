@@ -28,8 +28,10 @@ def _file_titles(files) -> list[str]:
         return []
     from wagtail.documents.models import Document
 
-    titles = dict(Document.objects.filter(pk__in=[f["file_id"] for f in files]).values_list("pk", "title"))
-    return [titles.get(f["file_id"]) or f.get("title") or "A file" for f in files]
+    # A table a node loaded (read_sql, get_api) has no file_id: its title is the node's name.
+    ids = [f["file_id"] for f in files if "file_id" in f]
+    titles = dict(Document.objects.filter(pk__in=ids).values_list("pk", "title"))
+    return [titles.get(f.get("file_id")) or f.get("title") or "A file" for f in files]
 
 
 def answer_metadata(kind: str, result: BuildResult | None = None, workflow: WorkflowSnapshot | None = None) -> dict:
